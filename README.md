@@ -17,7 +17,8 @@ Transformation, lighting and clipping stay on the ARM, in the driver.
 At 100 MHz the core draws with two pixel pipelines, two pixels per clock: 200 M pixels/s with one
 bilinear texture, 100 M with two textures or trilinear. Its texture cache delivers 800 M bilinear texel
 reads per second, and triangle setup in floating point handles about 0.8 M triangles per second. The
-FPGA is 98 % full: the GPU takes 85 % of the logic, and our own framework the rest. That framework
+FPGA is 99 % full in core 1.6.2 (41,305 of 41,910 ALMs, per Quartus). The GPU takes about 85 % of
+the logic, and our own framework the rest. That framework
 (`fpga/own/`) is written from scratch to MiSTer's interface: it talks to MiSTer's main program like any
 core, and does HDMI with scaling, analog video, sound and the on-screen menu itself. MiSTer's own
 framework is not part of the core.
