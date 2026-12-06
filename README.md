@@ -6,6 +6,8 @@ Pinedra GPU is a fixed-function 3D graphics processor for FPGAs, in the class of
 first target is the Terasic DE10-Nano, the board of the MiSTer FPGA project, where it runs as a MiSTer
 core at 100 MHz and draws for programs on the board's ARM processor through an OpenGL driver.
 
+<p align="center"><img src="doc/architecture.svg" alt="How Pinedra GPU draws a frame: the driver on the ARM, shared DDR3, the FPGA core with two pixel pipelines per tile, and the video outputs" width="760"></p>
+
 The GPU does the rasterization half of the pipeline in hardware: triangle setup, binning into 32 x 32
 pixel tiles, a Pineda rasterizer in 2 x 2 quads, perspective-correct interpolation, two texture stages
 with bilinear and trilinear filtering, the texture environment, fog, alpha, depth and stencil tests,
