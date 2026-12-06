@@ -1,0 +1,41 @@
+# Quartus
+db/
+incremental_db/
+output_files/
+greybox_tmp/
+*.qws
+*.rpt
+*.summary
+*.sof
+*.pof
+*.rbf
+fpga/own/*.log
+fpga/own/cfgstr.mif
+fpga/own/yc_sin.mif
+fpga/probe/build_*/
+fpga/probe/results/
+fpga/probe/cfgstr.mif
+fpga/probe/yc_sin.mif
+# the benches' builds and what they write
+obj_dir/
+obj_*/
+*.vcd
+*.fst
+sim/*/vectors.txt
+sim/*/setup_ucode.hex
+sim/*/cfgstr.hex
+sim/*/yc_sin.hex
+sim/*/mem*.txt
+sim/*/expect*.txt
+sim/*/info*.txt
+sim/*/dump*.txt
+sim/*/ring*.txt
+sim/*/errors.txt
+sim/*/*.log
+# the model's tests
+tests/scenes/out/
+# Python
+__pycache__/
+*.pyc
+# editors
+*.swp

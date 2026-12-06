@@ -1,0 +1,39 @@
+# intel.qip - Intel's blocks under the framework (fpga/own/ip/README.md)
+
+# generated for our settings (hps_gen.tcl, ip_gen.tcl)
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) pnd_hps_fpga_interfaces.sv]
+set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) core_pll_u.v]
+set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) hdmi_pll_u.v]
+set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) audio_pll_u.v]
+set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) clk_sel_u.v]
+set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) pll_cfg.v]
+set_global_assignment -name SDC_FILE [file join $::quartus(qip_path) intel.sdc]
+
+# the PLL Reconfig block itself, from the Quartus installation
+set_global_assignment -name VERILOG_FILE [file join $::quartus(quartus_rootpath) .. ip altera altera_pll_reconfig altera_pll_reconfig_top.v]
+set_global_assignment -name VERILOG_FILE [file join $::quartus(quartus_rootpath) .. ip altera altera_pll_reconfig altera_pll_reconfig_core.v]
+
+# as the generator's own .qip files have them
+set_instance_assignment -name PLL_COMPENSATION_MODE DIRECT -to "*core_pll_u*|altera_pll:altera_pll_i*|*"
+set_instance_assignment -name PLL_AUTO_RESET OFF -to "*core_pll_u*|altera_pll:altera_pll_i*|*"
+set_instance_assignment -name PLL_BANDWIDTH_PRESET AUTO -to "*core_pll_u*|altera_pll:altera_pll_i*|*"
+set_instance_assignment -name PLL_COMPENSATION_MODE DIRECT -to "*hdmi_pll_u*|altera_pll:altera_pll_i*|*"
+set_instance_assignment -name UNFORCE_MERGE_PLL_OUTPUT_COUNTER ON -to "*hdmi_pll_u*|altera_pll:altera_pll_i*|*"
+set_instance_assignment -name PLL_COMPENSATION_MODE DIRECT -to "*audio_pll_u*|altera_pll:altera_pll_i*|*"
+set_instance_assignment -name PLL_CHANNEL_SPACING "0.0 KHz" -to "*audio_pll_u*|altera_pll:altera_pll_i*|*"
+set_instance_assignment -name PLL_AUTO_RESET OFF -to "*audio_pll_u*|altera_pll:altera_pll_i*|*"
+set_instance_assignment -name PLL_BANDWIDTH_PRESET AUTO -to "*audio_pll_u*|altera_pll:altera_pll_i*|*"
+
+# where the HPS's interface blocks are (they have one place each)
+set_instance_assignment -name HPS_LOCATION HPSINTERFACECLOCKSRESETS_X52_Y78_N111 -entity pnd_hps_fpga_interfaces -to clocks_resets
+set_instance_assignment -name HPS_LOCATION HPSINTERFACEDBGAPB_X52_Y80_N111 -entity pnd_hps_fpga_interfaces -to debug_apb
+set_instance_assignment -name HPS_LOCATION HPSINTERFACETPIUTRACE_X52_Y39_N111 -entity pnd_hps_fpga_interfaces -to tpiu
+set_instance_assignment -name HPS_LOCATION HPSINTERFACEMPUGENERALPURPOSE_X52_Y79_N111 -entity pnd_hps_fpga_interfaces -to h2f_gp
+set_instance_assignment -name HPS_LOCATION HPSINTERFACEBOOTFROMFPGA_X52_Y74_N111 -entity pnd_hps_fpga_interfaces -to boot_from_fpga
+set_instance_assignment -name HPS_LOCATION HPSINTERFACEFPGA2HPS_X52_Y45_N111 -entity pnd_hps_fpga_interfaces -to fpga2hps
+set_instance_assignment -name HPS_LOCATION HPSINTERFACEHPS2FPGA_X52_Y47_N111 -entity pnd_hps_fpga_interfaces -to hps2fpga
+set_instance_assignment -name HPS_LOCATION HPSINTERFACEFPGA2SDRAM_X52_Y53_N111 -entity pnd_hps_fpga_interfaces -to f2sdram
+set_instance_assignment -name HPS_LOCATION HPSINTERFACEINTERRUPTS_X52_Y40_N111 -entity pnd_hps_fpga_interfaces -to interrupts
+set_instance_assignment -name HPS_LOCATION HPSINTERFACEPERIPHERALSPIMASTER_X52_Y72_N111 -entity pnd_hps_fpga_interfaces -to peripheral_spim0
+set_instance_assignment -name HPS_LOCATION HPSINTERFACEPERIPHERALUART_X52_Y67_N111 -entity pnd_hps_fpga_interfaces -to peripheral_uart1
+set_instance_assignment -name HPS_LOCATION HPSINTERFACEPERIPHERALI2C_X52_Y60_N111 -entity pnd_hps_fpga_interfaces -to peripheral_i2c2

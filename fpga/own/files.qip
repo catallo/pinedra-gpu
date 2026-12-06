@@ -1,0 +1,68 @@
+# files.qip - Pinedra's core in our own framework: the files (paths from fpga/own/)
+
+# the framework
+set_global_assignment -name SYSTEMVERILOG_FILE pinedra_top.sv
+set_global_assignment -name SYSTEMVERILOG_FILE hps_ports.sv
+set_global_assignment -name SYSTEMVERILOG_FILE main_link.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ctl_system.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ctl_core.sv
+set_global_assignment -name SYSTEMVERILOG_FILE conf_rom.sv
+set_global_assignment -name SYSTEMVERILOG_FILE dc_ram.sv
+set_global_assignment -name SYSTEMVERILOG_FILE osd_layer.sv
+set_global_assignment -name SYSTEMVERILOG_FILE mem_guard.sv
+set_global_assignment -name SYSTEMVERILOG_FILE snd_ring.sv
+set_global_assignment -name SYSTEMVERILOG_FILE snd_out.sv
+set_global_assignment -name SYSTEMVERILOG_FILE vid_mode.sv
+set_global_assignment -name SYSTEMVERILOG_FILE vid_geom.sv
+set_global_assignment -name SYSTEMVERILOG_FILE vid_fetch.sv
+set_global_assignment -name SYSTEMVERILOG_FILE vid_scale.sv
+set_global_assignment -name SYSTEMVERILOG_FILE vid_mask.sv
+set_global_assignment -name SYSTEMVERILOG_FILE vid_meter.sv
+set_global_assignment -name SYSTEMVERILOG_FILE sync_comp.sv
+set_global_assignment -name SYSTEMVERILOG_FILE yc_enc.sv
+set_global_assignment -name SYSTEMVERILOG_FILE dv_out.sv
+set_global_assignment -name SYSTEMVERILOG_FILE analog_out.sv
+set_global_assignment -name SYSTEMVERILOG_FILE board_io.sv
+
+# Intel's blocks (the core's PLL among them); then our constraints, which name the clocks
+# Intel's make
+set_global_assignment -name QIP_FILE ip/intel.qip
+set_global_assignment -name SDC_FILE Pinedra.sdc
+
+# the core (rtl/ at the repository's root)
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/setup/setup_ucode_pkg.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/setup/f32_mul.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/setup/f32_add.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/setup/setup_rf_port.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/setup/setup_fp.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/setup/setup_int.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/setup/setup_unit.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/core/core_top.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/core/ddr_arb.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/core/scanout.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/core/input_bridge.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/core/cmd_proc.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/core/vtx_fetch.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/core/binner.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/core/tile_renderer.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/core/rec_fetch.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/core/sync_fifo.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/core/delay_ram.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/raster/record_prep.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/raster/quad_coverage.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/raster/quad_planes.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/interp/recip_table.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/interp/recip27.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/interp/persp_divide.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/shade/fog_alpha.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/tile/tile_pixel_lane.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/tile/depth_copy.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/texture/lerp8.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/texture/lerp8x2.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/texture/bilinear.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/texture/tex_lod.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/texture/tex_tap.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/texture/tex_decode.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/texture/tex_cache.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/shade/texenv.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/texture/tex_unit.sv

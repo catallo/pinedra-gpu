@@ -1,0 +1,82 @@
+# Every pull request and every push to main: the model's tests and golden scenes, the Verilator benches
+# and a secret scan. "CI result" sums it up: the check that main's protection asks for. The benches run in
+# the Verilator project's own image at the version the project uses (5.032). The long benches of the
+# whole framework (each a quarter of an hour or more) run on main and by hand, not for every pull request.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  VERILATOR_IMAGE: verilator/verilator:v5.032
+
+jobs:
+  model:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: The model's tests
+        run: python3 tests/run_tests.py
+      - name: The golden scenes
+        run: python3 tests/scenes/render.py
+
+  benches:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        group:
+          - "f32 recip27 persp lerp8x2 bilinear texaddr quad_coverage quad_planes tile tile_px ddr_probe"
+          - "tex_decode tex_cache texenv setup_fp setup_unit tile_renderer core_ring"
+          - "scanout"
+          - "own_board own_guard own_mode own_ctl"
+          - "own_snd"
+          - "own_osd"
+          - "own_yc"
+          - "own_vid"
+          - "own_ar"
+    steps:
+      - uses: actions/checkout@v5
+      - name: The benches
+        run: bash .github/run_benches.sh ${{ matrix.group }}
+
+  long-benches:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        bench: [own_top, own_flt, own_ana]
+    steps:
+      - uses: actions/checkout@v5
+      - name: The bench
+        run: bash .github/run_benches.sh ${{ matrix.bench }}
+
+  secret-scan:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.18.4 detect --source /repo --redact --verbose
+
+  result:
+    name: CI result
+    if: always()
+    needs: [model, benches, secret-scan]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Everything passed
+        run: |
+          echo "model ${{ needs.model.result }}, benches ${{ needs.benches.result }}, secret scan ${{ needs.secret-scan.result }}"
+          for r in "${{ needs.model.result }}" "${{ needs.benches.result }}" "${{ needs.secret-scan.result }}"; do
+            [ "$r" = success ] || exit 1
+          done

@@ -1,0 +1,19 @@
+# The double-pumped texture cache probe (rtl/probe/dp_cache_probe.sv), built by run.sh in build/
+set_global_assignment -name FAMILY "Cyclone V"
+set_global_assignment -name DEVICE 5CSEBA6U23I7
+set_global_assignment -name TOP_LEVEL_ENTITY dp_cache_top
+set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files
+set_global_assignment -name NUM_PARALLEL_PROCESSORS 4
+set_global_assignment -name OPTIMIZATION_MODE "HIGH PERFORMANCE EFFORT"
+set_global_assignment -name OPTIMIZATION_TECHNIQUE SPEED
+set_global_assignment -name FITTER_EFFORT "STANDARD FIT"
+set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_RETIMING OFF
+set_global_assignment -name PHYSICAL_SYNTHESIS_COMBO_LOGIC OFF
+set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION ON
+set_global_assignment -name TIMEQUEST_MULTICORNER_ANALYSIS OFF
+set_global_assignment -name SEED 1
+set_global_assignment -name SYSTEMVERILOG_FILE ../../../../rtl/probe/fmax/probe_harness.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../../../rtl/probe/dp_cache_probe.sv
+set_global_assignment -name SDC_FILE DpCache.sdc
+set_location_assignment PIN_V11 -to clk50
+set_instance_assignment -name VIRTUAL_PIN ON -to out

@@ -1,0 +1,95 @@
+<p align="center"><img src="assets/branding/png/pinedra-banner.png" alt="Pinedra GPU" width="100%"></p>
+
+# Pinedra GPU
+
+Pinedra GPU is a fixed-function 3D graphics processor for FPGAs, in the class of OpenGL ES 1.1. Its
+first target is the Terasic DE10-Nano, the board of the MiSTer FPGA project, where it runs as a MiSTer
+core at 100 MHz and draws for programs on the board's ARM processor through an OpenGL driver.
+
+The GPU does the rasterization half of the pipeline in hardware: triangle setup, binning into 32 x 32
+pixel tiles, a Pineda rasterizer in 2 x 2 quads, perspective-correct interpolation, two texture stages
+with bilinear and trilinear filtering, the texture environment, fog, alpha, depth and stencil tests,
+blending, multisampling, and the write-out of each finished tile to the framebuffer in shared memory.
+Transformation, lighting and clipping stay on the ARM, in the driver.
+
+This repository holds the core. The other parts of the stack:
+
+- **[pinedra-driver](https://github.com/catallo/pinedra-driver)**: the driver for the MiSTer's ARM
+  (an OpenGL 1.x library, `libGL.so.1`), the SDK's documentation and the runtime the game ports share.
+- **[Pinedra Collection](https://github.com/pinedra-collection/collection)**: the launcher and the
+  build recipes of the games, apps and demos that run on Pinedra GPU.
+
+Players install all of it together as a Pinedra GPU release.
+
+## What is here
+
+| Folder | What |
+|---|---|
+| `doc/SPEC.md` | The architecture specification: formats, algorithms, rounding and ordering, normative |
+| `model/pinedra/` | The specification's executable form, bit-exact, in pure Python without dependencies, and the host side of the driver as the model has it (`model/pinedra/gl/`) |
+| `tests/` | The model's tests and the golden scenes (`tests/scenes/`) |
+| `rtl/` | The GPU in SystemVerilog: setup, binner, rasterizer, interpolation, texturing, shading, the tile renderer, scan-out |
+| `fpga/own/` | The MiSTer core around it: the top level, the link to MiSTer's main program, HDMI with scaling, the on-screen menu, sound, analog video, and the Quartus project |
+| `sim/` | Verilator benches, one per block and a few for the whole core |
+| `tools/` | Trace replay and comparison (`tools/replay_trace.py`, `tools/compare_png.py`), device tools (`tools/core/`), timing probes and seed sweeps (`tools/probe/`) |
+| `doc/` | Besides the specification: the core's data formats and memory map (`CORE.md`), the timing rules (`TIMING.md`), the framework's description (`FRAMEWORK_INTERFACE.md`) |
+
+## The model and its tests
+
+Python 3 is all the model needs:
+
+```sh
+python3 tests/run_tests.py             # every test (pytest works too, where it is installed)
+python3 tests/run_tests.py gl          # the files whose names contain "gl"
+python3 tests/scenes/render.py         # the golden scenes against their recorded checksums
+```
+
+`tests/scenes/render.py --update` records the scenes again. A change that alters a scene's picture says
+why in its commit message.
+
+## The benches
+
+Each folder in `sim/` is a Verilator bench with its own `Makefile`. The benches check a block bit for bit
+against vectors the model writes, or against the model's picture of a whole frame:
+
+```sh
+make -C sim/quad_coverage              # build and run one bench
+make -C sim/core_ring SCENE=gradients  # the whole core on a golden scene, through the command ring
+```
+
+The benches are kept working with Verilator 5.032 (Ubuntu 24.04's 5.020 fails on some of them). The
+CI runs them in the Verilator project's image, `verilator/verilator:v5.032` (`.github/run_benches.sh`).
+Benches that compare a block with its earlier version take that version from `sim/ref/`. The benches of
+the whole framework (`sim/own_top`, `sim/own_flt`, `sim/own_ana`) run for a quarter of an hour or more
+each.
+
+## Building the core
+
+The core is built with Quartus Prime Lite 17.0 in the `ryanfb/quartus-mister` Docker image, which is
+the toolchain MiSTer cores use. `fpga/own/build.sh` runs the steps inside the container:
+
+```sh
+cd fpga/own
+./build.sh syn        # analysis and synthesis only, a quick check
+./build.sh asm        # the whole compile: output_files/Pinedra.rbf
+```
+
+`build.sh asm` fails when timing is not met (exit status 2). The device is nearly full, so the
+placement depends on the fitter's seed: `tools/probe/own_sweep.sh`
+compiles several seeds side by side on a build machine reached by ssh (`PND_BUILD_HOST`) and tabulates
+their slack. `doc/TIMING.md` has the design rules for 100 MHz and the way new blocks are closed.
+
+After a compile that met timing, `./build.sh cores` makes the core files a release carries
+(`output_files/cores/`, named in `fpga/confstr/cores.txt`). To try one on a MiSTer, install a Pinedra
+GPU release and put the new `Pinedra Collection.rbf` in place of the release's file in
+`/media/fat/pinedra/config/`. The release's driver and launcher work with it as long as the core's
+interface (`doc/CORE.md`) stays the same.
+
+## Contributing
+
+Pull requests are welcome: see `CONTRIBUTING.md`. Bug reports go to the issues.
+
+## Licences
+
+The core, the model and the tools are under the GNU General Public License, version 3 (`COPYING`).
+Files generated by Intel's tools and the logo have their own terms: `NOTICE.md`.

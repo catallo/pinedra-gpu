@@ -1,0 +1,41 @@
+# The SDK's core (sdk/, doc/DISTRIBUTION.md "The SDK"): the same core as Pinedra's under a name of
+# its own, for the testers to ship with their programs (their own core, without Pinedra Collection
+# installed as a must). A port's shortcut
+# names it with <setname>; loaded without one it is "Pinedra SDK", which neither Pinedra's daemon
+# nor a port's launcher starts anything for. pinedra.txt's lines otherwise, the same OSD, but the analog video lines are never hidden: a
+# port's are its own (doc/FRAMEWORK_INTERFACE.md section 23).
+# The Pinedra core's name and OSD lines (hps_io's CONF_STR), one entry a line, joined as they are;
+# fpga/mkconfstr.py turns it into cfgstr.mif. The lines the core reads stay at these bits in every
+# game's core (doc/DISTRIBUTION.md, "The OSD"): a game's own lines use O[63:7], which the ARM reads
+# in the control block (doc/CORE.md §6, 0x2010).
+Pinedra SDK;;
+-;
+# The Video page as Pinedra's (pinedra.txt), without its masks: every line for every program, saved
+# under the program's core name
+P1,Video;
+P1O[7],Aspect ratio,Original,Full screen;
+P1-;
+P1O[2:1],Analog video,Auto,31 kHz (480p),15 kHz;
+P1O[4:3],15 kHz lines,Auto,Interlaced,Progressive;
+P1O[5],15 kHz refresh,60 Hz,50 Hz;
+P1O[6],VSync follows,HDMI,Analog video;
+P1-;
+P1O[12:8],CRT left/right,0,+2,+4,+6,+8,+10,+12,+14,+16,+18,+20,+22,+24,+26,+28,+30,-32,-30,-28,-26,-24,-22,-20,-18,-16,-14,-12,-10,-8,-6,-4,-2;
+P1O[17:13],CRT up/down,0,+1,+2,+3,+4,+5,+6,+7,+8,+9,+10,+11,+12,+13,+14,+15,-16,-15,-14,-13,-12,-11,-10,-9,-8,-7,-6,-5,-4,-3,-2,-1;
+P1O[24:20],CRT visible area,100%,99%,98%,97%,96%,95%,94%,93%,92%,91%,90%,89%,88%,87%,86%,85%,84%,83%,82%,81%,80%;
+P1O[19:18],CRT flicker filter,Off,Light,Full;
+-;
+# the pad: MiSTer maps the eight of jn by itself, and past them the buttons named L2 R2 L3 R3 (Main's
+# joymapping.cpp, is_extended_button): the triggers and the sticks' presses with no "Define
+# buttons" (0.7.2; the triggers were ZL and ZR before, which Main does not know). joystick_0
+# [15:12] (the input bridge passes all 32 bits, the SDL driver buttons 8 to 11)
+J,A,B,X,Y,L,R,Select,Start,L2,R2,L3,R3;
+jn,A,B,X,Y,L,R,Select,Start;
+# no I line since 0.7.2, and since 0.7.3 Pinedra_MiSTer.sv asks for no info: the menu folder
+# appears with pinedra_setup, so nothing that could not start is in the menu
+# the core's version (SemVer, doc/DISTRIBUTION.md "Versions"): MAJOR for an interface a driver
+# must change for, MINOR for a new ability (its identity level, CORE.md §6), PATCH for fixes, a
+# new seed; release/pack.sh writes it into pinedra/VERSIONS. The core writes the same number into
+# its control block (doc/CORE.md §6, 0x58, from 1.1.0): rtl/core/core_top.sv's VER_MAJOR, VER_MINOR
+# and VER_PATCH, which fpga/mkconfstr.py compares with this line at every compile
+V,v1.6.2

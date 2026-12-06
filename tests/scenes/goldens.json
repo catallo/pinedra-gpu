@@ -1,0 +1,15 @@
+{
+  "blend_alpha_multitex": "c259986dd2c041e4549053d796e6c20030973e8fb8bf2cdc680e1826351b0b3d",
+  "clear_sequence": "dea236986e9efa631111e7dee57eb2e2384c862569507fb4f90911426f15dc8d",
+  "discard_depth_clear": "7cbb28c6a4c0ab4bedf751740573c36edc7fe6b1b63795866906c5a5f81008f9",
+  "floor_fog": "2d2bbf60ab89f6455f121a59cabe1c84abc5b0affd4b978e4b9f49027e9ed06d",
+  "frame_sequence": "c89dfb4baa33c426ed6f0d921d4b46bc8afbfdb642cfe6029b4c2035473ae89f",
+  "gradients": "83a1db675a88bf7d381b4e465f47605a61363d9588f2ea8395859d077eec75ff",
+  "large_texture": "fc9ef2fd8b778b0a8b0456110cda282137ccbcf92ef15debd39bdbcb1e771a86",
+  "many_states": "107a34e1d1455fe6fbbc3d366cbf7533bf3abfaa3b2dfd7078e888289a144996",
+  "mesh_seams": "dc7e23361d2b6911b6e20e5e752092a7a2612dda7cabef7861bde24c6608fa30",
+  "partial_clears": "a4cbce62aa9274ca8d20f3b11d43c8d3513407f3c75d4c20f6b95be85431fcec",
+  "render_target": "3f66f4c5451fd8ef0612f7c7e7781b5d1b590eee0aa952142a9a0b1b1fe88726",
+  "rows_cube": "45e55e954f4c86b2942d3fec4b8441c2f0ff1a9524161b10cab18307f79139f9",
+  "textured_cube": "8d4b7953ecda04fd9a797db5cddbf1e0fb122b22668e9eac800a56ad07bdf116"
+}

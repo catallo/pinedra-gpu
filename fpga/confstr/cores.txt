@@ -1,0 +1,13 @@
+# The cores build.sh cores makes from one compile: one name a line, each a core of its own,
+# confstr/pinedra.txt with the name as the core's. Since 2026-11-21 one core serves every game:
+# Pinedra Collection's (pinedra/config/Pinedra Collection.rbf; named Pinedra Collection until
+# 2026-11-21). Each game's shortcut loads it and names it with Main's <setname> (p_ and the game's name), which Main takes
+# for the core's name everywhere a core's name counts: /tmp/CORENAME (the daemon starts the game by
+# it), the OSD's settings file, the controller maps, MiSTer.ini's sections (doc/DISTRIBUTION.md,
+# "One core for every game": a core configured without a compile for each game). Until then each game had a
+# core file of its own (28 copies of 4.6 MB that differed in the name alone). The games' names
+# live in ports/launcher/cores.txt; a name for one more core here only for a core whose OSD
+# lines differ from pinedra.txt's. "Pinedra SDK" is the SDK's (fpga/confstr/sdk.txt, sdk/): the
+# same core, which the testers' ports ship as their own (it is not in the package).
+Pinedra Collection
+Pinedra SDK
