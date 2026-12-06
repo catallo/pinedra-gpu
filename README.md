@@ -12,6 +12,11 @@ with bilinear and trilinear filtering, the texture environment, fog, alpha, dept
 blending, multisampling, and the write-out of each finished tile to the framebuffer in shared memory.
 Transformation, lighting and clipping stay on the ARM, in the driver.
 
+At 100 MHz the core draws with two pixel pipelines, two pixels per clock: 200 M pixels/s with one
+bilinear texture, 100 M with two textures or trilinear. Its texture cache delivers 800 M bilinear texel
+reads per second, and triangle setup in floating point handles about 0.8 M triangles per second. The
+FPGA is 98 % full: the GPU takes 85 % of the logic, the MiSTer framework the rest.
+
 This repository holds the core. The other parts of the stack:
 
 - **[pinedra-driver](https://github.com/catallo/pinedra-driver)**: the driver for the MiSTer's ARM
@@ -19,7 +24,10 @@ This repository holds the core. The other parts of the stack:
 - **[Pinedra Collection](https://github.com/pinedra-collection/collection)**: the launcher and the
   build recipes of the games, apps and demos that run on Pinedra GPU.
 
-Players install all of it together as a Pinedra GPU release.
+Pinedra GPU stands on its own: any program on the MiSTer's ARM can draw with the core and the driver,
+and the porters' guide in pinedra-driver says how. Pinedra Collection is one program that uses it, a
+collection of games, apps and demos with a launcher for players. Each Collection release ships a
+tested Pinedra GPU core and driver inside it, as a game ships its engine.
 
 ## What is here
 
@@ -80,10 +88,10 @@ compiles several seeds side by side on a build machine reached by ssh (`PND_BUIL
 their slack. `doc/TIMING.md` has the design rules for 100 MHz and the way new blocks are closed.
 
 After a compile that met timing, `./build.sh cores` makes the core files a release carries
-(`output_files/cores/`, named in `fpga/confstr/cores.txt`). To try one on a MiSTer, install a Pinedra
-GPU release and put the new `Pinedra Collection.rbf` in place of the release's file in
-`/media/fat/pinedra/config/`. The release's driver and launcher work with it as long as the core's
-interface (`doc/CORE.md`) stays the same.
+(`output_files/cores/`, named in `fpga/confstr/cores.txt`). To try one on a MiSTer with games, install Pinedra
+Collection and put the new `Pinedra Collection.rbf` in place of its file in `/media/fat/pinedra/config/`.
+Collection's driver and launcher work with it as long as the core's interface (`doc/CORE.md`) stays the
+same.
 
 ## Contributing
 
