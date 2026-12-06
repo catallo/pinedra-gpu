@@ -15,7 +15,10 @@ Transformation, lighting and clipping stay on the ARM, in the driver.
 At 100 MHz the core draws with two pixel pipelines, two pixels per clock: 200 M pixels/s with one
 bilinear texture, 100 M with two textures or trilinear. Its texture cache delivers 800 M bilinear texel
 reads per second, and triangle setup in floating point handles about 0.8 M triangles per second. The
-FPGA is 98 % full: the GPU takes 85 % of the logic, the MiSTer framework the rest.
+FPGA is 98 % full: the GPU takes 85 % of the logic, and our own framework the rest. That framework
+(`fpga/own/`) is written from scratch to MiSTer's interface: it talks to MiSTer's main program like any
+core, and does HDMI with scaling, analog video, sound and the on-screen menu itself. MiSTer's own
+framework is not part of the core.
 
 This repository holds the core. The other parts of the stack:
 
@@ -37,7 +40,7 @@ tested Pinedra GPU core and driver inside it, as a game ships its engine.
 | `model/pinedra/` | The specification's executable form, bit-exact, in pure Python without dependencies, and the host side of the driver as the model has it (`model/pinedra/gl/`) |
 | `tests/` | The model's tests and the golden scenes (`tests/scenes/`) |
 | `rtl/` | The GPU in SystemVerilog: setup, binner, rasterizer, interpolation, texturing, shading, the tile renderer, scan-out |
-| `fpga/own/` | The MiSTer core around it: the top level, the link to MiSTer's main program, HDMI with scaling, the on-screen menu, sound, analog video, and the Quartus project |
+| `fpga/own/` | Our own framework, the MiSTer core around the GPU: the top level, the link to MiSTer's main program, HDMI with scaling, the on-screen menu, sound, analog video, and the Quartus project |
 | `sim/` | Verilator benches, one per block and a few for the whole core |
 | `tools/` | Trace replay and comparison (`tools/replay_trace.py`, `tools/compare_png.py`), device tools (`tools/core/`), timing probes and seed sweeps (`tools/probe/`) |
 | `doc/` | Besides the specification: the core's data formats and memory map (`CORE.md`), the timing rules (`TIMING.md`), the framework's description (`FRAMEWORK_INTERFACE.md`) |
