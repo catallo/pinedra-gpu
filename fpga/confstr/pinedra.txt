@@ -50,4 +50,4 @@ jn,A,B,X,Y,L,R,Select,Start;
 # new seed; release/pack.sh writes it into pinedra/VERSIONS. The core writes the same number into
 # its control block (doc/CORE.md §6, 0x58, from 1.1.0): rtl/core/core_top.sv's VER_MAJOR, VER_MINOR
 # and VER_PATCH, which fpga/mkconfstr.py compares with this line at every compile
-V,v1.6.2
+V,v1.6.3

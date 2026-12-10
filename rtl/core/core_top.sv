@@ -15,20 +15,23 @@
 
 module core_top #(
     parameter logic [31:0] CTRL = 32'h3100_0000,
-    parameter logic [31:0] VERSION = 32'd20,     // identity level (doc/CORE.md §6): 20 = core 1.6.0
+    parameter logic [31:0] VERSION = 32'd21,     // identity level (doc/CORE.md §6): 21 = core 1.6.3
     // the core's version (SemVer, doc/DISTRIBUTION.md "Versions"), written after reset with the
     // identity into the control block's 0x58 (level 15 on): the V line of fpga/confstr/pinedra.txt
     // says the same, which fpga/mkconfstr.py checks at every compile. A new number is a new
     // design: it is set before a seed sweep, not after
     parameter logic [15:0] VER_MAJOR = 16'd1,
     parameter logic [15:0] VER_MINOR = 16'd6,
-    parameter logic [15:0] VER_PATCH = 16'd2,     // 1.6.2: I2S's data and word select a clock before the bit clock
+    parameter logic [15:0] VER_PATCH = 16'd3,     // 1.6.3: the analog path takes the scanout's pixels where they start (vid_pe)
                                                   // falls, as MiSTer's (I/O boards' DAC: static with 1.6.1). 1.6.1: an I/O board with an expander (A/V Pro 9.2): the
                                                   // sound pins from registers in their I/O cells, the mode
                                                   // switch after two agreeing reads (fpga/own, as MiSTer's
                                                   // framework since 2026-10-16); 1.6.0: MiSTer's second pad passed on (input ring types 5
                                                   // and 6, doc/CORE.md §6); 1.5.0: the OSD's Video page
     parameter int POLL = 4096,
+    // the core clock in MHz (fpga/own/pinedra_top.sv): 100, or 125 in the fast core (PND_CLK125). The scanout counts
+    // CLK_MHZ / 25 clocks a 25 MHz period; 0x58 [63:48] says it to programs (0 at 100: as every core before)
+    parameter int CLK_MHZ = 100,
     parameter UCODE = "setup_ucode.hex"
 ) (
     input  logic        clk,
@@ -56,6 +59,8 @@ module core_top #(
     input  logic        vsync_analog,        // the vertical sync follows the scanout, not HDMI (OSD)
     output logic [7:0]  vid_r, vid_g, vid_b,
     output logic        vid_hs, vid_vs, vid_de, vid_f1, vid_15k,
+    output logic        vid_pe,              // 15 kHz: the framework takes a pixel at the video clock after it is 1
+                                             // (scanout.sv; doc/FRAMEWORK_INTERFACE.md section 4; core 1.6.3)
     output logic        vid_retimed,         // pulse: the analog video's line or field length changed (a mode, a
                                              // program's refresh, CTRL + 0x70; core 1.4.0): the framework's "new
                                              // mode" (doc/FRAMEWORK_INTERFACE.md section 25), so that HDMI follows
@@ -260,13 +265,13 @@ module core_top #(
     assign vid_r = shown ? sc_r : 8'd0;
     assign vid_g = shown ? sc_g : 8'd0;
     assign vid_b = shown ? sc_b : 8'd0;
-    scanout u_scan (
+    scanout #(.PIX_CLKS(CLK_MHZ / 25)) u_scan (
         .clk, .rst, .cfg_31k(vid_31k), .cfg_50hz(vid_50hz), .cfg_lines(vid_lines),
         .cfg_hpos(pos_h), .cfg_vpos(pos_v), .cfg_blend(pos_mix), .cfg_scan(scan_cfg),
         .fb_base, .fb_w, .fb_h, .fb_stride,
         .m_rd(s_rd), .m_addr(s_addr), .m_bcnt(s_bcnt), .m_busy(m_busy[5] || i_we), .m_dout(dq_scan),
         .m_dout_ready(m_rdy[5]), .vid_r(sc_r), .vid_g(sc_g), .vid_b(sc_b), .vid_hs, .vid_vs, .vid_de, .vid_f1, .vid_15k,
-        .underrun(scan_underrun), .shown_base(scan_base), .taken(scan_taken), .retimed(vid_retimed));
+        .vid_pe, .underrun(scan_underrun), .shown_base(scan_base), .taken(scan_taken), .retimed(vid_retimed));
     input_bridge #(.CTRL(CTRL)) u_input (
         .clk, .rst, .ps2_key, .ps2_mouse, .ps2_mouse_ext, .joy, .joy_l, .joy_r, .pad_ev,
         .disp_new, .disp_word, .status,
@@ -288,7 +293,8 @@ module core_top #(
     logic [11:0] clr_x0, clr_y0, clr_x1, clr_y1;
     logic [2:0]  clr_mask;
     logic [15:0] clr_state;
-    cmd_proc #(.CTRL(CTRL), .VERSION(VERSION), .RELEASE({VER_MAJOR, VER_MINOR, VER_PATCH}), .POLL(POLL)) u_cp (
+    cmd_proc #(.CTRL(CTRL), .VERSION(VERSION), .RELEASE({VER_MAJOR, VER_MINOR, VER_PATCH}),
+        .CLK_MHZ(CLK_MHZ == 100 ? 16'd0 : 16'(CLK_MHZ)), .POLL(POLL)) u_cp (
         .clk, .rst, .m_rd(m_rd[1]), .m_we(m_we[1]), .m_addr(m_addr[1]), .m_bcnt(m_bcnt[1]), .m_din(m_din[1]),
         .m_be(m_be[1]), .m_busy(m_busy[1]), .m_dout(dq_cp), .m_dout_ready(m_rdy[1]),
         .r_start, .r_desc, .r_done, .r_bad, .r_cycles(st_cyc),

@@ -9,15 +9,27 @@
 //   11.2  composite sync: its leading edges keep the line's distance through the vertical
 //         sync; the pins' polarity; the YPbPr matrix; which picture goes out;
 //   9.4   direct video's made-up data enable.
+// With CLK125 defined (make run125) the core's clock is 125 MHz, as in the 125 MHz core (PND_CLK125):
+// the video clock a fifth of it, the scanout's registers changing every 5th clock (10th at 15 kHz), and
+// the meter's words of time still in cycles of 10 ns, so every expected value stays as it is.
 
 `timescale 1ns/1ps
 module tb_own_ana;
     logic clk = 0, hclk = 0, rst = 1;
-    always #5 clk = ~clk;
     always #3.4 hclk = ~hclk;
+`ifdef CLK125
+    localparam int CMHZ = 125, CLAST = 4;
+    always #4 clk = ~clk;
+    logic [2:0] cnt = 0;
+    always @(posedge clk) cnt <= (cnt == 3'(CLAST)) ? 3'd0 : cnt + 3'd1;
+    wire clk_vid = cnt >= 3'd3;                      // a fifth of clk
+`else
+    localparam int CMHZ = 100, CLAST = 3;
+    always #5 clk = ~clk;
     logic [1:0] cnt = 0;
     always @(posedge clk) cnt <= cnt + 2'd1;
     wire clk_vid = cnt[1];                           // a quarter of clk
+`endif
 
     int errors = 0;
     task automatic err(input string s);
@@ -42,8 +54,9 @@ module tb_own_ana;
         h ^= h >> 15; h *= 32'h2C1B3C6D; h ^= h >> 13;
         return h[23:0];
     endfunction
-    // changes where the video clock falls: the video clock's registers take it in mid-pixel
-    always @(posedge clk) if (cnt == 2'd3) begin
+    // changes where the video clock falls: the video clock's registers take it in mid-pixel. PL is a
+    // pixel's time in 10 ns (4, 8 at 15 kHz), `sub` steps by a video clock's (40 ns)
+    always @(posedge clk) if (int'(cnt) == CLAST) begin
         sub <= sub + 4;
         if (sub + 4 >= PL) begin
             sub <= 0;
@@ -75,11 +88,18 @@ module tb_own_ana;
         h_rgb <= col(hx + 5000, hy);
     end
     logic hdmi_vs = 0;
-    int   hd_period = 1666667;
+    int   hd_period = 1666667;                       // in 10 ns
+`ifdef CLK125
+    initial forever begin
+        #(real'(hd_period) * 10.0 - 1000.0) hdmi_vs = 1;
+        #1000 hdmi_vs = 0;
+    end
+`else
     initial forever begin
         repeat (hd_period - 100) @(posedge clk); #3; hdmi_vs = 1;
         repeat (100) @(posedge clk); #2; hdmi_vs = 0;
     end
+`endif
 
     // ---- the blocks ----
     logic [11:0]  fb_w = 640, fb_h = 480;
@@ -89,7 +109,8 @@ module tb_own_ana;
     int           n_fill = 0;                        // changes of it
     logic         hold = 0;
     logic [287:0] vmeas;
-    vid_meter u_meter (.clk, .rst, .hs, .vs, .de, .f1, .v15k, .hdmi_vs, .fb_w, .fb_h, .retimed, .fill, .hold, .vmeas);
+    vid_meter #(.CLK_MHZ(CMHZ)) u_meter (.clk, .rst, .hs, .vs, .de, .f1, .v15k, .hdmi_vs, .fb_w, .fb_h, .retimed,
+        .fill, .hold, .vmeas);
 
     logic        csync = 0, ypbpr = 0, pol_h = 0, pol_v = 0, sel_h = 0;
     logic [23:0] d_rgb, vga_rgb;

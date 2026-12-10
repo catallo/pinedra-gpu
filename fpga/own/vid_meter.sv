@@ -4,7 +4,10 @@
 // Main asks with command 0x23 and reads eighteen words; from them it reports the mode and
 // sets the HDMI mode again when the core's video has changed. The core's video is of this
 // clock (its registers change every 4th clock, every 8th at 15 kHz: the video clock is a
-// quarter of it), so all of it is counted here, in clocks of 10 ns:
+// quarter of it), so all of it is counted here, in clocks of 10 ns. In the 125 MHz core (CLK_MHZ 125,
+// PND_CLK125: its registers change every 5th clock, every 10th at 15 kHz) four clocks in five count
+// (`tk`): main takes the times as 100 MHz cycles (section 3.1), and a line, its parts and a field of
+// that core's video all last a whole number of fives, so the counts are exact:
 //
 //   W1         [7:0] a counter that goes up once the width, the height or the framebuffer's
 //              size (the "new mode" of section 13.3), or the core's line or field length
@@ -37,7 +40,9 @@
 // way, exactly when the level does, as a toggle would, and cannot cancel the other two
 // either. (The level back where it was by the field's end is no change, as for the toggles.)
 
-module vid_meter (
+module vid_meter #(
+    parameter int CLK_MHZ = 100                      // the clock's rate: 100, or 125 in the 125 MHz core (below 400)
+) (
     input  logic         clk,
     input  logic         rst,
     input  logic         hs, vs, de, f1, v15k,       // the core's video: positive syncs
@@ -73,27 +78,46 @@ module vid_meter (
     wire  [12:0] lines = il ? {1'b0, ln_f} + {1'b0, ln_p} : {1'b0, ln_f};
     wire  [15:0] pix   = v15k ? {3'd0, de1[15:3]} : {2'd0, de1[15:2]};
 
+    // which clocks count as 10 ns: all of them at 100 MHz; at CLK_MHZ above it, 100 of every CLK_MHZ
+    // spread evenly (four in five at 125, in a fixed round of five)
+    logic        tk;
+    generate
+        if (CLK_MHZ == 100) begin : g_tk100
+            assign tk = 1'b1;
+        end else begin : g_tk
+            logic [8:0] ta = 9'd0;                   // 100 added a clock, CLK_MHZ taken with each count
+            logic       tq = 1'b0;
+            always_ff @(posedge clk) begin
+                if (ta + 9'd100 >= 9'(CLK_MHZ)) begin ta <= ta + 9'd100 - 9'(CLK_MHZ); tq <= 1'b1; end
+                else begin ta <= ta + 9'd100; tq <= 1'b0; end
+            end
+            assign tk = tq;
+        end
+    endgenerate
+    wire  [27:0] t28 = {27'd0, tk};
+    wire  [15:0] t16 = {15'd0, tk};
+
     always_ff @(posedge clk) begin
         hs_q <= hs; vs_q <= vs; de_q <= de;
         hv   <= {hv[1:0], hdmi_vs};
 
-        th  <= (th  != '1) ? th  + 28'd1 : th;
-        tv  <= (tv  != '1) ? tv  + 28'd1 : tv;
-        thd <= (thd != '1) ? thd + 28'd1 : thd;
-        if (hs && !hs_q) begin hp <= th; th <= 28'd1; end
+        th  <= (th  != '1) ? th  + t28 : th;
+        tv  <= (tv  != '1) ? tv  + t28 : tv;
+        thd <= (thd != '1) ? thd + t28 : thd;
+        if (hs && !hs_q) begin hp <= th; th <= t28; end
         if (!hs && hs_q && top != 8'hFF) top <= top + 8'd1;
         if (!vs && vs_q) top <= 8'd0;
-        if (hv[1] && !hv[2]) begin hdp <= thd; thd <= 28'd1; end
+        if (hv[1] && !hv[2]) begin hdp <= thd; thd <= t28; end
 
         // the first active line
-        if (!hs && hs_q) tbp <= 16'd1;
-        else if (tbp != 16'hFFFF) tbp <= tbp + 16'd1;
+        if (!hs && hs_q) tbp <= t16;
+        else if (tbp != 16'hFFFF) tbp <= tbp + t16;
         if (de && !de_q && !seen) begin
             in1  <= 1'b1;
-            tde  <= 16'd1;
+            tde  <= t16;
             bp1  <= tbp[15:2];
             top1 <= top;
-        end else if (in1 && tde != 16'hFFFF) tde <= tde + 16'd1;
+        end else if (in1 && tde != 16'hFFFF) tde <= tde + t16;
         if (!de && de_q) begin
             if (in1) begin
                 in1  <= 1'b0;
@@ -112,7 +136,7 @@ module vid_meter (
 
         // a field ends
         if (vs && !vs_q) begin
-            vp <= tv; tv <= 28'd1;
+            vp <= tv; tv <= t28;
             ln_f <= ln; ln_p <= ln_f; ln <= 12'd0;
             f_a <= f1; f_b <= f_a;
             seen <= 1'b0; in1 <= 1'b0;

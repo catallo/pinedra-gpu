@@ -9,12 +9,16 @@ mixes each interlaced line with the output line under it the same way.
 
   python3 run.py            all cases
   python3 run.py NAME ...   only these
+
+PIX=5 (make PIX=5): the 125 MHz core's scanout, 5 core clocks a 25 MHz period (obj_dir5).
 """
 import os
 import subprocess
 import sys
 
 M = 0xFFFFFFFF
+PIX = int(os.environ.get('PIX', '4'))      # core clocks a 25 MHz period
+OBJ = 'obj_dir' if PIX == 4 else f'obj_dir{PIX}'
 
 # H: total, sync begin, sync end, half line; V per field: active, total of the
 # field of the upper lines (or of every progressive field), sync begin, sync end;
@@ -89,9 +93,9 @@ def expected_retimes(args):
 
 
 def line_clocks(md):
-    """A line in core clocks (100 MHz): 4 a pixel at 31 kHz, 8 at 15 kHz, and the half pixel."""
-    k = 4 if md['clk'] == 25e6 else 8
-    return md['h'][0] * k + (4 if md.get('half') else 0)
+    """A line in core clocks (25 MHz x PIX): PIX a pixel at 31 kHz, 2 PIX at 15 kHz, and the half pixel."""
+    k = PIX if md['clk'] == 25e6 else 2 * PIX
+    return md['h'][0] * k + (PIX if md.get('half') else 0)
 
 
 def is_long(md, j):
@@ -275,9 +279,9 @@ def run_case(name, fields=3):
     out = f'dump_{name}.txt'
     plus = [f'+{k}={v:x}' if k == 'base' else f'+{k}={v}' for k, v in args.items() if k != 'scan']
     plus += [f'+scan{i}={scan_entry(*args["scan"][m]):x}' for i, m in enumerate(ORDER) if m in args.get('scan', {})]
-    subprocess.run(['obj_dir/Vtb_scanout', f'+out={out}', f'+fields={fields}'] + plus,
+    subprocess.run([f'{OBJ}/Vtb_scanout', f'+out={out}', f'+fields={fields}'] + plus,
                    check=True, stdout=subprocess.DEVNULL)
-    got, first, under, hper, vper, retimes = [], None, None, None, None, None
+    got, first, under, hper, vper, retimes, fper = [], None, None, None, None, None, {}
     for line in open(out):
         p = line.split()
         if p[0] == 'first_field':
@@ -288,6 +292,8 @@ def run_case(name, fields=3):
             hper = (int(p[1]), int(p[2]))
         elif p[0] == 'vper':
             vper = (int(p[1]), int(p[2]))
+        elif p[0] == 'fper':
+            fper[int(p[1])] = (int(p[2]), int(p[3]))
         elif p[0] == 'retimed':
             retimes = int(p[1])
         else:
@@ -312,14 +318,20 @@ def run_case(name, fields=3):
     frame = (2 * md['v'][1] - 1 if md['il'] else md['v'][1]) * lc
     t_ok = hper == (lc, lc) and (vper[0] + vper[1] == frame if md['il'] else vper == (frame, frame))
     if md['il']:
-        t_ok = t_ok and vper[1] - vper[0] <= 16 + (4 if md.get('half') else 0)
+        t_ok = t_ok and vper[1] - vper[0] <= 4 * PIX + (PIX if md.get('half') else 0)
     if not t_ok:
         ok = False
         msg += f' timing: lines {hper} clocks (expected {lc}), fields {vper} (frame {frame})'
+    # the lines as the framework's analog path takes them (vid_pe, core 1.6.3), at each of the video
+    # clock's PIX phases: as long as the scanout's, a half pixel at 15 kHz too
+    bad = {p: f for p, f in sorted(fper.items()) if f != (lc, lc)}
+    if len(fper) != PIX or bad:
+        ok = False
+        msg += f' the framework takes lines of {bad or fper} clocks (expected {lc})'
     if retimes != expected_retimes(args):
         ok = False
         msg += f' retimed {retimes} times, expected {expected_retimes(args)}'
-    hz = 100e6 / (frame / (2 if md['il'] else 1))
+    hz = 25e6 * PIX / (frame / (2 if md['il'] else 1))
     print(f'{name:16s} {mode}  first field {first}  {len(got):7d} runs  {hz:8.4f} Hz  {"PASS" if ok else "FAIL " + msg}')
     os.remove(out) if ok else None
     return ok

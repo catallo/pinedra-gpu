@@ -10,10 +10,12 @@
 // lines), both stepped with a quotient and a remainder computed once per
 // field. 640 x 480 is shown 1:1 in 480p and 480i.
 //
-// Everything runs in the core clock. A pixel lasts 4 clocks (25 MHz) at
-// 31 kHz and 8 (12.5 MHz) at 15 kHz; the framework samples the registered
-// outputs with CLK_VIDEO = 25 MHz from the core clock's PLL, so it sees
-// every pixel exactly once (twice at 15 kHz).
+// Everything runs in the core clock. A pixel lasts PIX_CLKS clocks (25 MHz)
+// at 31 kHz and twice as many (12.5 MHz) at 15 kHz: 4 and 8 at 100 MHz, 5 and
+// 10 in the 125 MHz core (fpga/own/pinedra_top.sv, PND_CLK125); the framework
+// samples the registered outputs with CLK_VIDEO = 25 MHz from the core clock's
+// PLL, a rise every PIX_CLKS of the core clock's, so it sees every pixel
+// exactly once (twice at 15 kHz).
 //
 // Every line of a mode has the same length: 59.97 Hz at 480p and 480i,
 // 59.94 at 240p, 50.00 at 576i, 50.02 at 288p (HDMI with vsync_adjust
@@ -64,7 +66,9 @@
 // buffer's size; wider ones are shown as without cfg_blend); the picture's
 // last output line has none under it and is shown as it is.
 
-module scanout (
+module scanout #(
+    parameter int PIX_CLKS = 4            // core clocks a 25 MHz period: 4 at 100 MHz, 5 at 125 MHz
+) (
     input  logic        clk,
     input  logic        rst,
     input  logic        cfg_31k,          // 1: 480p at 31 kHz, 0: 15 kHz
@@ -88,6 +92,9 @@ module scanout (
     output logic        vid_hs, vid_vs, vid_de,   // syncs active high
     output logic        vid_f1,           // interlaced: 1 in the field of the lower lines
     output logic        vid_15k,          // a pixel every other video clock
+    output logic        vid_pe,           // 15 kHz: 1 in the video clock period that follows a pixel's start (fpga/own
+                                          // takes the pixel at the video clock after it, so that a line half a pixel
+                                          // longer keeps its length on the analog pins: core 1.6.3)
     output logic        underrun,         // pulse: a line started before its fetch had finished
     output logic [31:0] shown_base,       // the framebuffer this field shows (taken with the mode)
     output logic        taken,            // pulse: shown_base is taken (the end of a field's active lines)
@@ -180,8 +187,11 @@ module scanout (
     end
 
     // ------------------------------------------------------------------ timing
-    logic [2:0] div;
-    logic [1:0] stl;                  // the divider waits: the half pixel at a 15 kHz line's end
+    // PIX_CLKS 4 is the 100 MHz core's divider as it always was (3 bits, wrapping); 5 counts 0 to 9
+    localparam bit P4 = PIX_CLKS == 4;
+    localparam int DW = P4 ? 3 : 4, TW = P4 ? 2 : 3;
+    logic [DW-1:0] div;
+    logic [TW-1:0] stl;               // the divider waits: the half pixel at a 15 kHz line's end
     logic       ce;
     logic [9:0] h, v;
     logic       fld, nfld;
@@ -192,10 +202,15 @@ module scanout (
 
     wire        half_now = ce && eol && mhalf;
     always_ff @(posedge clk) begin
-        if (half_now) stl <= 2'd3;
-        else if (stl != 2'd0) stl <= stl - 2'd1;
-        if (!half_now && stl == 2'd0) div <= div + 3'd1;
-        ce  <= m31 ? (div[1:0] == 2'd3) : (div == 3'd7);
+        if (half_now) stl <= TW'(PIX_CLKS - 1);
+        else if (stl != '0) stl <= stl - 1'b1;
+        if (!half_now && stl == '0) div <= (P4 || div != DW'(2 * PIX_CLKS - 1)) ? div + 1'b1 : '0;
+        // the outputs change with the clock after ce (div 0 to 1, or 0 for PIX_CLKS clocks more at a half
+        // pixel); vid_pe is 1 over the PIX_CLKS clocks after that change in which div counts 1 to PIX_CLKS,
+        // once a pixel
+        vid_pe <= !half_now && stl == '0 && (P4 ? !div[2] : div < DW'(PIX_CLKS));
+        ce  <= P4 ? (m31 ? (div[1:0] == 2'd3) : (div == DW'(7)))
+                  : (m31 ? (div == DW'(PIX_CLKS - 1) || div == DW'(2 * PIX_CLKS - 1)) : (div == DW'(2 * PIX_CLKS - 1)));
         // one clock, at the take (a clock of ce)
         retimed <= take && (qhtot != h_tot || qvtot != v_tot || qhalf != mhalf || q31 != m31 || qil != mil);
         if (ce) begin

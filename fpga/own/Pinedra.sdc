@@ -10,6 +10,24 @@ create_clock -name clk3_50 -period 20.000 [get_ports clk3_50]
 # the PLL makes it before main has set a mode, 148.5 MHz (u_hpll), the audio clock (u_apll).
 # The HPS's user clock and the routed SPI's clock are made in ip/intel.sdc.
 derive_pll_clocks
+
+# The 125 MHz core (PND_CLK125: ip/core_pll_u.v, pinedra_top.sv): its core clock is analysed as 100 MHz, the
+# clock the design is built and closed for (SPEC D16, doc/TIMING.md), and runs 25 % above that analysis, which
+# the device's bit-exact frames vouch for (doc/TIMING_LOG.md, 2026-12-09). Made from the same VCO as the 25 MHz
+# video clock, so that the two keep their latencies and the analysis its 4:1 (an override at the counter's own
+# pin, the trials', lost them and showed holds 2 to 3 ns short from the scanout to the analog overlay).
+# Only where the PLL makes 125 MHz: any other core clock is analysed as it is.
+set pnd_core [get_clocks -nowarn {u_pll|*general?0?.gpll~PLL_OUTPUT_COUNTER|divclk}]
+set pnd_vco  [get_clocks -nowarn {u_pll|*general?0?.gpll~FRACTIONAL_PLL|vcoph?0?}]
+if {[get_collection_size $pnd_core] == 1 && [get_collection_size $pnd_vco] == 1 &&
+    abs([get_clock_info -period $pnd_core] - 8.0) < 0.01} {
+    set pnd_d [expr {round(40.0 / [get_clock_info -period $pnd_vco])}]
+    post_message -type info "Pinedra.sdc: the 125 MHz core, its clock analysed as 100 MHz (VCO / $pnd_d * 4)"
+    create_generated_clock -name {u_pll|altera_pll_i|general[0].gpll~PLL_OUTPUT_COUNTER|divclk} \
+        -source [get_pins -compatibility_mode {u_pll|altera_pll_i|general[0].gpll~PLL_OUTPUT_COUNTER|vco0ph[0]}] \
+        -divide_by $pnd_d -multiply_by 4 \
+        [get_pins -compatibility_mode {u_pll|altera_pll_i|general[0].gpll~PLL_OUTPUT_COUNTER|divclk}]
+}
 derive_clock_uncertainty
 
 # Main sets the pixel clock for its mode, up to what the transmitter takes (165 MHz): the

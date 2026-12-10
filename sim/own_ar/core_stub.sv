@@ -1,6 +1,7 @@
 module core_top #(
     parameter logic [31:0] CTRL = 32'h3100_0000,
     parameter logic [31:0] VERSION = 32'd11,
+    parameter int          CLK_MHZ = 100,                // the core's clock (pinedra_top: 125 in PND_CLK125)
     parameter int POLL = 4096,
     parameter UCODE = "setup_ucode.hex"
 ) (
@@ -28,6 +29,7 @@ module core_top #(
     input  logic        vsync_analog,        // the vertical sync follows the scanout, not HDMI (OSD)
     output logic [7:0]  vid_r, vid_g, vid_b,
     output logic        vid_hs, vid_vs, vid_de, vid_f1, vid_15k,
+    output logic        vid_pe,              // 15 kHz: the pixel taken at the video clock after it (section 28)
     output logic        vid_retimed,         // pulse: the video's line or field length changed (section 25)
     input  logic [10:0] ps2_key,             // hps_io's keyboard, mouse and joystick 0 (input_bridge.sv)
     input  logic [24:0] ps2_mouse,
@@ -79,6 +81,7 @@ module core_top #(
     end
     assign vid_f1 = 1'b0;
     assign vid_15k = 1'b0;
+    assign vid_pe = 1'b1;
     assign vid_retimed = 1'b0;                       // its timing never changes
     wire unused = &{1'b0, clk_2x, ddr_busy, ddr_dout, ddr_dout_ready, hdmi_vbl, hdmi_waits, vid_31k, vid_50hz, vid_lines,
                     vsync_analog, ps2_key, ps2_mouse, ps2_mouse_ext, joy, joy_l, joy_r, pad_ev, status};
