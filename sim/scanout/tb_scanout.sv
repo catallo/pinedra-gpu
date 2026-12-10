@@ -3,9 +3,10 @@
 // {hash(A + 4), hash(A)}, so the reference knows every pixel. Read latency
 // and the share of busy clocks come from plusargs. The output is dumped once
 // per pixel clock, run-length encoded, from the first active pixel of a field
-// for +fields= fields.
+// for +fields= fields. PIX: the scanout's core clocks a 25 MHz period (4: the
+// 100 MHz core, 5: the 125 MHz one; Makefile PIX=5).
 `timescale 1ns/1ps
-module tb_scanout;
+module tb_scanout #(parameter int PIX = 4);
     logic clk = 0, rst = 1;
     always #5 clk = ~clk;
 
@@ -22,10 +23,10 @@ module tb_scanout;
     logic [7:0]  m_bcnt;
     logic [63:0] m_dout = 64'd0;
     logic [7:0]  vid_r, vid_g, vid_b;
-    logic        vid_hs, vid_vs, vid_de, vid_f1, vid_15k, underrun;
+    logic        vid_hs, vid_vs, vid_de, vid_f1, vid_15k, vid_pe, underrun;
     logic [31:0] shown_base;
     logic        taken, retimed;
-    scanout dut (.*);
+    scanout #(.PIX_CLKS(PIX)) dut (.*);
     int retimes = 0;
     always_ff @(posedge clk) if (retimed) retimes <= retimes + 1;
 
@@ -77,6 +78,36 @@ module tb_scanout;
         end
     end
 
+    // the framework's analog path (fpga/own/pinedra_top.sv; doc/FRAMEWORK_INTERFACE.md section 28): its 25 MHz
+    // clock rises with every PIX-th rise of the core's, at any one of the PIX (phase p); at 15 kHz it takes a
+    // pixel where ce_vid, registered from vid_pe, is 1, as the overlay takes the line sync. The rises of the
+    // line sync so taken, over the dumped fields: their shortest and longest distance in core clocks, for each
+    // phase. +oldce=1: ce_vid running free, as before core 1.6.3
+    int oldce = 0;
+    int vq = 0;
+    logic [PIX-1:0] fce = '1, fhs = '0;
+    longint ft [PIX];
+    longint fmin [PIX];
+    longint fmax [PIX];
+    initial for (int p = 0; p < PIX; p++) begin ft[p] = -1; fmin[p] = 1 << 30; fmax[p] = 0; end
+    always_ff @(posedge clk) begin
+        vq <= (vq == PIX - 1) ? 0 : vq + 1;
+        for (int p = 0; p < PIX; p++)
+            if (vq == p) begin
+                fce[p] <= !vid_15k ? 1'b1 : (oldce != 0) ? ~fce[p] : vid_pe;
+                if (fce[p]) begin
+                    fhs[p] <= vid_hs;
+                    if (vid_hs && !fhs[p] && starts >= 1 && starts <= fields) begin
+                        if (ft[p] >= 0) begin
+                            if (cyc - ft[p] < fmin[p]) fmin[p] <= cyc - ft[p];
+                            if (cyc - ft[p] > fmax[p]) fmax[p] <= cyc - ft[p];
+                        end
+                        ft[p] <= cyc;
+                    end
+                end
+            end
+    end
+
     // output: one sample per pixel clock (the clock after dut.ce), run-length encoded
     int fd, armed = 0, starts = 0, run = 0, vsyncs = 0, skip = 0;
     logic vs_d = 1'b0;
@@ -117,6 +148,7 @@ module tb_scanout;
         void'($value$plusargs("lat=%d", lat));
         void'($value$plusargs("busy=%d", busy_pct));
         void'($value$plusargs("fields=%d", fields));
+        void'($value$plusargs("oldce=%d", oldce));
         cfg_31k = v31[0]; cfg_50hz = v50[0]; cfg_lines = vl[1:0];
         cfg_hpos = vhp[4:0]; cfg_vpos = vvp[4:0]; cfg_blend = vbl[1:0];
         // +scan0= to +scan4=: the refresh table's 16-bit entries (480p, 480i, 240p, 576i, 288p), hex
@@ -145,6 +177,7 @@ module tb_scanout;
         $fdisplay(fd, "underruns %0d", underruns);
         $fdisplay(fd, "hper %0d %0d", hmin, hmax);
         $fdisplay(fd, "vper %0d %0d", vmin, vmax);
+        for (int p = 0; p < PIX; p++) $fdisplay(fd, "fper %0d %0d %0d", p, fmin[p], fmax[p]);
         $fdisplay(fd, "retimed %0d", retimes);
         $fclose(fd);
         $display("tb_scanout: %0d fields, %0d clocks, %0d underruns", fields, cyc, underruns);

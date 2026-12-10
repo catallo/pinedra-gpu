@@ -1,11 +1,13 @@
 VERILATOR ?= verilator
 RTL  = ../../rtl/core/scanout.sv
 TB   = tb_scanout.sv
-OBJ  = obj_dir
+# PIX=5: the 125 MHz core's scanout (5 core clocks a 25 MHz period), in obj_dir5
+PIX ?= 4
+OBJ  = obj_dir$(if $(filter 4,$(PIX)),,$(PIX))
 run: $(OBJ)/Vtb_scanout
-	python3 run.py
+	PIX=$(PIX) python3 run.py
 $(OBJ)/Vtb_scanout: $(RTL) $(TB)
-	$(VERILATOR) --binary --timing -O3 -Wall -Wno-fatal -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-WIDTHTRUNC -Wno-WIDTHEXPAND --top-module tb_scanout -Mdir $(OBJ) $(RTL) $(TB)
+	$(VERILATOR) --binary --timing -O3 -Wall -Wno-fatal -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-WIDTHTRUNC -Wno-WIDTHEXPAND --top-module tb_scanout -GPIX=$(PIX) -Mdir $(OBJ) $(RTL) $(TB)
 clean:
-	rm -rf $(OBJ) dump_*.txt
+	rm -rf obj_dir obj_dir5 dump_*.txt
 .PHONY: run clean

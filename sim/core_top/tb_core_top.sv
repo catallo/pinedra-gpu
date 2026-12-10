@@ -20,7 +20,7 @@ module tb_core_top;
     logic        vsync_analog = 1'b0;
     logic [1:0]  vid_lines = 2'd0;
     logic [7:0]  vid_r, vid_g, vid_b;
-    logic        vid_hs, vid_vs, vid_de, vid_f1, vid_15k, vid_retimed;
+    logic        vid_hs, vid_vs, vid_de, vid_f1, vid_15k, vid_pe, vid_retimed;
     logic [10:0] ps2_key = '0;
     logic [24:0] ps2_mouse = '0;
     logic [15:0] ps2_mouse_ext = '0;
@@ -99,9 +99,10 @@ module tb_core_top;
         // the stale doorbell (frame 5) must not start a frame
         repeat (2000) @(posedge clk);
         if (starts != 0) $display("ERROR: stale doorbell started a frame");
-        if (rd64(29'(32'h31000010 >> 3)) != {32'd19, 32'h5244_4E50}) begin $display("ERROR: identity word %016x", rd64(29'(32'h31000010 >> 3))); errors++; end
-        // the core's version beside it (identity level 15): core_top's VER_* parameters
-        if (rd64(29'(32'h31000058 >> 3)) != {16'd0, 16'd1, 16'd5, 16'd0}) begin $display("ERROR: version word %016x", rd64(29'(32'h31000058 >> 3))); errors++; end
+        if (rd64(29'(32'h31000010 >> 3)) != {dut.VERSION, 32'h5244_4E50}) begin $display("ERROR: identity word %016x", rd64(29'(32'h31000010 >> 3))); errors++; end
+        // the core's version beside it (identity level 15): core_top's VER_* parameters (the identity's level
+        // and the version as core_top's parameters say, so that a new core needs no change here)
+        if (rd64(29'(32'h31000058 >> 3)) != {16'd0, dut.VER_MAJOR, dut.VER_MINOR, dut.VER_PATCH}) begin $display("ERROR: version word %016x", rd64(29'(32'h31000058 >> 3))); errors++; end
         if (rd64(29'(32'h31000060 >> 3)) != 64'd0 || rd64(29'(32'h31000068 >> 3)) != 64'd0) begin
             $display("ERROR: +0x60 %016x, +0x68 %016x after reset, not 0", rd64(29'(32'h31000060 >> 3)), rd64(29'(32'h31000068 >> 3))); errors++;
         end

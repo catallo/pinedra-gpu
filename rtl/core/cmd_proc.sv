@@ -23,7 +23,8 @@
 //               (10 ns), when [63:32] is "WAIT" (0x54494157) and it is not 0; anything else: no
 //               waiting. Taken at every poll, the first too
 //   +0x58 core  the core's version after reset, with +0x10 (identity level 15): [15:0] PATCH,
-//               [31:16] MINOR, [47:32] MAJOR (RELEASE)
+//               [31:16] MINOR, [47:32] MAJOR (RELEASE), [63:48] the core clock in MHz, 0 for 100
+//               (CLK_MHZ: 125 in the 125 MHz core; every 100 MHz core writes 0, as all before)
 //   +0x60 host  the OSD lines hidden (identity level 16, core 1.2.0; core_top.sv, osd_hide): [15:0]
 //               the mask main asks the framework for (its lines' H and h flags, fpga/confstr), when
 //               [63:32] is "HIDE" (0x45444948); anything else: none hidden. Taken at every poll.
@@ -76,6 +77,7 @@ module cmd_proc #(
     parameter logic [31:0] CTRL = 32'h3100_0000,
     parameter logic [31:0] VERSION = 32'd2,
     parameter logic [47:0] RELEASE = 48'd0,  // the core's version, MAJOR, MINOR, PATCH (core_top), to +0x58
+    parameter logic [15:0] CLK_MHZ = 16'd0,  // the core clock in MHz to +0x58 [63:48]; 0: 100 MHz (core_top)
     parameter int POLL = 4096,
     parameter int POLL_BUSY = 4096          // the poll interval while a frame renders
 ) (
@@ -378,7 +380,7 @@ module cmd_proc #(
             st <= S_REL;
         end
         S_REL: begin                      // the core's version beside it (identity level 15)
-            push_word(CTRL + 32'h58, {16'd0, RELEASE}, 8'hFF);
+            push_word(CTRL + 32'h58, {CLK_MHZ, RELEASE}, 8'hFF);
             st <= S_CLR;
         end
         S_CLR: begin                      // the ARM's OSD words cleared: none of them outlives a core (level 16)

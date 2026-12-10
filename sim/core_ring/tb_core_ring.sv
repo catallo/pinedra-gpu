@@ -67,7 +67,7 @@ module tb_core_ring;
     initial vsync_analog = $test$plusargs("vsync_analog");
     logic [1:0]  vid_lines = 2'd0;
     logic [7:0]  vid_r, vid_g, vid_b;
-    logic        vid_hs, vid_vs, vid_de, vid_f1, vid_15k, vid_retimed;
+    logic        vid_hs, vid_vs, vid_de, vid_f1, vid_15k, vid_pe, vid_retimed;
     logic [10:0] ps2_key = '0;
     logic [24:0] ps2_mouse = '0;
     logic [15:0] ps2_mouse_ext = '0;

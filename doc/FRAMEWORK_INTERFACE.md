@@ -907,7 +907,8 @@ this paragraph; a bench that resets at every point of a burst is its test.
   The 25 MHz is the analog video clock; the scanout's outputs are 100 MHz
   registers that change every 4th clock (every 8th at 15 kHz), sampled by
   the 25 MHz clock with a pixel enable that is always 1 at 31 kHz and
-  every second cycle at 15 kHz.
+  every second cycle at 15 kHz: from core 1.6.3 the cycle the core names
+  (`vid_pe`, section 28), before it a clock that ran free.
 - The core's reset: synchronous in the 100 MHz domain, three flip-flops
   from "reset from 13.1, or the PLL not locked".
 - The system clock of section 1's word bus is this 100 MHz clock (both
@@ -2240,3 +2241,87 @@ least, which the core takes within a few clocks.
 Each command's event with its type and payload, the high word 0 after W1 alone, a stick's side, y of
 -1 not dropped, no event for other numbers and paddles, pad 0's levels untouched by the others.
 
+## 28. The 15 kHz pixel named by the core (2026-12-09)
+
+Why: since core 1.4.0 a program's refresh (section 25) may make a 15 kHz line an odd number of
+25 MHz periods long, half a pixel longer, which the scanout waits at the line's end (`doc/CORE.md`
+section 7, "Refresh set by a program"). The analog path took a 15 kHz pixel every second cycle of
+an enable that ran free, so the half pixel could not show: such lines left the path a period longer
+and shorter in turn, the line sync and the picture together. A CRT's line sync averages over many
+lines, so it drew every other line half a pixel aside: vertical edges wobbled at 480i (a frame has
+an odd number of lines, so the lines swap sides every frame) and stood jagged at 240p. Seen on a CRT
+with 59.94 a second at 480i. Lines of whole pixels (every mode's own timing) were never touched.
+
+### 28.1 The signal
+
+`core_top` has a new output, `vid_pe`, in the core's clock. At 15 kHz it is 1 over the four clocks
+(five in the 125 MHz core, section 29; a period of the 25 MHz clock) that follow each change of the video outputs, the pixel's first
+period, and 0 over the rest of the pixel: the pixel's second period, and the third of the one a
+half pixel makes longer at a line's end. At 31 kHz the framework does not use it.
+
+### 28.2 What the framework does with it
+
+- `ce_vid`, the analog path's pixel enable on the 25 MHz clock, is `vid_pe` registered at 15 kHz
+  (1 at 31 kHz as before). It is then 1 at one rise of the 25 MHz clock a pixel, the one that
+  follows the pixel's first period, at the same place in every pixel: every line leaves the path
+  as long as the scanout made it.
+- Nothing else changes: the overlay, the colour encoder and direct video take a pixel where
+  `ce_vid` is 1, as before, one for each of the scanout's pixels.
+
+### 28.3 What was shown in simulation
+
+- `sim/scanout`: the framework's taking of the line sync modelled at each of the 25 MHz clock's four
+  phases against the core clock; in every case the lines so taken are as long as the scanout's, the
+  half-pixel cases' too. With the old enable (`+oldce=1`) those cases' lines come out 4 core clocks
+  longer and shorter in turn (6,360 and 6,368 clocks for 6,364), the others as they are.
+- `sim/own_top`, `sim/own_ar`, `sim/own_yc`, `sim/core_top`: the core stubs give `vid_pe`.
+
+## 29. The 125 MHz core (2026-12-09)
+
+Why: the GPU's speed scales with its clock: the GL core at a faster clock next to today's, as a
+second core file a player chooses. Trial compiles with only the core PLL's first
+output changed ran on the device: at 133.33 MHz every test frame came out with wrong pixels (small
+errors spread over the screen, the pixel colour arithmetic), at 125 and 120 MHz all six bit-exact
+and the games 12 to 23 % faster at 1024 x 768. 125 MHz is five periods of the 25 MHz video clock,
+so the analog path keeps its timing exactly with a whole number of core clocks a pixel; 120 would
+have needed the scanout in a clock domain of its own.
+
+### 29.1 The build
+
+- The Verilog macro `PND_CLK125` (`tools/probe/own_sweep.sh` with `MACROS="PND_CLK125"`, a
+  `REMOTE_DIR` of its own): `ip/core_pll_u.v` makes 125 MHz on its first output (250 on the third,
+  `clk_2x`, which only `PND_TEX_DP` uses), 25 MHz on the second as always (the VCO 375 MHz: 125 is
+  a third of it, 25 a fifteenth, a rise of `clk_vid` on every fifth of `clk`).
+- `pinedra_top.sv` gives `core_top` its clock (`CLK_MHZ`, 125): the scanout counts `CLK_MHZ / 25`
+  clocks a 25 MHz period (5; 10 a pixel at 15 kHz, 5 for the half pixel), and `vid_pe`
+  (section 28) is 1 over the five clocks of a pixel's first period. The 100 MHz core's scanout
+  is the same logic as before (its divider of 3 bits as it was).
+- The control block's 0x58 says the clock in its top 16 bits, 125 (`doc/CORE.md` section 6); every
+  100 MHz core writes 0 there, as all before. The driver (0.5.78) turns the core's clock counts into
+  time with it: the longest refresh while waiting for a frame (FreeSync's low limit, CTRL + 0x50),
+  the frame queue's measure of the core, the overlay's and the statistics' core times.
+- `Pinedra.sdc`: where the PLL makes 125 MHz, the core clock is analysed as 100 MHz (the design's
+  clock, SPEC D16), generated from the same VCO as the video clock so that both keep their
+  latencies: the compile closes as a 100 MHz core does, and the core runs 25 % above that
+  analysis. The device's bit-exact frames are what vouch for that margin (`doc/TIMING_LOG.md`).
+- `vid_meter.sv` (`CLK_MHZ` from `pinedra_top.sv`) counts the times of the video measurements
+  (section 3.1: W6 to W13) in cycles of 10 ns as main takes them: four of every five core clocks
+  count (`tk`, in a fixed round of five), and as a line, its parts and a field of this core's video
+  all last a whole number of fives, the counts are exact; the words in video clocks and the pixels
+  of a line, which it takes from them by a quarter (an eighth at 15 kHz), come out right with them.
+  The first test core counted every clock: main read the fields 25 % long and, with MiSTer.ini's
+  `vsync_adjust=1`, ran HDMI at 47.9 Hz (and took a line for 800 pixels). The 100 MHz core's meter
+  is the same logic as before (`tk` a constant 1).
+- Everything else of the framework (the HDMI scaler, sound, the link to main) has clocks of its
+  own; its timers in the core clock (ctl_system's wait for the vertical sync, 84 ms; the
+  scanout-blank limit in `core_top`) are a fifth shorter, and stay limits.
+
+### 29.2 What was shown in simulation
+
+- `sim/scanout` with `PIX=5` (`make PIX=5`, obj_dir5): all 57 cases, the framework's taking at each
+  of the video clock's five phases, the half-pixel cases' lines too, and the refresh of every mode
+  as at 100 MHz (59.974, 59.937, 50.000, 50.018 a second). With `PIX=4` everything as before.
+- `sim/own_ana` with a 125 MHz clock (`make run125`: the video clock a fifth of it, the scanout's
+  registers changing every 5th clock): every word of the video measurements as at 100 MHz, the
+  same expected values (a field of 1,667,400 cycles at 480p), two seeds. The meter counting every
+  clock fails it (2,084,250). `make run` as before.

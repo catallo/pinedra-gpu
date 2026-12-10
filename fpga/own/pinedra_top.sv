@@ -6,7 +6,8 @@
 // S-Video screens, direct video, sound, and the board.
 //
 // Clocks:
-//   clk        100 MHz, the core's (PLL from CLK2): the word bus, both command parts, the core,
+//   clk        100 MHz, the core's (PLL from CLK2; 125 in the 125 MHz core, PND_CLK125: doc/FRAMEWORK_INTERFACE.md
+//              section 29): the word bus, both command parts, the core,
 //              the frame's values (vid_geom), the measurements
 //   clk_vid    25 MHz from the same PLL: the analog path (a pixel every clock, every second
 //              one at 15 kHz), the colour encoder
@@ -79,6 +80,13 @@ module pinedra_top #(
     output logic        sdram_dqml, sdram_dqmh, sdram_clk, sdram_cke, sdram_we_n, sdram_cas_n, sdram_cs_n, sdram_ras_n
 );
     // ================================================================ clocks
+    // The core clock: 100 MHz, or 125 in the fast core (PND_CLK125: ip/core_pll_u.v, Pinedra.sdc; the scanout then
+    // counts 5 clocks a 25 MHz period, and clk_vid rises with every fifth of clk's)
+`ifdef PND_CLK125
+    localparam int CLK_MHZ = 125;
+`else
+    localparam int CLK_MHZ = 100;
+`endif
     logic clk, clk_vid, clk_2x, pll_ok;
     core_pll_u u_pll (.refclk(clk2_50), .rst(1'b0), .outclk_0(clk), .outclk_1(clk_vid), .outclk_2(clk_2x),
         .locked(pll_ok));
@@ -282,7 +290,7 @@ module pinedra_top #(
 
     logic        rendering, vbl, shown, c_wait;
     logic [7:0]  vid_r, vid_g, vid_b;
-    logic        vid_hs, vid_de, vid_f1, vid_15k;
+    logic        vid_hs, vid_de, vid_f1, vid_15k, vid_pe;
     logic        vid_retimed;                        // the core's video timing changed (section 25)
     // The scanout's settings from the options, in flip-flops of their own at the core's edge
     // (they change with a menu choice; the scanout does sums with them). The scan rate "Auto"
@@ -296,21 +304,22 @@ module pinedra_top #(
         vsync_analog <= opt[6];
     end
     /* verilator lint_off PINCONNECTEMPTY */
-    core_top u_core (.clk, .clk_2x, .rst(core_rst),
+    core_top #(.CLK_MHZ(CLK_MHZ)) u_core (.clk, .clk_2x, .rst(core_rst),
         .ddr_rd(c_rd), .ddr_we(c_we), .ddr_addr(c_addr), .ddr_burstcnt(c_bcnt), .ddr_din(c_din), .ddr_be(c_be),
         .ddr_busy(c_busy), .ddr_dout(c_dout), .ddr_dout_ready(c_dout_ready),
         .fb_base, .fb_w, .fb_h, .fb_stride, .rendering, .hdmi_vbl(vbl),
         .hdmi_wait(c_wait), .hdmi_waits(1'b1),       // the output waits for a frame when asked (section 17)
         .vid_31k, .vid_50hz, .vid_lines, .vsync_analog,
-        .vid_r, .vid_g, .vid_b, .vid_hs, .vid_vs, .vid_de, .vid_f1, .vid_15k, .vid_retimed,
+        .vid_r, .vid_g, .vid_b, .vid_hs, .vid_vs, .vid_de, .vid_f1, .vid_15k, .vid_pe, .vid_retimed,
         .ps2_key(key), .ps2_mouse(mouse), .ps2_mouse_ext(mouse_ext), .joy(pad), .joy_l(stick_l), .joy_r(stick_r),
         .pad_ev,
         .status(opt[63:0]), .osd_hide(c_hide), .opt_set(c_oset), .opt_new(c_onew), .pic_fill, .alive(), .shown
         );
     /* verilator lint_on PINCONNECTEMPTY */
 
-    vid_meter u_meter (.clk, .rst, .hs(vid_hs), .vs(vid_vs), .de(vid_de), .f1(vid_f1), .v15k(vid_15k),
-        .hdmi_vs(h_vs), .fb_w, .fb_h, .retimed(vid_retimed), .fill(q_fill), .hold(sel_ctl), .vmeas);
+    // (its times in 100 MHz cycles whatever the core's clock: main sets the HDMI refresh from them)
+    vid_meter #(.CLK_MHZ(CLK_MHZ)) u_meter (.clk, .rst, .hs(vid_hs), .vs(vid_vs), .de(vid_de), .f1(vid_f1),
+        .v15k(vid_15k), .hdmi_vs(h_vs), .fb_w, .fb_h, .retimed(vid_retimed), .fill(q_fill), .hold(sel_ctl), .vmeas);
 
     // ================================================================ HDMI
     logic        run, t_hpol, t_vpol, t_rep;
@@ -388,8 +397,12 @@ module pinedra_top #(
         .o_rgb(h_rgb), .o_hs(h_hs), .o_vs(h_vs), .o_de(h_de));
 
     // ================================================================ the analog path and direct video
+    // At 15 kHz a pixel every other video clock, the one the core names (vid_pe, section 28): a line half a
+    // pixel longer (a program's refresh, section 25) then keeps its length here. Before core 1.6.3 this
+    // clock ran free, and such lines came out a whole pixel longer and shorter in turn: vertical edges
+    // wobbled at 480i and stood jagged at 240p on a CRT
     logic        ce_vid = 1'b1;
-    always_ff @(posedge clk_vid) ce_vid <= vid_15k ? ~ce_vid : 1'b1;
+    always_ff @(posedge clk_vid) ce_vid <= vid_15k ? vid_pe : 1'b1;
 
     logic [23:0] a_rgb, d_rgb, vga_rgb;
     logic        a_hs, a_vs, a_de, d_hs, d_vs, d_de, vga_hs_o, vga_vs_o, vga_de, vga_cs;

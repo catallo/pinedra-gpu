@@ -25,13 +25,21 @@ module  core_pll_u(
 		.reference_clock_frequency("50.0 MHz"),
 		.operation_mode("direct"),
 		.number_of_clocks(3),
+`ifdef PND_CLK125
+		.output_clock_frequency0("125.000000 MHz"),    // the 125 MHz core (fpga/own/pinedra_top.sv)
+`else
 		.output_clock_frequency0("100.000000 MHz"),
+`endif
 		.phase_shift0("0 ps"),
 		.duty_cycle0(50),
 		.output_clock_frequency1("25.000000 MHz"),
 		.phase_shift1("0 ps"),
 		.duty_cycle1(50),
+`ifdef PND_CLK125
+		.output_clock_frequency2("250.000000 MHz"),
+`else
 		.output_clock_frequency2("200.000000 MHz"),
+`endif
 		.phase_shift2("0 ps"),
 		.duty_cycle2(50),
 		.output_clock_frequency3("0 MHz"),
