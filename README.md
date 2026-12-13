@@ -4,7 +4,8 @@
 
 Pinedra GPU is a fixed-function 3D graphics processor for FPGAs, in the class of OpenGL ES 1.1. Its
 first target is the Terasic DE10-Nano, the board of the MiSTer FPGA project, where it runs as a MiSTer
-core at 100 MHz and draws for programs on the board's ARM processor through an OpenGL driver.
+core at 125 MHz (or at 100 MHz, the clock it was designed for) and draws for programs on the board's ARM
+processor through an OpenGL driver.
 
 <p align="center"><img src="doc/architecture.svg" alt="How Pinedra GPU draws a frame: the driver on the ARM, shared DDR3, the FPGA core with two pixel pipelines per tile, and the video outputs" width="760"></p>
 
@@ -14,9 +15,10 @@ with bilinear and trilinear filtering, the texture environment, fog, alpha, dept
 blending, multisampling, and the write-out of each finished tile to the framebuffer in shared memory.
 Transformation, lighting and clipping stay on the ARM, in the driver.
 
-At 100 MHz the core draws with two pixel pipelines, two pixels per clock: 200 M pixels/s with one
-bilinear texture, 100 M with two textures or trilinear. Its texture cache delivers 800 M bilinear texel
-reads per second, and triangle setup in floating point handles about 0.8 M triangles per second. The
+The core draws with two pixel pipelines, two pixels per clock: at 125 MHz 250 M pixels/s with one
+bilinear texture, 125 M with two textures or trilinear. Its texture cache delivers 1,000 M bilinear texel
+reads per second, and triangle setup in floating point handles about 1 M triangles per second. At
+100 MHz, all of it is four fifths of that. The
 FPGA is 99 % full in core 1.6.2 (41,305 of 41,910 ALMs, per Quartus). The GPU takes about 85 % of
 the logic, and our own framework the rest. That framework
 (`fpga/own/`) is written from scratch to MiSTer's interface: it talks to MiSTer's main program like any
@@ -88,7 +90,10 @@ cd fpga/own
 `build.sh asm` fails when timing is not met (exit status 2). The device is nearly full, so the
 placement depends on the fitter's seed: `tools/probe/own_sweep.sh`
 compiles several seeds side by side on a build machine reached by ssh (`PND_BUILD_HOST`) and tabulates
-their slack. `doc/TIMING.md` has the design rules for 100 MHz and the way new blocks are closed.
+their slack. `doc/TIMING.md` has the design rules for 100 MHz and the way new blocks are closed. The
+125 MHz core is the same design compiled with the Verilog macro `PND_CLK125` (`MACROS=PND_CLK125` for the
+sweep): its scanout and video meter keep the 25 MHz pixel timing, and it reports its clock to the driver
+(`doc/FRAMEWORK_INTERFACE.md` section 29, `doc/CORE.md`'s 0x58).
 
 After a compile that met timing, `./build.sh cores` makes the core files a release carries
 (`output_files/cores/`, named in `fpga/confstr/cores.txt`). To try one on a MiSTer with games, install Pinedra
