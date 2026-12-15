@@ -218,10 +218,12 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 | `model/pinedra/es2/` | the model; what is the same as in the GL core is imported from `model/pinedra/` |
 | `tests/test_es2_*.py`, `tests/es2_helpers.py` | the model's tests; `test_es2_gl_core.py` compares it with the GL core's model |
 | `rtl/es2/` | the shader core: `sh_core` (scheduler), `sh_alu` (registers and arithmetic), `f24_lane`, `sh_scalar`, `sh_conv` |
-| `sim/es2_lane`, `sim/es2_scalar`, `sim/es2_core` | benches of the above |
+| `sim/es2_lane`, `sim/es2_scalar`, `sim/es2_core`, `sim/es2_cmd` | benches of the above |
 
-- The shader core uses one shared file, `rtl/core/sync_fifo.sv`. **This draft changes no shared file of the GL
-  core's model or RTL.**
+- The shader core uses one shared file, `rtl/core/sync_fifo.sv`.
+- **Shared modules** that differ for the profile have a parameter `ES2`, 0 by default, with which they are the GL
+  core's. `rtl/core/cmd_proc.sv` with `ES2` = 1 writes the tag above and knows the length of `SET_DEPTH`. It does
+  not use the address yet. No shared file of the GL core's model has changed.
 - `sh_scalar` reads its table from `sh_scalar.hex`. The model writes that file; it is not in Git.
 
 ## 9. The driver (informative)

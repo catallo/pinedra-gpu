@@ -74,7 +74,7 @@ jobs:
           - "own_yc"
           - "own_vid"
           - "own_ar"
-          - "es2_lane es2_scalar es2_core"
+          - "es2_lane es2_scalar es2_core es2_cmd"
     steps:
       - uses: actions/checkout@v5
       - name: The benches

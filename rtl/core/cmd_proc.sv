@@ -4,7 +4,7 @@
 // Control block at CTRL, 64-bit words:
 //   +0x00 host  doorbell for host-binned frames: [31:0] descriptor, [63:32] frame number
 //   +0x08 core  status after each frame: [31:0] frames rendered, [63:32] cycles of the last frame
-//   +0x10 core  identity: [31:0] "PNDR", [63:32] version
+//   +0x10 core  identity: [31:0] "PNDR" ("PES2" with ES2), [63:32] version
 //   +0x18 core  [31:0] packets executed, [32] bin heap overflow (in this session: cleared when a
 //               new one starts, identity level 14), [33] bad opcode seen
 //   +0x40 core  [31:0] clocks the DDR port made a request wait, [47:32] scanout underruns,
@@ -79,7 +79,8 @@ module cmd_proc #(
     parameter logic [47:0] RELEASE = 48'd0,  // the core's version, MAJOR, MINOR, PATCH (core_top), to +0x58
     parameter logic [15:0] CLK_MHZ = 16'd0,  // the core clock in MHz to +0x58 [63:48]; 0: 100 MHz (core_top)
     parameter int POLL = 4096,
-    parameter int POLL_BUSY = 4096          // the poll interval while a frame renders
+    parameter int POLL_BUSY = 4096,         // the poll interval while a frame renders
+    parameter bit ES2 = 1'b0                // the OpenGL ES 2.0 profile (doc/SPEC_ES2.md): its tag and packets
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -313,6 +314,7 @@ module cmd_proc #(
     function automatic logic [3:0] pkt_len(input logic [7:0] o);
         case (o)
             8'h01: return 4'd2;  8'h02: return 4'd4;  8'h05: return 4'd3;  8'h06: return 4'd9;  8'h07: return 4'd4;
+            8'h08: return ES2 ? 4'd2 : 4'd1;         // SET_DEPTH
             default: return 4'd1;
         endcase
     endfunction
@@ -376,7 +378,7 @@ module cmd_proc #(
             end
         end
         S_ID: begin
-            push_word(CTRL + 32'h10, {VERSION, 32'h5244_4E50}, 8'hFF);
+            push_word(CTRL + 32'h10, {VERSION, ES2 ? 32'h3253_4550 : 32'h5244_4E50}, 8'hFF);
             st <= S_REL;
         end
         S_REL: begin                      // the core's version beside it (identity level 15)
@@ -489,7 +491,7 @@ module cmd_proc #(
                 plen <= pkt_len(wword[31:24]); pi <= 4'd1;
                 wtake <= 1'b1;
                 head <= (head + 20'd1) & cmd_mask;
-                if (wword[31:24] > 8'h07) bad_op <= 1'b1;
+                if (wword[31:24] > (ES2 ? 8'h08 : 8'h07)) bad_op <= 1'b1;
                 st <= (pkt_len(wword[31:24]) == 4'd1) ? S_EXEC : S_PAY;
             end
         end
