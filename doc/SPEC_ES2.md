@@ -1,0 +1,272 @@
+# Pinedra GPU: the OpenGL ES 2.0 profile
+
+Draft 3, 2026-12-15. **A draft for discussion** ([issue #10](https://github.com/catallo/pinedra-gpu/issues/10)).
+
+The profile is an optional second build of Pinedra in which a program runs for every pixel, in place of the
+texture environment, fog and alpha test. The GL core stays the default, and nothing here changes it.
+
+This document says what differs from `doc/SPEC.md`. `SPEC §n` is a section there, and `§n` one here. **What is
+not mentioned is as in `SPEC.md`.** The model `model/pinedra/es2/` is the executable form of this text, as
+`model/pinedra/` is of `SPEC.md`.
+
+Status of each part:
+
+| Mark | Meaning |
+|---|---|
+| **built** | in RTL and in the model, and a bench compares the two |
+| **model** | in the model and tested there; no RTL |
+| **draft** | decided here; nothing is built |
+| **open** | not decided |
+
+## 1. What stays and what goes
+
+| `SPEC.md` | In the profile |
+|---|---|
+| §2 conventions, §4.1 to 4.5 host and frame model, §5.1 screen space, §5.3 pixel data | kept |
+| §7.1 ring, §7.2 packets, §7.3 registers | kept, with additions (§3.3, §4 to §7) |
+| §8.2 memory layout, §8.3 formats | kept, without P8 |
+| §9.1 to 9.6: commands, fetch, setup, binning, coverage, interpolation | kept; the attributes are varyings (§4) |
+| §9.7.1 reciprocal | kept |
+| §9.7.2 quotient | another last step (§4) |
+| §9.8 texture unit | kept, with differences (§5) |
+| §9.10.2 to 9.10.5, 9.10.7, 9.10.8, §9.11 to 9.13 | kept, with differences (§6, §7) |
+| §6 vertex formats 0 and 1, §7.4 flags | replaced (§4) |
+| §4.6 to 4.9: what the GL driver does | does not apply; the profile has its own driver (§9) |
+| §9.5.1 2x sampling, §9.10.1, the 2x case of §9.12 | gone: one sample a pixel, at its centre |
+| §9.7.3, §9.9 fog, texture environment, alpha test; §9.10.6 logic operations | gone: the program does this |
+
+Registers 0x08, 0x0B, 0x0D to 0x17 and 0x1B (`ALPHA_TEST`, `LOGIC_OP`, `FOG`, `FOG_COLOR`, `MULTISAMPLE`,
+`TEXENV*`, `FB_CONFIG`) are **reserved**: a write has no effect.
+
+Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the GL core.
+
+## 2. Numbers (built)
+
+- **f24**: 1 sign bit, 7 exponent bits (bias 63), 16 mantissa bits. Exponent 0 is zero. There are no
+  infinities, NaNs or subnormals; an overflow gives the largest value. The range is about 2^-62 to 2^64, the
+  relative precision 2^-17. GLES2 asks for 2^-10 (`mediump`) in fragment shaders.
+- A multiply-add keeps 20 bits of the product and 24 of the aligned operand, and rounds the sum once, half up.
+  The exact rules are `f24.py`, `scalar.py` and `conv.py` in the model.
+- Booleans are 0.0 and 1.0.
+- A colour leaves the program as `round(clamp(x, 0, 1) * 255)`.
+
+## 3. Programs
+
+### 3.1 The machine (built)
+
+- It works on quads of 2x2 pixels. Each pixel has 16 registers of four f24. All four pixels run, covered or
+  not, because the level of detail needs them.
+- The inputs are in the registers when the program starts: varying *n* in register *n*.
+- It holds 1,024 instructions, 256 uniform slots of four f24, and four state slots. A state slot names the
+  first instruction and the first uniform of a program.
+- The result of the `END` instruction is the pixel's colour.
+
+### 3.2 The instruction (built, except bit 72 and the cube map coordinate)
+
+| Bits | Field | Meaning |
+|---|---|---|
+| 72 | bias | `TEX` adds the result's w to the level of detail (model) |
+| 71:69 | kind | 0 `ALU`, 1 `SCL`, 2 `TEX`, 3 `KILL`, 4 `LOOP`, 5 `BRK`, 6 `ENDLOOP`, 7 `END` |
+| 68 | one | operand b is 1.0 |
+| 67:65 | samp | texture unit of a `TEX` |
+| 64:62 | op | see below |
+| 61 | sat | clamp the result to 0..1 |
+| 60:57 | dst | destination register |
+| 56:53 | wmask | components written, x lowest |
+| 52:45 | u | uniform slot, relative to the program's first; the count of a `LOOP` |
+| 44:30, 29:15, 14:0 | c, b, a | operands: `[14]` uniform, `[13:10]` register, `[9:2]` swizzle, `[1]` negate, `[0]` absolute |
+
+| op | `ALU`, `TEX`, `KILL`, `BRK`, `END` | `SCL`: on a.x, every component gets the result |
+|---|---|---|
+| 0 | a * b + c | 1 / x |
+| 1 | min(a, b) | 1 / sqrt(abs(x)) |
+| 2 | max(a, b) | 2^x |
+| 3 | a < 0 ? b : c | log2(abs(x)) |
+| 4 | a < b | |
+| 5 | a >= b | |
+| 6 | floor(a) | |
+| 7 | a * b | |
+
+- An instruction reads at most one uniform slot, in as many operands as it likes. The driver fills slots with
+  any mix of uniforms and literals, so this costs a move only when an instruction needs more than four
+  different scalars.
+- `TEX`: the result is the coordinate, s in x, t in y, and r in z for a cube map (model). A coordinate can so
+  be computed and used in one instruction.
+- `KILL` discards the pixel if the result's x is not 0. The pixel goes on running for its neighbours.
+- `LOOP n` to `ENDLOOP`: at most *n* rounds, 1 to 255, one level deep. `BRK` takes a pixel out of the loop if
+  the result's x is not 0.
+- There is no branch. A compiler runs both sides and selects.
+
+### 3.3 Programs and uniforms in memory (model)
+
+- An instruction is 16 bytes, of which the low 73 bits are used. A uniform slot is 16 bytes: four 32-bit words
+  with an f24 in the low 24 bits of each.
+
+| Index | Register | Fields | Reset |
+|---|---|---|---|
+| 0x40 | `SHADER_PROG` | address of the program, 16-aligned | 0 |
+| 0x41 | `SHADER_SIZE` | `[9:0]` instructions - 1, `[16:10]` uniform slots, `[21]` the program uses `KILL`, `[22]` it reads gl_FragCoord, `[23]` it reads gl_FrontFacing | 0 |
+| 0x42 | `SHADER_UNI` | address of the uniforms, 16-aligned | 0 |
+
+- They are part of the state that a primitive keeps when it is binned (SPEC §7.3). The tile renderer loads what
+  a primitive needs and does not already have. Programs and uniforms must not change in memory before the
+  frame's fence, as textures must not (SPEC §4.4).
+- Programs and uniforms have four banks each, of 256 instructions and 64 slots. A longer one takes two banks or
+  all four. The bank that was not used for the longest time is replaced first.
+
+## 4. Vertices and varyings (model)
+
+- A vertex is 16 bytes as bytes 0 to 15 of SPEC §6.1 (x, y, z, 1/w; the fog byte is 0), then the components of
+  the varyings as binary32 without gaps, padded to a multiple of 8 bytes. There are at most 8 varyings, so a
+  vertex is at most 144 bytes.
+- `DRAW` field A is **0x10 + the number of varyings**. The GL core's formats 0 and 1 are not used in the
+  profile. Field B is 0.
+
+| Index | Register | Fields | Reset |
+|---|---|---|---|
+| 0x43 | `VARYING_SIZE` | `[2n+1:2n]` components of varying n, minus 1 | 0 |
+| 0x44 | `WINDOW` | `[15:0]` x, `[31:16]` y: added to gl_FragCoord (§7) | 0 |
+
+- A missing component reads as 0, and a missing w as 1.
+- Every varying is perspective-correct, colours too. Each component has a plane and an exponent as class T of
+  SPEC §9.3.5.
+- **The quotient** of SPEC §9.7.2 goes straight to an f24, rounded half up, without the S16.16 step. With
+  S16.16 a value near 2^-14 would keep two significant bits. And a varying that is 1.0 at all three corners
+  must be exactly 1.0, because programs compare it and convert it to an integer.
+- gl_FragCoord and gl_FrontFacing take the registers after the last varying, in this order, if `SHADER_SIZE`
+  asks for them. gl_FragCoord: the pixel's centre with y down, depth as z / 2^24 rounded as above, and 1/w.
+  gl_FrontFacing: 1.0 or -1.0 in x. The driver sends gl_PointCoord as a varying.
+
+## 5. Textures (model)
+
+- There are eight units: `BIND_TEXTURE` field A is 0 to 7.
+- **The descriptor** of a texture whose sides are powers of two is that of SPEC §8.1, with sides up to 4,096
+  (log2 = 12) and 13 levels. The base class and the palette are not used and are 0. Word 4 is new:
+
+| Bits of word 4 | Field |
+|---|---|
+| 11:0, 27:16 | width - 1, height - 1, if bit 31 is set |
+| 30 | cube map |
+| 31 | the sides are not powers of two: they are in this word, and the two log2 fields of word 1 are 0 |
+
+- A texture with other sides has one level and wraps with CLAMP_TO_EDGE. GLES2 asks for no more.
+- **Coordinates** go from f24 to fixed point with 18 fraction bits, cut towards zero. The texel coordinate of
+  SPEC §9.8.1 is `u = (s18 * width) >> 2`, and `v` likewise. At 4,096 texels 16 fraction bits would leave 1/16
+  of a texel.
+- **Nearest filter:** the texel is `(u + (width >> 1)) >> (16 + level)`, and likewise for `v`. This adds 2 units
+  of the coordinate's last bit. A pixel exactly between two texels so takes the right or lower one, as exact
+  arithmetic would; without the addition the rounding of the f24 decides, and enlarged pixel art gets uneven
+  columns. The error at such a pixel grows with the width, so the amount added does too.
+- **Level of detail:** SPEC §9.8.1 takes the bits below the leading one as the fraction of the logarithm, which
+  is up to 0.086 levels too small. A table of 64 entries, indexed by the top 6 of these bits, adds
+  `round(256 * (log2(1 + x) - x))` at the middle of each step. The error is then below 0.01 levels.
+- **Cube map:** six faces one after another, each with all its levels, in GL's order. The face and its s and t
+  follow from x, y and z by GLES2 table 3.10, with `h = rcp(largest) * 0.5` and `s = sc * h + 0.5` in f24
+  arithmetic. Sampling clamps at a face's edges. The level of detail comes from the face coordinates of pixels
+  0 to 2. If these lie on different faces there is no common s and t; then `rho` is the largest step in x, y or
+  z from pixel 0 to pixel 1 or 2, times width / 2, divided by pixel 0's largest coordinate.
+- A texel becomes four f24 as `u / 255`, rounded half up.
+
+## 6. After the program (model)
+
+- `BLEND` (0x09) is as in SPEC §7.3, for colour **and** alpha.
+
+| Index | Register | Fields | Reset |
+|---|---|---|---|
+| 0x45 | `STENCIL_FUNC_BACK` | as `STENCIL_FUNC`, for back faces | 0xFFFF0000 |
+| 0x46 | `STENCIL_OP_BACK` | as `STENCIL_OP`, for back faces | 0 |
+| 0x47 | `BLEND_ALPHA` | `[0]` alpha has its own factors and equation: those in `[10:1]`, coded as in `BLEND`. Clear: alpha uses those of `BLEND` | 0 |
+
+- `STENCIL_FUNC` and `STENCIL_OP` are for front faces only. The stored value is the first operand, as in SPEC
+  §9.10.3. A clear uses the front faces' write mask.
+- Early depth rejection follows SPEC §9.10.8. `KILL` takes the part of the alpha test there: with it, depth and
+  stencil are written after the program.
+
+## 7. Render targets (model)
+
+- A change of the target ends the frame with `OFFSCREEN` (SPEC §4.3, D25).
+- **New packet:**
+
+| Opcode | Name | Words | Fields |
+|---|---|---|---|
+| 0x08 | `SET_DEPTH` | 2 | word 1 = base address of depth and stencil, 64-aligned |
+
+  There, each pixel is a 32-bit word with depth in `[23:0]` and stencil in `[31:24]`. Width, height and stride
+  are those of `SET_FB`.
+- **New bits of `FRAME_END` field A:** bit 2 `KEEP_DEPTH` stores the tiles' depth and stencil at the end of the
+  frame; bit 3 `LOAD_DEPTH` starts them with the stored values. The GL core loses both at the end of a frame,
+  but GLES2 keeps them for a target that is drawn to again.
+- Only touched tiles are stored. So the memory needs a first value from a clear of the whole target, or from
+  the driver.
+- A target has at most 2,048 tiles, the length of the binner's list, and sides of at most 2,048. (1920 x 1080
+  has 2,040 tiles.) The driver draws a larger one in pieces: the same packets for each piece, with the
+  vertices, the scissor and the addresses moved. `WINDOW` tells the program where the piece lies.
+
+## 8. Identity, build and files (draft)
+
+- **Identity:** control word 0x10 `[31:0]` is **"PES2"** in place of "PNDR". Each driver so refuses the other
+  core. `[63:32]`, the level, starts at 1 for the profile. The version at 0x58 is as in the GL core.
+- **Macro:** **`PND_ES2`**, in the way of `PND_CLK125`. The project's file list chooses the modules, and the
+  macro only the instances that differ in name or ports.
+- **Files:**
+
+| Path | Contents |
+|---|---|
+| `doc/SPEC_ES2.md` | this document |
+| `model/pinedra/es2/` | the model; what is the same as in the GL core is imported from `model/pinedra/` |
+| `tests/test_es2_*.py`, `tests/es2_helpers.py` | the model's tests; `test_es2_gl_core.py` compares it with the GL core's model |
+| `rtl/es2/` | the shader core: `sh_core` (scheduler), `sh_alu` (registers and arithmetic), `f24_lane`, `sh_scalar`, `sh_conv` |
+| `sim/es2_lane`, `sim/es2_scalar`, `sim/es2_core` | benches of the above |
+
+- The shader core uses one shared file, `rtl/core/sync_fifo.sv`. **This draft changes no shared file of the GL
+  core's model or RTL.**
+- `sh_scalar` reads its table from `sh_scalar.hex`. The model writes that file; it is not in Git.
+
+## 9. The driver (informative)
+
+The driver is a Gallium driver for Mesa 21.3.9 in a repository of its own. It computes vertices on the CPU,
+compiles fragment shaders to §3.2, and writes the packets above. What it does not offer:
+
+- Integers in shaders, and more than 16 temporaries and inputs together. A shader that needs more does not link.
+- Loops with an unknown count inside another loop. GLES2 makes such loops optional (GLSL ES 1.00, appendix A).
+- `OES_standard_derivatives`: **open**. `GL_MIN_EXT` and `GL_MAX_EXT` blending: **open**.
+
+With the profile's model in place of the GPU, that driver passes 13,953 cases of dEQP-GLES2 and fails 2; both
+fail on Mesa's softpipe too. The other 310 of 14,265 are 271 that are not supported and 39 that pass with a
+warning. The model used there is a C version that is compared with this one.
+
+## 10. Size and speed (informative)
+
+- The shader core alone, in a harness like `rtl/probe/fmax`: 6,641 ALMs, 79 memory blocks, 133 to 137 MHz.
+- In the GL core, with these taken out: the second pixel lane, the second pixel and second path of the texture
+  unit, the texture environment, fog, alpha test, logic operations and 2x sampling: 30,604 to 30,692 ALMs (73 %), 64 DSP blocks, 381 memory blocks. Three seeds meet 100 MHz in all
+  corners, the closest by 0.035 ns. **That build measures size and timing only; it does not draw.** About 25
+  memory blocks of the tile memory are missing from it, and so is most of what is marked "model" above.
+- The core starts one instruction for a quad every two clocks. A program of one texture read and one
+  multiplication takes 8 clocks a quad in simulation, with texels 60 clocks after their request.
+
+## 11. Not built yet
+
+In RTL the shader core exists, and nothing else of the profile. Missing in particular: the bias bit and the
+third coordinate of `TEX`, loading programs and uniforms from memory, fetch and setup for up to 8 varyings, the
+quotient as f24, and everything in §5 to §8. The output of `sh_core` for coordinates already has 18 fraction bits.
+
+## 12. Decisions log
+
+| # | Decision | Why |
+|---|---|---|
+| E1 | An optional profile with its own document, model package, modules and benches | The GL core's scenes, speed and size cannot move (issue #10) |
+| E2 | New registers from 0x40, a new opcode, and new bits in fields that are 0 today. What is valid in the GL core's format keeps its meaning | The command processor and the register layer stay shared |
+| E3 | 24-bit floats | A 17 x 17 bit product is one DSP block; 2^-17 is well above what `mediump` asks for |
+| E4 | One sample a pixel | GLES2 does not ask for more, and 2x sampling makes room for the shader core |
+| E5 | 16 quads in turn, one instruction of each in flight | No dependency checks, and a quad that waits for a texel does not stop the others |
+| E6 | No dot product instruction | It is two or three multiply-adds. Over 104 shaders of games the median program grew from 14.5 to 16 instructions |
+| E7 | One loop level, no branches | Mesa unrolls loops with constant counts, which are the ones GLES2 requires. Of dEQP-GLES2, 12 cases have a loop inside a loop that it cannot unroll; they count as not supported |
+| E8 | One uniform slot an instruction | One read port. The driver chooses what shares a slot |
+| E9 | The quotient goes to f24, rounded half up | 44 dEQP cases compare a varying that must be exactly 1.0 |
+| E10 | 18 fraction bits for coordinates | Textures of 4,096, which one surveyed game needs (1,584 x 4,096) |
+| E11 | A nearest filter adds 2 units of the coordinate | The addition is 0.5 * width / 65536 texels. The error at a pixel between two texels was at most 0.46 * width / 65536 in 1.2 million samples with coordinates in 0..1 (measured, not proven). A fixed 1/128 texel was tried first: it took wrong texels in small textures, and is too little from about 1,600 texels on |
+| E12 | A table for the logarithm | 16 dEQP cases picked a wrong level without it and the rule for cube edges |
+| E13 | `BLEND_ALPHA` is a register of its own with an enable bit | `BLEND` keeps its layout and its reset value |
+| E14 | Depth and stencil get their address from a packet of their own | `SET_FB` keeps its length |
+| E15 | Larger targets in pieces | The binner's list keeps its length |

@@ -1,0 +1,59 @@
+"""Command stream encoder (SPEC §7).  The decoder lives in gpu.py."""
+
+from ..commands import header
+
+OP_NOP, OP_SET_REG, OP_DRAW, OP_CLEAR, OP_FRAME_END, OP_FENCE, OP_BIND_TEXTURE, OP_SET_FB, OP_SET_DEPTH = range(9)
+
+PACKET_WORDS = {
+    OP_NOP: 1,
+    OP_SET_REG: 2,
+    OP_DRAW: 4,
+    OP_CLEAR: 1,
+    OP_FRAME_END: 1,
+    OP_FENCE: 3,
+    OP_BIND_TEXTURE: 9,
+    OP_SET_FB: 4,
+    OP_SET_DEPTH: 2,
+}
+
+VARYINGS = 0x10  # DRAW field A: this plus the number of varyings. 0 and 1 are the GL core's vertex formats
+DISCARD, OFFSCREEN, KEEP_DEPTH, LOAD_DEPTH = 1, 2, 4, 8  # FRAME_END field A
+
+
+class CommandWriter:
+    """Accumulates packets as a list of 32-bit words."""
+
+    def __init__(self):
+        self.words = []
+
+    def nop(self):
+        self.words.append(header(OP_NOP))
+
+    def set_reg(self, idx, value):
+        self.words += [header(OP_SET_REG, 0, idx), value & 0xFFFFFFFF]
+
+    def draw(self, vertex_base, count, varyings=0, index_base=0):
+        assert 0 <= varyings <= 8
+        self.words += [header(OP_DRAW, VARYINGS + varyings), vertex_base, count, index_base]
+
+    def clear(self, color=True, depth=True, stencil=True):
+        mask = (1 if color else 0) | (2 if depth else 0) | (4 if stencil else 0)
+        self.words.append(header(OP_CLEAR, mask))
+
+    def frame_end(self, flags=0):
+        """DISCARD: tiles start with colour 0, not the target's. OFFSCREEN: not shown.
+
+        KEEP_DEPTH: store depth and stencil. LOAD_DEPTH: start with the stored ones (ES2 §7)."""
+        self.words.append(header(OP_FRAME_END, flags))
+
+    def fence(self, addr, value):
+        self.words += [header(OP_FENCE), addr, value & 0xFFFFFFFF]
+
+    def bind_texture(self, stage, desc):
+        self.words += [header(OP_BIND_TEXTURE, stage)] + list(desc.to_words())
+
+    def set_fb(self, base, width, height, stride, depth_base=0):
+        assert base % 64 == 0 and stride % 64 == 0 and depth_base % 64 == 0
+        self.words += [header(OP_SET_FB), base, (width & 0xFFFF) | (height << 16), stride]
+        if depth_base:
+            self.words += [header(OP_SET_DEPTH), depth_base]
