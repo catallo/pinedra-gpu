@@ -1,9 +1,9 @@
-# Pinedra GPU: the OpenGL ES 2.0 profile
+# Pinedra GPU SPEC ES2
 
-Draft 3, 2026-12-15. **A draft for discussion** ([issue #10](https://github.com/catallo/pinedra-gpu/issues/10)).
+Draft 4, 2026-12-15 ([issue #10](https://github.com/catallo/pinedra-gpu/issues/10)).
 
-The profile is an optional second build of Pinedra in which a program runs for every pixel, in place of the
-texture environment, fog and alpha test. The GL core stays the default, and nothing here changes it.
+**Pinedra GPU SPEC ES2** ("the profile" below) is an optional second build of Pinedra GPU for OpenGL ES 2.0. A
+program runs for every pixel, in place of the texture environment, fog and alpha test. The GL core stays the default, and nothing here changes it.
 
 This document says what differs from `doc/SPEC.md`. `SPEC §n` is a section there, and `§n` one here. **What is
 not mentioned is as in `SPEC.md`.** The model `model/pinedra/es2/` is the executable form of this text, as
@@ -203,6 +203,8 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
   vertices, the scissor and the addresses moved. `WINDOW` tells the program where the piece lies.
 
 ## 8. Identity, build and files (draft)
+
+The tag and the macro are agreed with Pinedra's author (2026-12-15).
 
 - **Identity:** control word 0x10 `[31:0]` is **"PES2"** in place of "PNDR". Each driver so refuses the other
   core. `[63:32]`, the level, starts at 1 for the profile. The version at 0x58 is as in the GL core.
