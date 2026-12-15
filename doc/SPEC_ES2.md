@@ -217,10 +217,11 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 | `doc/SPEC_ES2.md` | this document |
 | `model/pinedra/es2/` | the model; what is the same as in the GL core is imported from `model/pinedra/` |
 | `tests/test_es2_*.py`, `tests/es2_helpers.py` | the model's tests; `test_es2_gl_core.py` compares it with the GL core's model |
-| `rtl/es2/` | the shader core: `sh_core` (scheduler), `sh_alu` (registers and arithmetic), `f24_lane`, `sh_scalar`, `sh_conv` |
-| `sim/es2_lane`, `sim/es2_scalar`, `sim/es2_core`, `sim/es2_cmd` | benches of the above |
+| `rtl/es2/` | the shader core: `sh_core` (scheduler), `sh_alu` (registers and arithmetic), `f24_lane`, `sh_scalar`, `sh_conv`; and `varying_div`, the quotient of §4 |
+| `sim/es2_*` | benches of the above, and `sim/es2_cmd` for shared modules with `ES2` = 1 |
 
-- The shader core uses one shared file, `rtl/core/sync_fifo.sv`.
+- The profile's modules use these shared files so far: `sync_fifo`, `delay_ram` (`rtl/core/`), `recip27` and
+  `recip_table` (`rtl/interp/`).
 - **Shared modules** that differ for the profile have a parameter `ES2`, 0 by default, with which they are the GL
   core's. No shared file of the GL core's model has changed.
   - `rtl/core/cmd_proc.sv` with `ES2` = 1 writes the tag above and knows the length of `SET_DEPTH`; it does not use
@@ -255,9 +256,9 @@ warning. The model used there is a C version that is compared with this one.
 
 ## 11. Not built yet
 
-In RTL the shader core exists, and nothing else of the profile. Missing in particular: the bias bit and the
-third coordinate of `TEX`, loading programs and uniforms from memory, fetch and setup for up to 8 varyings, the
-quotient as f24, and everything in §5 to §8. The output of `sh_core` for coordinates already has 18 fraction bits.
+In RTL the shader core and the division of varyings exist, not connected to each other, and nothing else of the
+profile. Missing in particular: the bias bit and the
+third coordinate of `TEX`, loading programs and uniforms from memory, fetch and setup for up to 8 varyings, and everything in §5 to §8. The output of `sh_core` for coordinates already has 18 fraction bits.
 
 ## 12. Decisions log
 

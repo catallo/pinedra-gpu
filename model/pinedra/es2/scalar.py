@@ -1,10 +1,9 @@
 """Scalar functions, bit-exact model of rtl/sh_scalar.sv: 0 1/x, 1 1/sqrt|x|, 2 2^x, 3 log2|x|.
 
 One table of 4 x 256 line segments: 22-bit start value (20 fraction bits) and 16-bit slope (10 more).
-To write the table as a file for $readmemh, from the folder model: python3 -m pinedra.es2.scalar FILE"""
+write_table() makes sh_scalar.hex for the RTL."""
 
 import math
-import sys
 from .f24 import MAX, ONE
 
 RCP, RSQ, EXP2, LOG2 = range(4)
@@ -76,5 +75,7 @@ def scalar(op, x):
     return sign << 23 | e << 16 | r & 0xFFFF
 
 
-if __name__ == '__main__':
-    open(sys.argv[1], 'w').writelines('%010x\n' % (b << 16 | s) for b, s in TAB)
+def write_table(path):
+    """The table as rtl/es2/sh_scalar.sv reads it"""
+    with open(path, 'w') as f:
+        f.writelines('%010x\n' % (b << 16 | s) for b, s in TAB)

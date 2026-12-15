@@ -9,7 +9,7 @@ scalar.hex: gen_vectors.py $(MODEL)/scalar.py $(MODEL)/f24.py
 	python3 gen_vectors.py 400000 1 scalar.hex
 # the function table that the module reads
 sh_scalar.hex: $(MODEL)/scalar.py
-	PYTHONPATH=../../model python3 -m pinedra.es2.scalar $@
+	PYTHONPATH=../../model python3 -c "from pinedra.es2.scalar import write_table; write_table('$@')"
 $(OBJ)/Vtb_es2_scalar: $(RTL) $(TB)
 	$(VERILATOR) --binary --timing -Wall -Wno-fatal -Wno-DECLFILENAME -Wno-BLKSEQ -Wno-UNUSEDSIGNAL -Wno-WIDTHTRUNC -Wno-WIDTHEXPAND --top-module tb_es2_scalar -Mdir $(OBJ) $(RTL) $(TB)
 lint:

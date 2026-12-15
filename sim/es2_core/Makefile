@@ -12,7 +12,7 @@ run: $(OBJ)/Vtb_es2_core sh_scalar.hex
 	    $(OBJ)/Vtb_es2_core +latency=$$((s * 7 % 90 + 1)) +gap=$$((s % 3 * 10)) +texc=$$((s % 4 + 1)) || exit 1; \
 	done
 sh_scalar.hex: $(MODEL)/scalar.py
-	PYTHONPATH=../../model python3 -m pinedra.es2.scalar $@
+	PYTHONPATH=../../model python3 -c "from pinedra.es2.scalar import write_table; write_table('$@')"
 $(OBJ)/Vtb_es2_core: $(RTL) $(TB)
 	$(VERILATOR) --binary --timing -Wall -Wno-fatal -Wno-DECLFILENAME -Wno-BLKSEQ -Wno-UNUSEDSIGNAL -Wno-WIDTHTRUNC -Wno-WIDTHEXPAND -Wno-UNOPTFLAT --top-module tb_es2_core -Mdir $(OBJ) $(RTL) $(TB)
 lint:
