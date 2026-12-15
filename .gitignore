@@ -25,6 +25,7 @@ sim/*/vectors.txt
 sim/*/setup_ucode.hex
 sim/*/cfgstr.hex
 sim/*/yc_sin.hex
+sim/es2_*/*.hex
 sim/*/mem*.txt
 sim/*/expect*.txt
 sim/*/info*.txt

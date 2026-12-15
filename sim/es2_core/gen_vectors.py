@@ -1,0 +1,121 @@
+"""Random programs and quads for rtl/es2/sh_core.sv: gen_vectors.py FOLDER SEED
+
+Writes the program, uniforms, configuration, inputs and expected outputs as hex files into FOLDER."""
+
+import os
+import random
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "model"))
+from pinedra.es2 import core
+from pinedra.es2.core import ALU, BRK, END, ENDLOOP, KILL, LOOP, SCL, TEX, ins, src
+
+OUT = sys.argv[1]
+R = random.Random(int(sys.argv[2]))
+REGS = R.choice([2, 3, 5, 9, 16])
+QUADS = 400
+
+
+def value():
+    if R.random() < 0.08:
+        return R.choice([0, 0x3F0000, 0xBF0000, 0x3E0000, 0x7FFFFF, 0x400000])
+    return R.getrandbits(1) << 23 | R.randint(56, 66) << 16 | R.getrandbits(16)
+
+
+def vector():
+    return [value() for _ in range(4)]
+
+
+def source():
+    swizzle = [R.randrange(4) for _ in range(4)]
+    return src(R.randrange(REGS), swizzle, R.random() < 0.25, R.random() < 0.3, R.random() < 0.2)
+
+
+def instruction(kind=None):
+    if kind is None:
+        kind = R.choices([ALU, SCL, TEX, KILL], [60, 15, 18, 4])[0]
+    op = R.choice([4, 5]) if kind in (KILL, BRK) else R.choice([0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7])
+    return ins(
+        kind,
+        op,
+        dst=R.randrange(REGS),
+        a=source(),
+        b=source(),
+        c=source(),
+        u=R.randrange(64),
+        sat=kind == END or R.random() < 0.2,
+        wmask=R.randrange(1, 16),
+        samp=R.randrange(8),
+        one=R.random() < 0.2,
+    )
+
+
+def program():
+    p = [instruction() for _ in range(R.randrange(0, 8))]
+    for _ in range(R.choice([0, 0, 1, 1, 2])):
+        body = [instruction() for _ in range(R.randrange(0, 5))]
+        for _ in range(R.choice([0, 1, 1, 2])):
+            body.insert(R.randrange(len(body) + 1), instruction(BRK))
+        p += [ins(LOOP, u=R.randrange(1, 6))] + body + [ins(ENDLOOP)]
+        p += [instruction() for _ in range(R.randrange(0, 5))]
+    return p + [instruction(END)]
+
+
+def texture(slot):
+    """The bench's texture unit: texels are a hash of the coordinates"""
+
+    def rows(samp, coords):
+        texels = []
+        for s, t in coords:
+            h = ((s & 0xFFFFFFFF) * 0x9E3779B1 ^ (t & 0xFFFFFFFF) * 0x85EBCA6B) + samp * 4 + slot & 0xFFFFFFFF
+            h ^= h >> 15
+            texels.append([h >> 8 * k & 255 for k in range(4)])
+        return texels
+
+    return rows
+
+
+def pack(v, bits=24):
+    return sum(x << bits * k for k, x in enumerate(v))
+
+
+def write(name, digits, words):
+    with open(os.path.join(OUT, name), "w") as f:
+        f.writelines("%0*x\n" % (digits, w) for w in words)
+
+
+memory, slots, at = [ins(END)] * 1024, [], 0
+for _ in range(4):
+    p = program()
+    at += R.randrange(0, 50)
+    memory[at : at + len(p)] = p
+    slots.append((at, R.randrange(0, 192)))
+    at += len(p)
+uniforms = [vector() for _ in range(256)]
+
+inputs, expected, steps = [], [], 0
+for _ in range(QUADS):
+    slot, coverage = R.randrange(4), R.randrange(1, 16)
+    regs = [[vector() for _ in range(REGS)] for _ in range(4)]
+    writes = [(row, r) for r in range(REGS) for row in range(2)]
+    R.shuffle(writes)
+    for n, (row, r) in enumerate(writes):
+        last = n == len(writes) - 1
+        # the coverage counts with the last write only
+        head = ((last << 2 | slot) << 4 | (coverage if last else R.randrange(16))) << 5 | row << 4 | r
+        inputs.append(head << 192 | pack(regs[2 * row + 1][r]) << 96 | pack(regs[2 * row][r]))
+    start, first = slots[slot]
+    covered = [coverage >> p & 1 for p in range(4)]
+    alive, colours, n = core.quad(memory, start, uniforms, first, regs, covered, texture(slot))
+    steps += n
+    for row in range(2):
+        left, right = 2 * row, 2 * row + 1
+        head = row << 2 | bool(alive[right]) << 1 | bool(alive[left])
+        expected.append(head << 64 | pack(colours[right], 8) << 32 | pack(colours[left], 8))
+
+write("prog.hex", 18, map(core.encode, memory))
+write("uni.hex", 24, map(pack, uniforms))
+write("cfg.hex", 5, [start << 8 | first for start, first in slots])
+write("in.hex", 51, inputs)
+write("exp.hex", 17, expected)
+write("count.hex", 8, [len(inputs), len(expected), steps])
