@@ -31,7 +31,9 @@ module rec_fetch #(
     parameter int GD = 128,                 // record groups buffered (a power of two), 3 words each
     parameter int RO = 2,                   // reads out at a time (more only lengthen the queue ahead of
                                             // snapshots and texture fills)
-    parameter int SNAP_GROUPS = 8           // groups of three words read of a state snapshot, 10 at most
+    parameter int SNAP_GROUPS = 8,          // groups of three words read of a state snapshot, 21 at most
+    parameter int COMPS = 0                 // components of varyings in a record at most, counted in its header
+                                            // (doc/SPEC_ES2.md §4); 0: the GL core's records
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -62,6 +64,8 @@ module rec_fetch #(
     output logic [191:0] s_out
 );
     localparam logic [1:0] K_TILE = 2'd0, K_REC = 2'd1, K_TEND = 2'd2, K_DONE = 2'd3;
+    localparam bit VC = COMPS != 0;
+    localparam int BW = VC ? 7 : 6;        // bits for the beats of a read
 
     // ------------------------------------------------------------------ FIFOs
     logic        cq_wr;
@@ -73,31 +77,37 @@ module rec_fetch #(
 
     // read tags: {snapshot, table or chunk, beats}
     logic        tq_wr, tq_v, tq_pop;
-    logic [7:0]  tq_din, tq_dout;
+    logic [BW+1:0] tq_din, tq_dout;
     logic [4:0]  tq_count;
-    sync_fifo #(.W(8), .DEPTH(16), .RAMSTYLE("MLAB")) u_tq (.clk, .rst, .wr(tq_wr), .din(tq_din), .pop(tq_pop),
+    sync_fifo #(.W(BW + 2), .DEPTH(16), .RAMSTYLE("MLAB")) u_tq (.clk, .rst, .wr(tq_wr), .din(tq_din), .pop(tq_pop),
         .dout(tq_dout), .dvalid(tq_v), .count(tq_count));
 
     // a record's beats into groups: its length from the header beat (beat 0), the padding dropped;
     // a snapshot's beats likewise
-    logic [5:0]  ub;                        // beat of the current read
-    logic [5:0]  nw;                        // words of the record being received
+    logic [BW-1:0] ub;                      // beat of the current read
+    logic [BW-1:0] nw;                      // words of the record being received
     logic [1:0]  gm;                        // place of the next word in its group
     logic [127:0] gb;                       // the group's words so far
-    wire         rec_beat = m_dout_ready && !tq_dout[6] && !tq_dout[7];
-    wire         snap_beat = m_dout_ready && tq_dout[7];
-    wire  [5:0]  nw0 = (m_dout[3:0] == 4'd1) ? 6'd1 : 6'd30 + (m_dout[8] ? 6'd6 : 6'd0) + (m_dout[9] ? 6'd6 : 6'd0);
-    wire  [5:0]  ncur = (ub == 6'd0) ? nw0 : nw;
+    wire         rec_beat = m_dout_ready && !tq_dout[BW] && !tq_dout[BW+1];
+    wire         snap_beat = m_dout_ready && tq_dout[BW+1];
+    wire  [BW-1:0] nw0 = (m_dout[3:0] == 4'd1) ? BW'(1) : VC ? BW'(15) + BW'(m_dout[62:57]) + BW'({m_dout[62:57], 1'b0})
+                         : BW'(30) + (m_dout[8] ? BW'(6) : BW'(0)) + (m_dout[9] ? BW'(6) : BW'(0));
+    wire  [BW-1:0] ncur = (ub == '0) ? nw0 : nw;
     wire         keep = (rec_beat && (ub < ncur)) || snap_beat;
-    wire         gend = keep && (gm == 2'd2 || (rec_beat && ub + 6'd1 == ncur));
+    wire         gend = keep && (gm == 2'd2 || (rec_beat && ub + BW'(1) == ncur));
     wire         dq_wr = gend && rec_beat;
     wire         sq_wr = gend && snap_beat;
     wire [191:0] dq_din = (gm == 2'd0) ? {128'd0, m_dout} : (gm == 2'd1) ? {64'd0, m_dout, gb[63:0]} : {m_dout, gb};
     // at the header: the words reserved for the read and not kept, as the groups count them
     wire  [3:0]  ng0 = (m_dout[3:0] == 4'd1) ? 4'd1 : 4'd10 + (m_dout[8] ? 4'd2 : 4'd0) + (m_dout[9] ? 4'd2 : 4'd0);
-    wire  [6:0]  hrel = (rec_beat && ub == 6'd0) ? 7'(tq_dout[5:0]) - 7'(ng0) * 7'd3 : 7'd0;
+    logic [6:0]  hrel;
+    generate if (VC) begin : g_len
+        assign hrel = (rec_beat && ub == '0) ? 7'(tq_dout[BW-1:0]) - ((m_dout[3:0] == 4'd1) ? 7'd3 : 7'd15 + 7'(m_dout[62:57]) + 7'({m_dout[62:57], 1'b0})) : 7'd0;
+    end else begin : g_len
+        assign hrel = (rec_beat && ub == '0) ? 7'(tq_dout[5:0]) - 7'(ng0) * 7'd3 : 7'd0;
+    end endgenerate
     always_ff @(posedge clk) begin
-        if (rec_beat && ub == 6'd0) nw <= nw0;
+        if (rec_beat && ub == '0) nw <= nw0;
         if (keep) begin
             if (gend) gm <= 2'd0;
             else begin gm <= gm + 2'd1; gb[64*gm +: 64] <= m_dout; end
@@ -115,7 +125,7 @@ module rec_fetch #(
     logic        sr_v, sr_pop;
     logic [15:0] sr_idx;
     logic [4:0]  sr_count;
-    wire         sr_wr = rec_beat && ub == 6'd0 && (!pv || m_dout[31:16] != pst);
+    wire         sr_wr = rec_beat && ub == '0 && (!pv || m_dout[31:16] != pst);
     sync_fifo #(.W(16), .DEPTH(16), .RAMSTYLE("MLAB")) u_sr (.clk, .rst, .wr(sr_wr), .din(m_dout[31:16]),
         .pop(sr_pop), .dout(sr_idx), .dvalid(sr_v), .count(sr_count));
     logic [5:0]  sres;                      // snapshot groups reserved: in their FIFO or on the way
@@ -123,18 +133,18 @@ module rec_fetch #(
     // ------------------------------------------------------------------ beats in
     logic [31:0] ent [16];                  // the chunk (or the table beat in 0, 1)
     logic        meta_done;                 // the table or chunk read is in (pulse)
-    assign tq_pop = m_dout_ready && (ub + 6'd1 == tq_dout[5:0]);
+    assign tq_pop = m_dout_ready && (ub + BW'(1) == tq_dout[BW-1:0]);
     always_ff @(posedge clk) begin
         meta_done <= 1'b0;
         if (m_dout_ready) begin
-            ub <= tq_pop ? 6'd0 : ub + 6'd1;
-            if (tq_dout[6]) begin
+            ub <= tq_pop ? '0 : ub + BW'(1);
+            if (tq_dout[BW]) begin
                 ent[{ub[2:0], 1'b0}] <= m_dout[31:0];
                 ent[{ub[2:0], 1'b1}] <= m_dout[63:32];
                 if (tq_pop) meta_done <= 1'b1;
             end
         end
-        if (rst) ub <= 6'd0;
+        if (rst) ub <= '0;
     end
 
     // ------------------------------------------------------------------ the walk
@@ -172,7 +182,7 @@ module rec_fetch #(
         F_TBL: if (can_issue) begin             // one table beat: entries idx & ~1 and idx | 1
             ta = table_base + {14'd0, idx, 2'b00};
             m_rd <= 1'b1; m_addr <= ta[31:3]; m_bcnt <= 8'd1;
-            tq_wr <= 1'b1; tq_din <= {2'b01, 6'd1};
+            tq_wr <= 1'b1; tq_din <= {2'b01, BW'(1)};
             st <= F_TBL_W;
         end
         F_TBL_W: if (meta_done) st <= F_TBL_E;
@@ -185,7 +195,7 @@ module rec_fetch #(
         end
         F_CHUNK: if (can_issue) begin
             m_rd <= 1'b1; m_addr <= {caddr[31:6], 3'd0}; m_bcnt <= 8'd8;
-            tq_wr <= 1'b1; tq_din <= {2'b01, 6'd8};
+            tq_wr <= 1'b1; tq_din <= {2'b01, BW'(8)};
             st <= F_CHUNK_W;
         end
         F_CHUNK_W: if (meta_done) begin k <= 4'd0; st <= F_ENT0; end
@@ -200,7 +210,7 @@ module rec_fetch #(
                 cq_wr <= 1'b1; cq_din <= {K_TEND, 18'd0}; st <= F_NEXT;
             end else if (can_issue && room) begin
                 m_rd <= 1'b1; m_addr <= {e[31:6], 3'd0}; m_bcnt <= {1'b0, rbeats};
-                tq_wr <= 1'b1; tq_din <= {2'b00, rbeats[5:0]};
+                tq_wr <= 1'b1; tq_din <= {2'b00, rbeats[BW-1:0]};
                 cq_wr <= 1'b1; cq_din <= {K_REC, 14'd0, e[3:0]};
                 issue_rec = 1'b1;
                 k <= k + 4'd1;
@@ -226,7 +236,7 @@ module rec_fetch #(
         if (s_issue) begin
             ta = state_base + {sr_idx, 8'd0};
             m_rd <= 1'b1; m_addr <= ta[31:3]; m_bcnt <= 8'(3 * SNAP_GROUPS);
-            tq_wr <= 1'b1; tq_din <= {2'b10, 6'(3 * SNAP_GROUPS)};
+            tq_wr <= 1'b1; tq_din <= {2'b10, BW'(3 * SNAP_GROUPS)};
         end
         sres <= sres + (s_issue ? 6'(SNAP_GROUPS) : 6'd0) - ((s_pop && s_v) ? 6'd1 : 6'd0);
         if (sr_wr) begin pst <= m_dout[31:16]; pv <= 1'b1; end

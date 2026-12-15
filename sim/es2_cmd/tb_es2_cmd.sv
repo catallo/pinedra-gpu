@@ -1,5 +1,5 @@
 // The command processor and the record reader with ES2 = 0 and 1, each pair with a ring of its own (gen.py).
-//   command processor  the identity tag; the draws that come out of the ring with their state; the packets counted;
+//   command processor  the identity tag; the draws that come out of the ring with their format and state; the packets counted;
 //                      the flag for an unknown opcode; the last frame's state snapshots in memory. A packet of a
 //                      wrong length shows as a wrong draw or count. Then a second session: it starts with the
 //                      registers' reset values
@@ -51,13 +51,13 @@ module tb_es2_cmd;
         // ---- the units behind: ready, and a frame takes a few clocks
         logic d_valid, d_ready, fe_req, fe_done = 0, r_start; logic [5:0] frame = '0;
         logic [31:0] d_vbase, d_count, d_ibase, x_pof, x_pou, bin_base; logic [15:0] x_sx0, x_sy0, x_sx1, x_sy1, x_state;
-        logic [2:0] x_cull;
+        logic [2:0] x_cull; logic d_fmt, x_fmt; logic [5:0] x_comps;
         always @(posedge clk) begin d_ready <= $urandom_range(2) == 0; fe_done <= fe_req; frame <= {frame[4:0], r_start}; end
         cmd_proc #(.CTRL(CTRL), .VERSION(32'd7), .POLL(64), .POLL_BUSY(64), .ES2(g == 1)) u (.clk, .rst,
             .m_rd, .m_we, .m_addr, .m_bcnt, .m_din, .m_be, .m_busy, .m_dout, .m_dout_ready(m_ready),
             .r_start, .r_desc(), .r_done(frame[5]), .r_bad(1'b0), .r_cycles(32'd0),
-            .d_valid, .d_ready, .d_vbase, .d_count, .d_ibase, .d_fmt(),
-            .x_flags(), .x_fmt(), .x_sx0, .x_sy0, .x_sx1, .x_sy1, .x_cull, .x_pof, .x_pou, .x_fbw(), .x_fbh(),
+            .d_valid, .d_ready, .d_vbase, .d_count, .d_ibase, .d_fmt,
+            .x_flags(), .x_fmt, .x_comps, .x_sx0, .x_sy0, .x_sx1, .x_sy1, .x_cull, .x_pof, .x_pou, .x_fbw(), .x_fbh(),
             .x_state, .f_idle(1'b1), .s_idle(1'b1), .b_idle(1'b1), .bin_base, .bin_lines(), .tiles_x(), .tiles_y(),
             .clr_valid(), .clr_ready(1'b1), .clr_x0(), .clr_y0(), .clr_x1(), .clr_y1(), .clr_mask(), .clr_state(),
             .fe_req, .fe_done, .table_base(32'd0), .b_overflow(1'b0), .b_ovf_clear(), .st_stall(32'd0), .st_underrun(16'd0),
@@ -66,7 +66,7 @@ module tb_es2_cmd;
 
         // ---- the draws, against the ring's
         logic [31:0] ring [0:8191]; logic [8:0][31:0] draws [0:1023], d; int nd = 0;
-        assign d = {d_vbase, d_count, d_ibase, 32'(x_state), x_sy0, x_sx0, x_sy1, x_sx1, 29'(draws[nd][2] >> 3), x_cull, x_pof, x_pou};
+        assign d = {d_vbase, d_count, d_ibase, {9'd0, d_fmt ^ x_fmt, g == 1 ? x_comps : 6'(x_fmt), x_state}, x_sy0, x_sx0, x_sy1, x_sx1, 29'(draws[nd][2] >> 3), x_cull, x_pof, x_pou};
         always @(posedge clk) if (d_valid && d_ready) begin
             if (nd >= ndraws[g] || d !== draws[nd]) begin
                 if (bad[g] < 5) $display("ES2=%0d: draw %0d is %h, not %h", g, nd, d, draws[nd]);
@@ -146,8 +146,8 @@ module tb_es2_cmd;
                     bad[g]++;
                 end
             read_records();
-            // the second session: DRAW 1 2 3, and a fence
-            mem[29'(RING >> 3)] = {32'd1, 32'h0200_0000}; mem[29'((RING >> 3) + 1)] = {32'd3, 32'd2};
+            // the second session: DRAW 1 2 3 with eight varyings, and a fence
+            mem[29'(RING >> 3)] = {32'd1, 32'h0218_0000}; mem[29'((RING >> 3) + 1)] = {32'd3, 32'd2};
             mem[29'((RING >> 3) + 2)] = {CTRL + 32'h1000, 32'h0500_0000}; mem[29'((RING >> 3) + 3)] = 64'h5E55;
             run_to(2, 7, 32'h5E55);
             for (int i = 0; i < 32; i++) expect64($sformatf("word %0d of a new session's snapshot", i), HEAP + 32'(8 * i), snaps[32 * nsnaps[g] + i]);

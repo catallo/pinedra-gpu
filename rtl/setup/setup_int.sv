@@ -20,8 +20,14 @@
 // a restoring division, one quotient bit per clock (correctly rounded,
 // SPEC §9.3.5). Nothing here is throughput-critical: a triangle takes about
 // 100 clocks against 130 to 180 for its program.
+//
+// With COMPS (doc/SPEC_ES2.md §4) a vertex is x, y, z, 1/w and `ctx_fmt` components of varyings, 0 to COMPS, all binary32
+// behind z; IN has the layout of rtl/es2/setup_prog.py; the header tells the components and the side.
 
-module setup_int (
+module setup_int #(
+    parameter int COMPS = 0,                 // components of varyings in a vertex at most; 0: the GL core's two formats
+    parameter int FW = COMPS != 0 ? $clog2(COMPS + 1) : 1, KW = COMPS != 0 ? 6 : 4, IW = COMPS != 0 ? 7 : 6
+) (
     input  logic        clk,
     input  logic        rst,
     // vertex words; the context is stable from the first word of a triangle to its last
@@ -29,7 +35,7 @@ module setup_int (
     output logic        vw_ready,
     input  logic [31:0] vw_data,
     input  logic [2:0]  ctx_flags,           // [0] tex0, [1] tex1, [2] flat (SPEC §7.4)
-    input  logic        ctx_fmt,
+    input  logic [FW-1:0] ctx_fmt,
     input  logic [15:0] ctx_sx0, ctx_sy0, ctx_sx1, ctx_sy1,
     input  logic [2:0]  ctx_cull,
     input  logic [31:0] ctx_pof, ctx_pou,
@@ -37,13 +43,14 @@ module setup_int (
     input  logic [15:0] ctx_state,
     // setup_fp
     output logic        in_we,
-    output logic [6:0]  in_waddr,
+    output logic [IW:0] in_waddr,
     output logic [31:0] in_wdata,
     output logic        go,
     output logic        go_half,
     output logic [2:0]  go_variant,
     output logic        go_swap,
     output logic [1:0]  go_slot,
+    output logic [5:0]  go_n,                // with COMPS: components
     input  logic        fp_busy,
     // record slots
     input  logic        slot_avail,
@@ -65,7 +72,7 @@ module setup_int (
 
     // ------------------------------------------------------------------ context
     logic [2:0]  flags;
-    logic        fmt;
+    logic [FW-1:0] fmt;
     logic [15:0] sx0, sy0, sx1, sy1;
     logic [2:0]  cull;
     logic [31:0] pof, pou;
@@ -78,7 +85,7 @@ module setup_int (
     // push: index (6 bits), value, mode; two stages: magnitude and leading zeros, then pack.
     // Conversions are exact for magnitudes below 2^24 (SPEC §6.2 keeps every input there).
     logic        wp_v, w1_v, w1_raw, w1_s, w1_zero;
-    logic [5:0]  wp_idx, w1_idx;
+    logic [IW-1:0] wp_idx, w1_idx;
     logic [31:0] wp_val, w1_rawv;
     logic        wp_raw;                     // value is binary32 already
     logic signed [7:0] wp_eoff, w1_eoff;     // exponent offset (-4: divide by 16)
@@ -118,16 +125,18 @@ module setup_int (
     st_t st;
 
     logic [1:0]  v;                          // vertex of the current word
-    logic [3:0]  k;                          // word within the vertex
+    logic [KW-1:0] k;                        // word within the vertex
     logic [31:0] w;                          // current word
     logic [2:0]  ef;                         // field counter within the word
     logic [1:0]  er;                         // region counter (flat shading)
     logic signed [23:0] x [3], y [3];
 
-    wire [3:0] nw = fmt ? 4'd10 : 4'd8;
+    localparam bit VC = COMPS != 0;
+    wire [KW-1:0] nw = VC ? KW'(4) + KW'(fmt) : fmt[0] ? KW'(10) : KW'(8);
     // fields of word k: count, and whether a field is a color/fog value
-    function automatic logic [2:0] nfields(input logic [3:0] kk, input logic f1);
-        case (kk)
+    function automatic logic [2:0] nfields(input logic [KW-1:0] kk, input logic f1);
+        if (VC) return kk < KW'(2) ? 3'd0 : 3'd1;
+        case (kk[3:0])
             4'd2: return 3'd2;
             4'd3, 4'd5, 4'd6: return 3'd1;
             4'd4: return 3'd4;
@@ -135,16 +144,25 @@ module setup_int (
             default: return 3'd0;
         endcase
     endfunction
-    wire is_color = (k == 4'd4) || (k == 4'd2 && ef == 3'd1);
-    wire flat = flags[2];
+    wire is_color = (k == KW'(4)) || (k == KW'(2) && ef == 3'd1);
+    wire flat = !VC && flags[2];
     // regions to write for the current field: [0]=skip; with flat shading color
     // fields of vertices 0 and 1 are skipped and vertex 2's go to all three
     wire skip_field = flat && is_color && (v != 2'd2);
     wire [1:0] region = (flat && is_color) ? er : v;
     wire last_region = !(flat && is_color) || (er == 2'd2);
 
+    // a place in IN: field f of a corner; a constant
+    function automatic logic [IW-1:0] fld(input logic [1:0] r, input logic [3:0] f);
+        return VC ? IW'({3'b110, r, f[1:0]}) : IW'({r, f});
+    endfunction
+    function automatic logic [IW-1:0] cst(input logic [5:0] i);
+        return IW'({1'b1, i});
+    endfunction
+
     assign vw_ready = (st == R_WORD);
-    assign idle = (st == R_WORD) && (v == 2'd0) && (k == 4'd0);
+    assign go_n = VC ? 6'(fmt) : 6'd0;
+    assign idle = (st == R_WORD) && (v == 2'd0) && (k == '0);
 
     // ------------------------------------------------------------------ compute state
     logic signed [24:0] d1x, d1y, d2x, d2y;
@@ -153,7 +171,7 @@ module setup_int (
     logic signed [53:0] prod;
     logic signed [53:0] p0;
     logic signed [51:0] a2;
-    logic               swapped, discard;
+    logic               swapped, discard, side;    // side: the front, for the header with COMPS
     logic [11:0] bx0, by0, bx1, by1;
     logic signed [17:0] lox, hix, loy, hiy;
     logic signed [23:0] xs [3], ys [3];      // positions after the swap
@@ -269,7 +287,7 @@ module setup_int (
         case (st)
         // ---------------------------------------------------------- receive
         R_WORD: if (vw_valid) begin
-            if (v == 2'd0 && k == 4'd0) begin
+            if (v == 2'd0 && k == '0) begin
                 flags <= ctx_flags; fmt <= ctx_fmt; sx0 <= ctx_sx0; sy0 <= ctx_sy0; sx1 <= ctx_sx1; sy1 <= ctx_sy1;
                 cull <= ctx_cull; pof <= ctx_pof; pou <= ctx_pou; fbw <= ctx_fbw; fbh <= ctx_fbh;
                 stidx <= ctx_state;
@@ -277,34 +295,36 @@ module setup_int (
             end
             w <= vw_data;
             ef <= 3'd0; er <= 2'd0;
-            if (k == 4'd0) x[v] <= vw_data[23:0];
-            if (k == 4'd1) y[v] <= vw_data[23:0];
+            if (k == '0) x[v] <= vw_data[23:0];
+            if (k == KW'(1)) y[v] <= vw_data[23:0];
             st <= R_EMIT;
         end
         R_EMIT: begin
             logic [2:0] nf;
             logic       last_word, fmt_now, adv_field;
-            fmt_now = (v == 2'd0 && k == 4'd0) ? ctx_fmt : fmt;
-            nf = nfields(k, fmt);
+            fmt_now = (v == 2'd0 && k == '0) ? ctx_fmt[0] : fmt[0];
+            nf = nfields(k, fmt[0]);
             adv_field = 1'b1;
             if (ef < nf) begin
                 // emit one write for field ef, region `region`
                 if (!skip_field) begin
                     wp_v <= 1'b1;
-                    case (k)
+                    if (VC && k >= KW'(4)) begin
+                        wp_idx <= IW'({region, 5'(k - KW'(4))}); wp_val <= w; wp_raw <= 1'b1;
+                    end else case (k[3:0])
                         4'd2: begin
-                            wp_idx <= 6'({region, 4'(ef == 3'd0 ? I_Z : I_FOG)});
+                            wp_idx <= fld(region, 4'(ef == 3'd0 ? I_Z : I_FOG));
                             wp_val <= (ef == 3'd0) ? {8'd0, w[23:0]} : {24'd0, w[31:24]};
                         end
-                        4'd3: begin wp_idx <= 6'({region, 4'(I_RHW)}); wp_val <= w; wp_raw <= 1'b1; end
+                        4'd3: begin wp_idx <= fld(region, 4'(I_RHW)); wp_val <= w; wp_raw <= 1'b1; end
                         4'd4: begin
-                            wp_idx <= 6'({region, 4'(I_R) + {1'b0, ef}});
+                            wp_idx <= fld(region, 4'(I_R) + {1'b0, ef});
                             wp_val <= {24'd0, w[8*ef[1:0] +: 8]};
                         end
-                        4'd5: begin wp_idx <= 6'({region, 4'(I_S0)}); wp_val <= w; wp_raw <= 1'b1; end
-                        4'd6: begin wp_idx <= 6'({region, 4'(I_T0)}); wp_val <= w; wp_raw <= 1'b1; end
-                        4'd7: begin wp_idx <= 6'({region, 4'(I_S1)}); wp_val <= w; wp_raw <= 1'b1; end
-                        default: begin wp_idx <= 6'({region, 4'(I_T1)}); wp_val <= w; wp_raw <= 1'b1; end
+                        4'd5: begin wp_idx <= fld(region, 4'(I_S0)); wp_val <= w; wp_raw <= 1'b1; end
+                        4'd6: begin wp_idx <= fld(region, 4'(I_T0)); wp_val <= w; wp_raw <= 1'b1; end
+                        4'd7: begin wp_idx <= fld(region, 4'(I_S1)); wp_val <= w; wp_raw <= 1'b1; end
+                        default: begin wp_idx <= fld(region, 4'(I_T1)); wp_val <= w; wp_raw <= 1'b1; end
                     endcase
                 end
                 if (!skip_field && !last_region) begin
@@ -316,13 +336,13 @@ module setup_int (
             end
             if (ef >= nf || (adv_field && ef + 3'd1 >= nf)) begin
                 // word done
-                last_word = (k == nw - 4'd1);
+                last_word = (k == nw - KW'(1));
                 if (last_word) begin
-                    k <= 4'd0;
+                    k <= '0;
                     if (v == 2'd2) begin v <= 2'd0; st <= C_A0; st_tri <= 1'b1; end
                     else begin v <= v + 2'd1; st <= R_WORD; end
                 end else begin
-                    k <= k + 4'd1;
+                    k <= k + KW'(1);
                     st <= R_WORD;
                 end
             end
@@ -374,6 +394,7 @@ module setup_int (
             cdisc = (cull[1:0] == 2'd3) || (cull[1:0] == 2'd1 && !front) || (cull[1:0] == 2'd2 && front);
             discard <= (d == 52'sd0) || cdisc || (bx1 <= bx0) || (by1 <= by0);
             swapped <= gl_ccw;
+            if (VC) side <= front;
             a2 <= gl_ccw ? -d : d;
             st <= C_EDGE;
             ecnt <= 4'd0;
@@ -427,21 +448,21 @@ module setup_int (
                     wcnt <= wcnt + 4'd1;
                     case (wcnt)
                         4'd0, 4'd1, 4'd2: begin
-                            wp_idx <= 6'({2'(wcnt), 4'(I_P)});
+                            wp_idx <= fld(2'(wcnt), 4'(I_P));
                             wp_val <= 32'($signed(25'(x[wcnt[1:0]]) - $signed({13'd0, bx0} << 8)));
                             wp_eoff <= -8'sd4;
                         end
                         4'd3, 4'd4, 4'd5: begin
                             logic [1:0] i;
                             i = 2'(wcnt - 4'd3);
-                            wp_idx <= 6'({i, 4'(I_Q)});
+                            wp_idx <= fld(i, 4'(I_Q));
                             wp_val <= 32'($signed(25'(y[i]) - $signed({13'd0, by0} << 8)));
                             wp_eoff <= -8'sd4;
                         end
-                        4'd6: begin wp_idx <= 6'(I_POF); wp_val <= pof; wp_raw <= 1'b1; end
-                        4'd7: begin wp_idx <= 6'(I_POU); wp_val <= pou; wp_raw <= 1'b1; end
-                        4'd8: begin wp_idx <= 6'(I_ONE); wp_val <= 32'h3F800000; wp_raw <= 1'b1; end
-                        default: begin wp_idx <= 6'(I_SIXTEEN); wp_val <= 32'h41800000; wp_raw <= 1'b1; end
+                        4'd6: begin wp_idx <= cst(6'(I_POF)); wp_val <= pof; wp_raw <= 1'b1; end
+                        4'd7: begin wp_idx <= cst(6'(I_POU)); wp_val <= pou; wp_raw <= 1'b1; end
+                        4'd8: begin wp_idx <= cst(6'(I_ONE)); wp_val <= 32'h3F800000; wp_raw <= 1'b1; end
+                        default: begin wp_idx <= cst(6'(I_SIXTEEN)); wp_val <= 32'h41800000; wp_raw <= 1'b1; end
                     endcase
                 end
                 if (ecnt >= 4'd12 && wcnt == 4'd10) st <= C_WAIT;
@@ -450,7 +471,7 @@ module setup_int (
         C_WAIT: begin
             // the reciprocal, then the slot
             if (inv_valid && !inv_written) begin
-                wp_v <= 1'b1; wp_idx <= 6'(I_INV); wp_val <= inv; wp_raw <= 1'b1;
+                wp_v <= 1'b1; wp_idx <= cst(6'(I_INV)); wp_val <= inv; wp_raw <= 1'b1;
                 inv_written <= 1'b1;
             end
             if (!have_slot && slot_avail) begin
@@ -462,12 +483,13 @@ module setup_int (
         end
         C_HDR: begin
             logic [3:0] lines;
-            lines = (flags[0] && flags[1]) ? 4'd6 : (flags[0] || flags[1]) ? 4'd5 : 4'd4;
+            lines = VC ? 4'((7'd22 + 7'(fmt) + {6'(fmt), 1'b0}) >> 3) : (flags[0] && flags[1]) ? 4'd6 : (flags[0] || flags[1]) ? 4'd5 : 4'd4;
             hdr_we <= 1'b1;
             case (hcnt)
                 4'd0: begin hdr_waddr <= {slot, 4'd0};
                     // kind 0 a triangle
-                    hdr_wdata <= {8'd0, by0, bx0, stidx, 3'd0, tl, flags[1], flags[0], lines, 4'd0}; end
+                    hdr_wdata <= {VC ? {1'b0, 6'(fmt), side} : 8'd0, by0, bx0, stidx, 3'd0, tl, !VC && flags[1], !VC && flags[0],
+                                  lines, 4'd0}; end
                 4'd1: begin hdr_waddr <= {slot, 4'd1}; hdr_wdata <= {40'd0, by1, bx1}; end
                 4'd2: begin hdr_waddr <= {slot, 4'd3}; hdr_wdata <= 64'(ee[0]); end
                 4'd3: begin hdr_waddr <= {slot, 4'd4}; hdr_wdata <= 64'(ee[1]); end
@@ -492,7 +514,7 @@ module setup_int (
         default: st <= R_WORD;
         endcase
         if (rst) begin
-            st <= R_WORD; v <= 2'd0; k <= 4'd0; wh <= 1'b0; pv <= 2'b00;
+            st <= R_WORD; v <= 2'd0; k <= '0; wh <= 1'b0; pv <= 2'b00;
             have_slot <= 1'b0; inv_written <= 1'b0;
         end
         // edge values: E_e(R) = dx_e * (R_y - y_a) - dy_e * (R_x - x_a)

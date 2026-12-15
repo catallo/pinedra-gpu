@@ -109,6 +109,7 @@ module cmd_proc #(
     // draw context for setup (stable from dispatch to the next dispatch)
     output logic [2:0]  x_flags,
     output logic        x_fmt,
+    output logic [5:0]  x_comps,            // ES2: components of the draw's varyings, for both; 0 in the GL core
     output logic [15:0] x_sx0, x_sy0, x_sx1, x_sy1,
     output logic [2:0]  x_cull,
     output logic [31:0] x_pof, x_pou,
@@ -239,6 +240,15 @@ module cmd_proc #(
         endcase
     endfunction
 
+    // ES2: the components of the varyings of a DRAW, from VARYING_SIZE and their number
+    logic [15:0] r_vsize;
+    logic [5:0]  ncomp;
+    always_ff @(posedge clk) begin
+        logic [5:0] c;
+        c = 6'd0;
+        for (int i = 0; i < 8; i++) if (4'(i) < fa[3:0]) c = c + 6'd1 + 6'(r_vsize[2*i +: 2]);
+        ncomp <= ES2 ? c : 6'd0;
+    end
     // shadows the processor needs
     logic [31:0] r_smin, r_smax, r_cull, r_pof, r_pou, r_fbcfg;
     logic [31:0] fb_base, fb_stride;
@@ -372,6 +382,7 @@ module cmd_proc #(
             if (sk == (ES2 ? 5'd27 : 5'd23)) begin
                 sk <= 5'd0;
                 r_smin <= 32'd0; r_smax <= 32'hFFFF_FFFF; r_cull <= 32'd0; r_pof <= 32'd0; r_pou <= 32'd0;
+                if (ES2) r_vsize <= 16'd0;
                 r_fbcfg <= 32'd1;
                 // a session's start writes the status words before its epoch is acknowledged
                 // (S_CAUGHT_UP, S_STAT, S_ACK): the overflow flag the program reads after the
@@ -529,6 +540,7 @@ module cmd_proc #(
                     case ({ES2 && fb[6], fb[4:0]})
                         6'h00: r_smin <= p1;  6'h01: r_smax <= p1;  6'h02: r_cull <= p1;
                         6'h04: r_pof <= p1;   6'h05: r_pou <= p1;   6'h1B: r_fbcfg <= p1;
+                        6'h23: if (ES2) r_vsize <= p1[15:0];
                         default: ;
                     endcase
                 end
@@ -571,7 +583,7 @@ module cmd_proc #(
             if (!d_valid && d_ready) begin
                 d_valid <= 1'b1;
                 d_vbase <= p1; d_count <= p2; d_ibase <= p3; d_fmt <= fa[0];
-                x_flags <= fb[2:0]; x_fmt <= fa[0];
+                x_flags <= fb[2:0]; x_fmt <= fa[0]; x_comps <= ncomp;
                 x_sx0 <= r_smin[15:0]; x_sy0 <= r_smin[31:16]; x_sx1 <= r_smax[15:0]; x_sy1 <= r_smax[31:16];
                 x_cull <= r_cull[2:0]; x_pof <= r_pof; x_pou <= r_pou; x_fbw <= fb_w; x_fbh <= fb_h;
                 x_state <= snap_cur;

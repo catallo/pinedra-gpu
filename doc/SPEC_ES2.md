@@ -114,7 +114,7 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
 - Programs and uniforms have four banks each, of 256 instructions and 64 slots. A longer one takes two banks or
   all four. The bank that was not used for the longest time is replaced first.
 
-## 4. Vertices and varyings (model)
+## 4. Vertices and varyings (built up to the record)
 
 - A vertex is 16 bytes as bytes 0 to 15 of SPEC §6.1 (x, y, z, 1/w; the fog byte is 0), then the components of
   the varyings as binary32 without gaps, padded to a multiple of 8 bytes. There are at most 8 varyings, so a
@@ -136,6 +136,22 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
 - gl_FragCoord and gl_FrontFacing take the registers after the last varying, in this order, if `SHADER_SIZE`
   asks for them. gl_FragCoord: the pixel's centre with y down, depth as z / 2^24 rounded as above, and 1/w.
   gl_FrontFacing: 1.0 or -1.0 in x. The driver sends gl_PointCoord as a varying.
+
+**The record** of a triangle in the bin heap (`CORE.md` §3.2) has 15 + 3n words for n components of varyings in all,
+0 to 32, filled up with zeros to lines of eight words. That is 2 to 14 lines.
+
+| Word | Content |
+|---|---|
+| 0 | as `CORE.md` §3.1, but bits 8 and 9 are 0, `[56]` is 1 for a front face, and `[62:57]` is n |
+| 1 | `[11:0]` and `[23:12]` as in the GL core, the rest 0 |
+| 2 | 0 |
+| 3 to 8 | the edges, as in the GL core |
+| 9 to 11 | Z: C0, C1, C2 |
+| 12 to 14 | 1/w |
+| 15 + 3c to 17 + 3c | component c, the varyings' components counted through |
+
+A coefficient has its 48 bits in `[47:0]`. C0 of 1/w and of a component has the exponent in `[55:48]`. The other bits
+are 0, without the sign extension of the GL core. Where a varying begins says `VARYING_SIZE` in the state.
 
 ## 5. Textures (model)
 
@@ -217,19 +233,26 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 | `doc/SPEC_ES2.md` | this document |
 | `model/pinedra/es2/` | the model; what is the same as in the GL core is imported from `model/pinedra/` |
 | `tests/test_es2_*.py`, `tests/es2_helpers.py` | the model's tests; `test_es2_gl_core.py` compares it with the GL core's model |
-| `rtl/es2/` | the shader core: `sh_core` (scheduler), `sh_alu` (registers and arithmetic), `f24_lane`, `sh_scalar`, `sh_conv`; `varying_div`, the quotient of §4; `tex_request`, from a `TEX` to coordinates, with the faces of cube maps; `texel_coord`, `texel_lod`, `texel_level`, `texel_addr`, the coordinates, levels and addresses of §5 |
-| `sim/es2_*` | benches of the above, and `sim/es2_cmd` for shared modules with `ES2` = 1 |
+| `rtl/es2/` | the shader core: `sh_core` (scheduler), `sh_alu` (registers and arithmetic), `f24_lane`, `sh_scalar`, `sh_conv`; `varying_div`, the quotient of §4; `tex_request`, from a `TEX` to coordinates, with the faces of cube maps; `texel_coord`, `texel_lod`, `texel_level`, `texel_addr`, the coordinates, levels and addresses of §5; `setup_unit`, `setup_prog`, the planes of §4 |
+| `sim/es2_*` | benches of the above, and `sim/es2_cmd` and `sim/es2_setup` for shared modules as the profile sets them |
 
-- The profile's modules use these shared files so far: `sync_fifo`, `delay_ram` (`rtl/core/`), `recip27` and
-  `recip_table` (`rtl/interp/`).
-- **Shared modules** that differ for the profile have a parameter `ES2`, 0 by default, with which they are the GL
+- The profile's modules use these shared files so far: `sync_fifo`, `delay_ram` (`rtl/core/`), `recip27`,
+  `recip_table` (`rtl/interp/`), `f32_mul` and `f32_add` (`rtl/setup/`).
+- **Shared modules** that differ for the profile have a parameter for what differs. With its default they are the GL
   core's. No shared file of the GL core's model has changed.
-  - `rtl/core/cmd_proc.sv` with `ES2` = 1 writes the tag above and knows the length of `SET_DEPTH`; it does not use
+  - `rtl/core/cmd_proc.sv`, `ES2` = 1: it writes the tag above and knows the length of `SET_DEPTH`, but does not use
     the address yet. It keeps registers 0x40 to 0x47 and writes them into words 24 to 27 of the state snapshot
     (`CORE.md` §4), which are 0 in the GL core. Words 0 to 23 are the same in both. A write to any other register
-    number from 0x20 has no effect. Texture units 2 to 7 are not kept yet.
+    number from 0x20 has no effect. Texture units 2 to 7 are not kept yet. For a `DRAW` it adds up the components
+    (`x_comps`).
   - `rtl/core/rec_fetch.sv` reads `SNAP_GROUPS` groups of three words of a snapshot: 8 in the GL core, 10 here.
-- `sh_scalar` reads its table from `sh_scalar.hex`. The model writes that file; it is not in Git.
+  - `COMPS`, the most components a vertex has, is 0 in the GL core and 32 here. With it `rtl/core/vtx_fetch.sv` fetches
+    the vertices of §4, `rtl/setup/setup_int.sv` takes them, and `rtl/core/binner.sv` and `rec_fetch.sv` take a
+    record's length from its header.
+- **Chosen by the file list:** `rtl/es2/setup_unit.sv` in place of `rtl/setup/setup_unit.sv`; the module has the same
+  name. Its planes come from `setup_prog`, with a program for any number of components, in place of `setup_fp`.
+- `sh_scalar` reads its table from `sh_scalar.hex`, which the model writes, and `setup_prog` its program from
+  `setup_prog.hex`, which `rtl/es2/setup_prog.py` writes. Neither is in Git.
 
 ## 9. The driver (informative)
 
@@ -253,13 +276,17 @@ warning. The model used there is a C version that is compared with this one.
   memory blocks of the tile memory are missing from it, and so is most of what is marked "model" above.
 - The core starts one instruction for a quad every two clocks. A program of one texture read and one
   multiplication takes 8 clocks a quad in simulation, with texels 60 clocks after their request.
+- Setup takes 109 clocks for a triangle without varyings and 11 for each component; with polygon offset 75 more. The
+  GL core's programs take 106 to 172 clocks. The unit alone: 2,620 ALMs, 30 memory blocks, 117 to 130 MHz; the GL
+  core's in the same harness 2,575 ALMs, 43 memory blocks, 122 to 127 MHz.
 - A `TEX` on a cube map takes about 50 clocks a quad in `tex_request`, which works on one such quad at a time.
 
 ## 11. Not built yet
 
-In RTL the shader core, the division of varyings, and the texel coordinates, cube map faces, levels and addresses of
-§5 exist, not connected to each other, and nothing else of the profile. Missing in particular: loading programs and
-uniforms from memory, fetch and setup for up to 8 varyings, the rest of §5, and everything in §6 and §7.
+In RTL these exist: the way from the command ring to the records in the bin heap, the division of varyings, the shader
+core, and the texel coordinates, cube map faces, levels and addresses of §5. They are not connected to each other, and
+nothing else of the profile exists. Missing in particular: loading programs and uniforms from memory, the planes of a
+pixel, the rest of §5, and everything in §6 and §7.
 
 ## 12. Decisions log
 

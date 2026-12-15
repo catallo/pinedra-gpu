@@ -8,8 +8,14 @@
 // Vertex reads are issued ahead while the beat FIFO has room; a tag queue
 // remembers per read whether its first beat starts at the upper word and
 // how many words the last beat carries.
+//
+// With COMPS (doc/SPEC_ES2.md §4) d_fmt is the number of components of varyings, 0 to COMPS: a vertex is 4 words and the
+// components, 4 to 36 words streamed, at a stride rounded up to 8 bytes.
 
-module vtx_fetch (
+module vtx_fetch #(
+    parameter int COMPS = 0,                 // components of varyings in a vertex at most; 0: the GL core's two formats
+    parameter int FW = COMPS != 0 ? $clog2(COMPS + 1) : 1, NW = COMPS != 0 ? $clog2(COMPS + 5) : 4
+) (
     input  logic        clk,
     input  logic        rst,
     // DRAW dispatch (held until taken)
@@ -18,7 +24,7 @@ module vtx_fetch (
     input  logic [31:0] d_vbase,
     input  logic [31:0] d_count,
     input  logic [31:0] d_ibase,
-    input  logic        d_fmt,
+    input  logic [FW-1:0] d_fmt,
     // DDR master, reads only
     output logic        m_rd,
     output logic [28:0] m_addr,
@@ -33,9 +39,10 @@ module vtx_fetch (
     output logic        idle
 );
     // ------------------------------------------------------------------ draw state
+    localparam bit VC = COMPS != 0;
     logic        busy;
     logic [31:0] vbase, ibase, nvert, vi;    // vertices to fetch, next vertex
-    logic        fmt;
+    logic [FW-1:0] fmt;
     assign d_ready = !busy;
 
     // ------------------------------------------------------------------ index buffer: 8 beats
@@ -52,7 +59,7 @@ module vtx_fetch (
     logic [4:0]  tg_count;
     logic        tg_wr;
     logic [2:0]  tg_din;
-    sync_fifo #(.W(3), .DEPTH(16), .RAMSTYLE("M10K")) u_tags (.clk, .rst, .wr(tg_wr), .din(tg_din),
+    sync_fifo #(.W(3), .DEPTH(16), .RAMSTYLE(VC ? "MLAB" : "M10K")) u_tags (.clk, .rst, .wr(tg_wr), .din(tg_din),
         .pop(tg_pop), .dout(tg_dout), .dvalid(tg_v), .count(tg_count));
 
     // beat FIFO to the output: {word mask, data}
@@ -71,23 +78,32 @@ module vtx_fetch (
     // The address of vertex vi is prepared in registered stages (index address,
     // index lookup, times stride, plus base); an issue waits until the stages
     // have seen the current vi and index buffer (pr_settle).
-    wire [3:0]  nw = fmt ? 4'd10 : 4'd8;
+    wire [NW-1:0] nw = VC ? NW'(4) + NW'(fmt) : fmt[0] ? NW'(10) : NW'(8);
     logic [31:0] iaddr;                      // byte address of index vi
     logic        a_hit;
     logic [31:0] a_vidx;
     logic [31:0] b_off;
     logic [31:0] c_vaddr;
     logic [2:0]  pr_settle;
+    // with COMPS: the index times 2 to 18 (the stride / 8), in two stages
+    wire  [4:0]  st8 = 5'd2 + 5'((7'(fmt) + 7'd1) >> 1);
+    logic [31:0] m01, m23, m4;
+    always_ff @(posedge clk) if (VC) begin
+        m01 <= (st8[0] ? a_vidx : 32'd0) + (st8[1] ? {a_vidx[30:0], 1'b0} : 32'd0);
+        m23 <= (st8[2] ? {a_vidx[29:0], 2'b0} : 32'd0) + (st8[3] ? {a_vidx[28:0], 3'b0} : 32'd0);
+        m4  <= st8[4] ? {a_vidx[27:0], 4'b0} : 32'd0;
+    end
+    wire  [31:0] eoff = m01 + m23 + m4;
     always_ff @(posedge clk) begin
         a_hit  <= ib_valid && (iaddr[31:6] == ib_beat[28:3]);
         a_vidx <= (ibase == 32'd0) ? vi : {16'd0, ibuf[iaddr[5:3]][16 * iaddr[2:1] +: 16]};
-        b_off  <= fmt ? ({a_vidx[26:0], 5'd0} + {a_vidx[28:0], 3'd0}) : {a_vidx[26:0], 5'd0};
+        b_off  <= VC ? {eoff[28:0], 3'd0} : fmt[0] ? ({a_vidx[26:0], 5'd0} + {a_vidx[28:0], 3'd0}) : {a_vidx[26:0], 5'd0};
         c_vaddr <= vbase + b_off;
     end
     wire        vskip = c_vaddr[2];
-    wire [3:0]  vbeats = 4'((vskip + nw + 1) >> 1);
+    wire [NW-1:0] vbeats = NW'((NW'(vskip) + nw + NW'(1)) >> 1);
     wire        need_idx = (ibase != 32'd0) && !a_hit;
-    wire        room = ({1'b0, bf_count} + {1'b0, inflight} + 8'd6 <= 8'd60) && (tg_count < 5'd14);
+    wire        room = ({1'b0, bf_count} + {1'b0, inflight} + (VC ? 8'd19 : 8'd6) <= 8'd60) && (tg_count < 5'd14);
     wire        settled = (pr_settle == 3'd0);
     wire        issue_v = busy && !m_rd && (vi != nvert) && settled && !need_idx && room;
 
@@ -120,7 +136,7 @@ module vtx_fetch (
         end else if (issue_v) begin
             m_rd <= 1'b1; m_addr <= c_vaddr[31:3]; m_bcnt <= 8'(vbeats);
             tg_wr <= 1'b1;
-            tg_din <= {1'b0, vskip, ((vskip + nw) & 4'd1) == 4'd0};
+            tg_din <= {1'b0, vskip, vskip == nw[0]};
             vi <= vi + 32'd1;
             iaddr <= iaddr + 32'd2;
             pr_settle <= 3'd4;
@@ -140,7 +156,7 @@ module vtx_fetch (
     end
 
     // returning beats: count within the read, pop the tag after the last
-    wire [7:0] cur_len = tg_dout[2] ? 8'd8 : 8'(((tg_dout[1] ? 5'd1 : 5'd0) + {1'b0, nw} + 5'd1) >> 1);
+    wire [7:0] cur_len = tg_dout[2] ? 8'd8 : 8'(((NW+1)'(tg_dout[1]) + {1'b0, nw} + (NW+1)'(1)) >> 1);
     assign tg_pop = m_dout_ready && (rx_beat + 8'd1 == cur_len);
     always_ff @(posedge clk) begin
         bf_wr <= 1'b0;

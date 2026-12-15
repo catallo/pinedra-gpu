@@ -11,7 +11,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "model"))
 from pinedra import state as gl_state
 from pinedra.es2 import state
-from pinedra.es2.commands import OP_SET_DEPTH, PACKET_WORDS, CommandWriter, header
+from pinedra.es2.commands import OP_DRAW, OP_SET_DEPTH, PACKET_WORDS, CommandWriter, header
 
 R = random.Random(int(sys.argv[1]))
 FENCE = 0x31001000
@@ -75,8 +75,12 @@ def ring(es2):
                 snaps.append(list(s.words))
                 dirty = False
             a, count, i = R.getrandbits(32), R.randrange(1, 1 << 32), R.getrandbits(32)
-            w.draw(a, count, 0, i)
-            draws.append([a, count, i, len(snaps) - 1] + [s.words[x] for x in SETUP])
+            # field A: the number of varyings, whose components the core adds up; the GL core's vertex format
+            nv = R.randrange(9) if es2 else R.randrange(2)
+            size = s.words[s.place(state.VARYING_SIZE)] if es2 else 0
+            comps = sum((size >> 2 * v & 3) + 1 for v in range(nv)) if es2 else nv
+            w.words += [header(OP_DRAW, 0x10 + nv if es2 else nv), a, count, i]
+            draws.append([a, count, i, comps << 16 | len(snaps) - 1] + [s.words[x] for x in SETUP])
         elif k == 8:
             unit, words = R.randrange(2), [R.getrandbits(32) for _ in range(8)]
             w.bind_texture(unit, Words(words))
@@ -104,7 +108,7 @@ with open("info.txt", "w") as info:
     for name in ("gl", "es2"):
         words, packets, draws, snaps = ring(name == "es2")
         fresh = State(name == "es2").words
-        draws.append([1, 2, 3, 0] + [fresh[x] for x in SETUP])
+        draws.append([1, 2, 3, 8 << 16 if name == "es2" else 0] + [fresh[x] for x in SETUP])
         write(name + ".hex", ([x] for x in words))
         write(name + "_draws.hex", draws)
         write(name + "_state.hex", ((s[i + 1], s[i]) for s in snaps + [fresh] for i in range(0, 64, 2)))

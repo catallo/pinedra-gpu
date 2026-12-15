@@ -43,8 +43,13 @@
 // list gets the same records in the same order), so one adder an edge steps
 // it by dEdx, -dEdx or dEdy. Clears keep their box's tiles.
 
+// With COMPS (doc/SPEC_ES2.md §4) a triangle record is 15 + 3 COMPS words at most, three for each component that its
+// header names.
+
 module binner #(
-    parameter int MAXT = 2048
+    parameter int MAXT = 2048,
+    parameter int COMPS = 0,                // components of varyings in a record at most; 0: the GL core's records
+    parameter int RW = COMPS != 0 ? $clog2(15 + 3 * COMPS) : 6     // bits for a record's word
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -56,7 +61,7 @@ module binner #(
     input  logic        rec_valid,
     input  logic [1:0]  rec_slot,
     output logic        rec_release,
-    output logic [7:0]  rd_addr,
+    output logic [RW+1:0] rd_addr,
     input  logic [63:0] rd_data,             // three clocks after rd_addr
     // clear records from the command processor (rectangle clamped and non-empty)
     input  logic        clr_valid,
@@ -92,12 +97,14 @@ module binner #(
     // ------------------------------------------------------------------ write FIFOs and the DDR writer
     logic        df_wr, df_pop, df_v;
     logic [71:0] df_din, df_dout;
-    logic [6:0]  df_count;
+    localparam bit VC = COMPS != 0;
+    localparam int DD = VC ? 256 : 64;      // room for the longest record and what may be in it already
+    logic [$clog2(DD):0] df_count;
     logic        qf_wr, qf_pop, qf_v;
     logic [36:0] qf_din, qf_dout;            // {len, word address}
     logic [4:0]  qf_count;
 
-    sync_fifo #(.W(72), .DEPTH(64)) u_df (.clk, .rst, .wr(df_wr), .din(df_din), .pop(df_pop),
+    sync_fifo #(.W(72), .DEPTH(DD)) u_df (.clk, .rst, .wr(df_wr), .din(df_din), .pop(df_pop),
         .dout(df_dout), .dvalid(df_v), .count(df_count));
     sync_fifo #(.W(37), .DEPTH(16), .RAMSTYLE("M10K")) u_qf (.clk, .rst, .wr(qf_wr), .din(qf_din), .pop(qf_pop),
         .dout(qf_dout), .dvalid(qf_v), .count(qf_count));
@@ -147,16 +154,16 @@ module binner #(
     logic [21:0] room;                       // free lines between the chunks and the records (rtop - cp)
     logic        fresh;                      // no record in this frame yet: rtop and room from bin_lines
     logic [3:0]  lines;
-    logic [5:0]  nwords;                     // words of the record before the zero padding
+    logic [RW-1:0] nwords;                     // words of the record before the zero padding
     logic        is_clear;
     logic [63:0] clr_w0;
     logic [11:0] bx0, by0, bx1, by1;
     logic [6:0]  tx0, tx1, ty0, ty1, tx, ty;
     logic [TA-1:0] row_base, ti;
     logic [31:0] rec_addr;                   // list entry of the current record: byte address | lines
-    logic [5:0]  rw;                         // record word being requested
+    logic [RW-1:0] rw;                       // record word being requested
     logic [3:0]  rv;                         // read pipeline: valid, aligned with rd_data at [3]
-    logic [5:0]  rw_p [4];                   // ... and the word index
+    logic [RW-1:0] rw_p [4];                   // ... and the word index
     logic [3:0]  pc;                         // push counter within a tile action
     logic [17:0] newc;                       // new chunk line
     logic [17:0] head, tail;
@@ -186,6 +193,13 @@ module binner #(
     logic [2:0]  dxp, dyp;                   // the slopes above zero
 `endif
 
+    // a record with few components may end before the first tile's bound is there (at 16 words; GL's have 32 and more)
+`ifdef BINNER_TILE_TEST
+    wire e_ready = !VC || e_sp == 4'd0;
+`else
+    wire e_ready = 1'b1;
+`endif
+
     wire [TA:0] ntiles = TA'(tiles_x) * TA'(tiles_y);
 `ifdef BINNER_TILE_TEST
     // the controls of setup step k (1..12; 13: none): minus the slope times bit k-1 of the box origin's place in its tile
@@ -208,7 +222,7 @@ module binner #(
         return bin_base + {4'd0, ln, 6'd0};
     endfunction
 
-    assign idle = (st == B_IDLE) && !qf_v && !m_we && (df_count == 7'd0) && !rec_valid;
+    assign idle = (st == B_IDLE) && !qf_v && !m_we && (df_count == '0) && !rec_valid;
     assign clr_ready = (st == B_IDLE) && !rec_valid;
 
     always_ff @(posedge clk) begin
@@ -230,7 +244,7 @@ module binner #(
         B_IDLE: begin
             if (rec_valid) begin
                 is_clear <= 1'b0;
-                rd_addr <= {rec_slot, 6'd0};
+                rd_addr <= {rec_slot, RW'(0)};
                 hw <= 2'd0;
                 if (fresh) begin
                     rtop <= bin_lines; fresh <= 1'b0;
@@ -239,7 +253,7 @@ module binner #(
                 st <= B_HDR0;
             end else if (clr_valid) begin
                 is_clear <= 1'b1;
-                lines <= 4'd1; nwords <= 6'd1;
+                lines <= 4'd1; nwords <= RW'(1);
                 rline <= (fresh ? bin_lines : rtop) - 22'd1;
                 if (fresh) begin
                     rtop <= bin_lines; fresh <= 1'b0;
@@ -254,12 +268,13 @@ module binner #(
             end
         end
         // word w is requested in cycle c (rd_addr valid in c + 1) and arrives in c + 4
-        B_HDR0: begin rd_addr <= {rec_slot, 6'd1}; st <= B_HDR1; end
+        B_HDR0: begin rd_addr <= {rec_slot, RW'(1)}; st <= B_HDR1; end
         B_HDR1: begin hw <= hw + 2'd1; if (hw == 2'd1) st <= B_HDR2; end
         B_HDR2: begin                    // word 0 arrives
             lines <= rd_data[7:4];
             rline <= rtop - 22'(rd_data[7:4]);
-            nwords <= 6'd30 + 6'd6 * 6'(rd_data[7:4] - 4'd4);
+            nwords <= VC ? RW'(15) + RW'(rd_data[62:57]) + RW'({rd_data[62:57], 1'b0})
+                          : RW'(6'd30 + 6'd6 * 6'(rd_data[7:4] - 4'd4));
             bx0 <= rd_data[43:32]; by0 <= rd_data[55:44];
 `ifdef BINNER_TILE_TEST
             e_tri <= rd_data[3:0] == 4'd0;
@@ -269,7 +284,7 @@ module binner #(
         B_HDR3: begin                    // word 1 arrives (records); tile range
             if (!is_clear) begin bx1 <= rd_data[11:0]; by1 <= rd_data[23:12]; end
             st <= B_REC;
-            rw <= 6'd0;
+            rw <= '0;
             if (room < 22'(lines)) begin
                 overflow <= 1'b1;
                 if (!is_clear) rec_release <= 1'b1;
@@ -279,7 +294,7 @@ module binner #(
                 // rec_valid stayed high, the binner looping on empty slots and never taking the
                 // frame end (a hang of the whole core: Jedi Academy, 2026-11-01)
                 st <= B_DROP;
-            end else if (!(qf_count < 5'd15 && df_count <= 7'd16))
+            end else if (!(qf_count < 5'd15 && df_count <= (VC ? (RW+2)'(DD - 112) : (RW+2)'(16))))
                 st <= B_HDR3;            // wait for room for the whole record
             else begin
                 rec_addr <= line_byte(rline) | {28'd0, lines};         // list entry: address | lines
@@ -295,12 +310,12 @@ module binner #(
                 rv[0] <= 1'b1;
                 rw_p[0] <= rw;
             end else begin
-                df_wr <= 1'b1; df_din <= {8'hFF, (rw == 6'd0) ? clr_w0 : 64'd0};
+                df_wr <= 1'b1; df_din <= {8'hFF, (rw == '0) ? clr_w0 : 64'd0};
             end
-            rw <= rw + 6'd1;
-            if (rw == 6'({lines, 3'd0}) - 6'd1) st <= B_RECDRAIN;
+            rw <= rw + RW'(1);
+            if (rw == RW'({lines, 3'd0}) - RW'(1)) st <= B_RECDRAIN;
         end
-        B_RECDRAIN: if (rv == 4'd0 || is_clear) begin
+        B_RECDRAIN: if ((rv == 4'd0 && e_ready) || is_clear) begin
             if (!is_clear) rec_release <= 1'b1;
             // tile range
             tx0 <= 7'(bx0 >> 5); tx1 <= 7'((bx1 - 12'd1) >> 5);
@@ -423,7 +438,7 @@ module binner #(
                 st <= B_FE_DRAIN;
             end
         end
-        B_FE_DRAIN: if (!qf_v && !m_we && df_count == 7'd0) begin
+        B_FE_DRAIN: if (!qf_v && !m_we && df_count == '0) begin
             cp <= CHUNK_START; fresh <= 1'b1;
             fe_done <= 1'b1;
             st <= B_IDLE;
@@ -450,14 +465,14 @@ module binner #(
         // controls registers (above)
         if (rv[3] && !is_clear) begin
             case (rw_p[3])
-                6'd3: et[0] <= 41'($signed(rd_data[47:8]));
-                6'd4: et[1] <= 41'($signed(rd_data[47:8]));
-                6'd5: et[2] <= 41'($signed(rd_data[47:8]));
-                6'd6: begin edx[0] <= rd_data[23:0]; edy[0] <= rd_data[55:32];
+                RW'(3): et[0] <= 41'($signed(rd_data[47:8]));
+                RW'(4): et[1] <= 41'($signed(rd_data[47:8]));
+                RW'(5): et[2] <= 41'($signed(rd_data[47:8]));
+                RW'(6): begin edx[0] <= rd_data[23:0]; edy[0] <= rd_data[55:32];
                             dxp[0] <= $signed(rd_data[23:0]) > 0; dyp[0] <= $signed(rd_data[55:32]) > 0; end
-                6'd7: begin edx[1] <= rd_data[23:0]; edy[1] <= rd_data[55:32];
+                RW'(7): begin edx[1] <= rd_data[23:0]; edy[1] <= rd_data[55:32];
                             dxp[1] <= $signed(rd_data[23:0]) > 0; dyp[1] <= $signed(rd_data[55:32]) > 0; end
-                6'd8: begin edx[2] <= rd_data[23:0]; edy[2] <= rd_data[55:32];
+                RW'(8): begin edx[2] <= rd_data[23:0]; edy[2] <= rd_data[55:32];
                             dxp[2] <= $signed(rd_data[23:0]) > 0; dyp[2] <= $signed(rd_data[55:32]) > 0;
                             e_sp <= 4'd1; set_op(4'd1); end
                 default: ;

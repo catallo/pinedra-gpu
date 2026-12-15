@@ -57,7 +57,7 @@ module setup_unit #(
     setup_int u_int (
         .clk, .rst, .vw_valid, .vw_ready, .vw_data, .ctx_flags, .ctx_fmt, .ctx_sx0, .ctx_sy0, .ctx_sx1,
         .ctx_sy1, .ctx_cull, .ctx_pof, .ctx_pou, .ctx_fbw, .ctx_fbh, .ctx_state,
-        .in_we, .in_waddr, .in_wdata, .go, .go_half, .go_variant, .go_swap, .go_slot, .fp_busy,
+        .in_we, .in_waddr, .in_wdata, .go, .go_half, .go_variant, .go_swap, .go_slot, .go_n(), .fp_busy,
         .slot_avail(in_use < 3'd4), .slot_id(p_alloc[1:0]), .slot_take,
         .hdr_we, .hdr_waddr, .hdr_wdata, .st_tri, .st_discard, .idle(int_idle));
 
