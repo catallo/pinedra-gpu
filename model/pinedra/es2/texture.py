@@ -107,13 +107,13 @@ def cube_face(r):
     return 2 * ax + bool(neg), [conv.f24_to_s18(f24.mad(c, h, 0x3E0000)) for c in (sc, tc)]
 
 
-def edge_lambda(desc, res):
+def edge_step(res):
     """A quad on two or three faces has no common s and t.
 
-    The largest step of x, y or z, over twice pixel 0's largest coordinate."""
+    Returns the largest step of x, y or z, over twice pixel 0's largest coordinate, with 18 fraction bits."""
     h = f24.mad(scalar.scalar(0, max(f24.flush(x & 0x7FFFFF) for x in res[0][:3])), 0x3E0000, 0)
     q = [[conv.f24_to_s18(f24.mad(x, h, 0)) for x in r[:3]] for r in res[:3]]
-    return rho_lambda(desc, max(abs(q[k][i] - q[0][i]) for k in (1, 2) for i in range(3)) * desc.width >> 2)
+    return max(abs(q[k][i] - q[0][i]) for k in (1, 2) for i in range(3))
 
 
 def sample_quad(mem, desc, res, bias=False):
@@ -122,7 +122,7 @@ def sample_quad(mem, desc, res, bias=False):
         f, st = zip(*(cube_face(r) for r in res))
         w = [(min(max(s, 0), 0x40000), min(max(t, 0), 0x40000)) for s, t in st]
         uv = [texel_coords(desc, *x) for x in w]
-        lam = lod_lambda(desc, uv) if f[0] == f[1] == f[2] else edge_lambda(desc, res)
+        lam = lod_lambda(desc, uv) if f[0] == f[1] == f[2] else rho_lambda(desc, edge_step(res) * desc.width >> 2)
     else:
         f = (0,) * 4
         uv = [texel_coords(desc, conv.f24_to_s18(r[0]), conv.f24_to_s18(r[1])) for r in res]

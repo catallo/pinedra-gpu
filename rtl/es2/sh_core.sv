@@ -11,7 +11,7 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
     // uniforms may change when no quad of the slot is inside
     input  logic          prog_we,
     input  logic [PA-1:0] prog_a,
-    input  logic [71:0]   prog_d,
+    input  logic [72:0]   prog_d,
     input  logic          uni_we,
     input  logic [7:0]    uni_a,
     input  logic [95:0]   uni_d,
@@ -28,13 +28,14 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
     input  logic          in_last,
     input  logic [3:0]    in_cov,
     input  logic [1:0]    in_slot,
-    // texture requests, a quad's two rows in consecutive entries; coordinates are signed with 18 fraction bits
+    // texture requests, a quad's two rows in consecutive entries: each pixel's result, x lowest (tex_request.sv)
     output logic          tq_v,
     input  logic          tq_rdy,
     output logic          tq_row,
     output logic [1:0]    tq_slot,
     output logic [2:0]    tq_samp,
-    output logic [1:0][1:0][31:0] tq_st,
+    output logic          tq_bias,
+    output logic [1:0][95:0] tq_c,
     // texels in the order of the requests; never refused
     input  logic          tr_v,
     input  logic [1:0][31:0] tr_rgba,
@@ -71,8 +72,8 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
     typedef struct packed { logic [PA-1:0] pc; logic [7:0] cnt; logic [PA-1:0] lpc; } st_t;
     (* ramstyle = "MLAB, no_rw_check" *) logic [2*PA+7:0] stm [16];
     st_t s1, s2, s3, sn; logic v1, v2, v3; logic [3:0] q1, q2, q3; logic [1:0] sl1, sl2, sl3;
-    (* ramstyle = "M10K, no_rw_check" *) logic [71:0] prog [1 << PA];
-    logic [71:0] pr2, pr3; insn_t d3;
+    (* ramstyle = "M10K, no_rw_check" *) logic [72:0] prog [1 << PA];
+    logic [72:0] pr2, pr3; insn_t d3;
     assign d3 = insn_t'(pr3);
     always_ff @(posedge clk) begin
         if (prog_we) prog[prog_a] <= prog_d;
@@ -122,12 +123,12 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
         .ext_we, .ext_a, .ext_mask, .ext_d, .ext_ready, .uni_we, .uni_a, .uni_d, .res);
     typedef struct packed {
         logic row; logic [3:0] q; kind_t kind; logic [1:0] run; logic [3:0] dst, wmask;
-        logic [2:0] samp; logic [1:0] slot;
+        logic [2:0] samp; logic bias; logic [1:0] slot;
     } tag_t;
     logic [LAT+2:1] gv; tag_t g [1:LAT+2]; tag_t gl; logic glv;
     always_ff @(posedge clk) begin
         gv <= r ? '0 : {gv[LAT+1:1], is_v};
-        g[1] <= {is_row, is_q, is.kind, is_run, is.dst, is.wmask, is.samp, is_s};
+        g[1] <= {is_row, is_q, is.kind, is_run, is.dst, is.wmask, is.samp, is.bias, is_s};
         for (int i = 2; i <= LAT + 2; i++) g[i] <= g[i-1];
     end
     assign gl = g[LAT]; assign glv = gv[LAT];
@@ -161,22 +162,15 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
         if (r) begin ready <= 16'd0; first <= 16'd0; end
     end
 
-    // ---- texture requests: coordinates to fixed point, then a FIFO. 16 quads have at most 32 rows waiting ----
-    logic [1:0][1:0][31:0] fx;
+    // ---- texture requests, through a FIFO. 16 quads have at most 32 rows waiting ----
     genvar n, k;
-    generate for (n = 0; n < 2; n = n + 1) begin : g_fx
-        for (k = 0; k < 2; k = k + 1) begin : c
-            f24_to_s18 u (.clk, .f(res[n][24*k +: 24]), .s(fx[n][k]));
-        end
-    end endgenerate
     tag_t gx; logic gxv; assign gx = g[LAT+2]; assign gxv = gv[LAT+2];
-    wire tq_wr = gxv && gx.kind == K_TEX;
-    sync_fifo #(.W(128 + 6), .DEPTH(32)) u_tq (.clk, .rst(r), .wr(tq_wr), .din({gx.row, gx.slot, gx.samp, fx}),
-        .pop(tq_v && tq_rdy),
-        .dout({tq_row, tq_slot, tq_samp, tq_st}), .dvalid(tq_v), .count());
+    wire tq_wr = glv && gl.kind == K_TEX;
+    sync_fifo #(.W(192 + 7), .DEPTH(32)) u_tq (.clk, .rst(r), .wr(tq_wr), .din({gl.row, gl.slot, gl.samp, gl.bias, res}),
+        .pop(tq_v && tq_rdy), .dout({tq_row, tq_slot, tq_samp, tq_bias, tq_c}), .dvalid(tq_v), .count());
     // where the texels go
     logic tt_v, tt_row, tx_pop, tr_hv; logic [3:0] tt_q, tt_dst, tt_mask; logic [1:0] tt_run;
-    sync_fifo #(.W(15), .DEPTH(32)) u_tt (.clk, .rst(r), .wr(tq_wr), .din({gx.row, gx.q, gx.dst, gx.wmask, gx.run}),
+    sync_fifo #(.W(15), .DEPTH(32)) u_tt (.clk, .rst(r), .wr(tq_wr), .din({gl.row, gl.q, gl.dst, gl.wmask, gl.run}),
         .pop(tx_pop),
         .dout({tt_row, tt_q, tt_dst, tt_mask, tt_run}), .dvalid(tt_v), .count());
     logic [1:0][95:0] tf, tr_h, tx_d;       // converted before the FIFO: the block's output is slow

@@ -13,7 +13,7 @@ package sh_pkg;
     typedef enum logic [2:0] {
         K_ALU,                  // op: see f24_lane
         K_SCL,                  // op: see sh_scalar; works on a.x, every component gets the result
-        K_TEX,                  // dst <- texture `samp` at the result's x, y
+        K_TEX,                  // dst <- texture `samp` at the result
         K_KILL,                 // discard the pixel if the result's x is not 0
         K_LOOP,                 // repeat up to the matching ENDLOOP, `u` times at most; one level
         K_BRK,                  // the pixel leaves the loop if the result's x is not 0
@@ -21,6 +21,7 @@ package sh_pkg;
         K_END                   // the result is the pixel's colour
     } kind_t;
     typedef struct packed {
+        logic       bias;       // TEX: the result's w is added to the level of detail
         kind_t      kind;
         logic       one;        // b is 1.0, so that an addition leaves the uniform free
         logic [2:0] samp;
@@ -30,7 +31,7 @@ package sh_pkg;
         logic [3:0] wmask;
         logic [7:0] u;          // the one uniform this instruction may read, from the program's first
         src_t       c, b, a;
-    } insn_t;                   // 72 bits
+    } insn_t;                   // 73 bits
 endpackage
 
 // one write port, one read port, a write enable per byte

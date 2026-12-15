@@ -61,11 +61,11 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
   first instruction and the first uniform of a program.
 - The result of the `END` instruction is the pixel's colour.
 
-### 3.2 The instruction (built, except bit 72 and the cube map coordinate)
+### 3.2 The instruction (built)
 
 | Bits | Field | Meaning |
 |---|---|---|
-| 72 | bias | `TEX` adds the result's w to the level of detail (model) |
+| 72 | bias | `TEX` adds the result's w to the level of detail |
 | 71:69 | kind | 0 `ALU`, 1 `SCL`, 2 `TEX`, 3 `KILL`, 4 `LOOP`, 5 `BRK`, 6 `ENDLOOP`, 7 `END` |
 | 68 | one | operand b is 1.0 |
 | 67:65 | samp | texture unit of a `TEX` |
@@ -90,7 +90,7 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
 - An instruction reads at most one uniform slot, in as many operands as it likes. The driver fills slots with
   any mix of uniforms and literals, so this costs a move only when an instruction needs more than four
   different scalars.
-- `TEX`: the result is the coordinate, s in x, t in y, and r in z for a cube map (model). A coordinate can so
+- `TEX`: the result is the coordinate, s in x, t in y, and r in z for a cube map. A coordinate can so
   be computed and used in one instruction.
 - `KILL` discards the pixel if the result's x is not 0. The pixel goes on running for its neighbours.
 - `LOOP n` to `ENDLOOP`: at most *n* rounds, 1 to 255, one level deep. `BRK` takes a pixel out of the loop if
@@ -217,7 +217,7 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 | `doc/SPEC_ES2.md` | this document |
 | `model/pinedra/es2/` | the model; what is the same as in the GL core is imported from `model/pinedra/` |
 | `tests/test_es2_*.py`, `tests/es2_helpers.py` | the model's tests; `test_es2_gl_core.py` compares it with the GL core's model |
-| `rtl/es2/` | the shader core: `sh_core` (scheduler), `sh_alu` (registers and arithmetic), `f24_lane`, `sh_scalar`, `sh_conv`; `varying_div`, the quotient of §4; `texel_coord`, `texel_lod`, `texel_level`, `texel_addr`, the coordinates, levels and addresses of §5 |
+| `rtl/es2/` | the shader core: `sh_core` (scheduler), `sh_alu` (registers and arithmetic), `f24_lane`, `sh_scalar`, `sh_conv`; `varying_div`, the quotient of §4; `tex_request`, from a `TEX` to coordinates, with the faces of cube maps; `texel_coord`, `texel_lod`, `texel_level`, `texel_addr`, the coordinates, levels and addresses of §5 |
 | `sim/es2_*` | benches of the above, and `sim/es2_cmd` for shared modules with `ES2` = 1 |
 
 - The profile's modules use these shared files so far: `sync_fifo`, `delay_ram` (`rtl/core/`), `recip27` and
@@ -253,14 +253,13 @@ warning. The model used there is a C version that is compared with this one.
   memory blocks of the tile memory are missing from it, and so is most of what is marked "model" above.
 - The core starts one instruction for a quad every two clocks. A program of one texture read and one
   multiplication takes 8 clocks a quad in simulation, with texels 60 clocks after their request.
+- A `TEX` on a cube map takes about 50 clocks a quad in `tex_request`, which works on one such quad at a time.
 
 ## 11. Not built yet
 
-In RTL the shader core, the division of varyings, and the texel coordinates, levels and addresses of §5 exist, not
-connected to each other, and nothing else of the profile. Missing in particular: the bias bit and the third
-coordinate of `TEX`, loading programs and uniforms from memory, fetch and setup for up to 8 varyings, the faces of
-cube maps, the rest of §5, and everything in §6 to §8. The output of `sh_core` for coordinates already has 18
-fraction bits.
+In RTL the shader core, the division of varyings, and the texel coordinates, cube map faces, levels and addresses of
+§5 exist, not connected to each other, and nothing else of the profile. Missing in particular: loading programs and
+uniforms from memory, fetch and setup for up to 8 varyings, the rest of §5, and everything in §6 and §7.
 
 ## 12. Decisions log
 

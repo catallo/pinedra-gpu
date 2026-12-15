@@ -1,20 +1,22 @@
 module tb_es2_core import sh_pkg::*; ();
     logic clk = 0; always #5 clk = ~clk;
-    logic [71:0] prog [0:1023]; logic [95:0] uni [0:255]; logic [17:0] cfg [0:3]; logic [203:0] in [0:65535];
+    logic [72:0] prog [0:1023]; logic [95:0] uni [0:255]; logic [17:0] cfg [0:3]; logic [203:0] in [0:65535];
     logic [66:0] exp [0:65535]; logic [31:0] cn [0:2];
     logic rst = 1, prog_we = 0, uni_we = 0, cfg_we = 0, in_v = 0, tr_v = 0;
     logic in_rdy, in_row, in_last, tq_v, tq_rdy, tq_row, out_v, out_row, idle;
-    logic [9:0] prog_a, cfg_pc; logic [71:0] prog_d; logic [7:0] uni_a, cfg_u; logic [95:0] uni_d;
+    logic [9:0] prog_a, cfg_pc; logic [72:0] prog_d; logic [7:0] uni_a, cfg_u; logic [95:0] uni_d;
     logic [1:0] cfg_slot, in_slot, tq_slot, out_alive;
     logic [3:0] in_reg, in_cov; logic [1:0][95:0] in_d; logic [2:0] tq_samp;
-    logic [1:0][1:0][31:0] tq_st; logic [1:0][31:0] tr_rgba, out_rgba;
+    logic tq_bias; logic [1:0][95:0] tq_c; logic [1:0][31:0] tr_rgba, out_rgba;
     sh_core d (.*);
 
     // texture stub: one row every TEXC clocks, answers at least LATENCY later, in order
     int LATENCY = 40, TEXC = 1, GAP = 0, seed = 1, t = 0, tcd = 0;
     logic [63:0] rq [$]; int rt [$]; int lastrow = 1, lastt = 0;
-    function automatic logic [31:0] tex(input logic [2:0] sm, input logic [1:0] sl, input logic [1:0][31:0] st);
-        logic [31:0] h; h = ((st[0] * 32'h9E3779B1) ^ (st[1] * 32'h85EBCA6B)) + {27'd0, sm, sl}; return h ^ (h >> 15);
+    function automatic logic [31:0] tex(input logic b, input logic [2:0] sm, input logic [1:0] sl, input logic [3:0][23:0] c);
+        logic [31:0] h;
+        h = (({c[0], c[2][7:0]} * 32'h9E3779B1) ^ ({c[1], c[2][15:8]} * 32'h85EBCA6B) ^ ({c[3], c[2][23:16]} * 32'hC2B2AE35)) + {26'd0, b, sm, sl};
+        return h ^ (h >> 15);
     endfunction
     int bad = 0, nout = 0, t0 = 0, j = 0;
     assign tq_rdy = tcd == 0;
@@ -22,7 +24,7 @@ module tb_es2_core import sh_pkg::*; ();
         t <= t + 1;
         if (tq_v && tq_rdy) begin
             int w; w = t + LATENCY + (GAP != 0 ? $urandom_range(GAP) : 0); if (w < lastt) w = lastt; lastt = w;
-            rq.push_back({tex(tq_samp, tq_slot, tq_st[1]), tex(tq_samp, tq_slot, tq_st[0])}); rt.push_back(w);
+            rq.push_back({tex(tq_bias, tq_samp, tq_slot, tq_c[1]), tex(tq_bias, tq_samp, tq_slot, tq_c[0])}); rt.push_back(w);
             if (int'(tq_row) == lastrow) begin $display("texture rows out of step"); bad++; end
             lastrow = int'(tq_row); tcd <= TEXC - 1;
         end else if (tcd != 0) tcd <= tcd - 1;

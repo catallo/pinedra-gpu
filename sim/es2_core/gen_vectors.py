@@ -47,6 +47,7 @@ def instruction(kind=None):
         wmask=R.randrange(1, 16),
         samp=R.randrange(8),
         one=R.random() < 0.2,
+        bias=kind == TEX and R.random() < 0.3,
     )
 
 
@@ -62,12 +63,13 @@ def program():
 
 
 def texture(slot):
-    """The bench's texture unit: texels are a hash of the coordinates"""
+    """The bench's texture unit: texels are a hash of the request"""
 
-    def rows(samp, coords):
+    def rows(samp, coords, bias):
         texels = []
-        for s, t in coords:
-            h = ((s & 0xFFFFFFFF) * 0x9E3779B1 ^ (t & 0xFFFFFFFF) * 0x85EBCA6B) + samp * 4 + slot & 0xFFFFFFFF
+        for x, y, z, w in coords:
+            h = ((x << 8 | z & 255) * 0x9E3779B1 ^ (y << 8 | z >> 8 & 255) * 0x85EBCA6B ^ (w << 8 | z >> 16) * 0xC2B2AE35)
+            h = h + bias * 32 + samp * 4 + slot & 0xFFFFFFFF
             h ^= h >> 15
             texels.append([h >> 8 * k & 255 for k in range(4)])
         return texels
@@ -106,14 +108,14 @@ for _ in range(QUADS):
         inputs.append(head << 192 | pack(regs[2 * row + 1][r]) << 96 | pack(regs[2 * row][r]))
     start, first = slots[slot]
     covered = [coverage >> p & 1 for p in range(4)]
-    alive, colours, n = core.quad(memory, start, uniforms, first, regs, covered, texture(slot))
+    alive, colours, n = core.quad(memory, start, uniforms, first, regs, covered, texture(slot), full=True)
     steps += n
     for row in range(2):
         left, right = 2 * row, 2 * row + 1
         head = row << 2 | bool(alive[right]) << 1 | bool(alive[left])
         expected.append(head << 64 | pack(colours[right], 8) << 32 | pack(colours[left], 8))
 
-write("prog.hex", 18, map(core.encode, memory))
+write("prog.hex", 19, map(core.encode, memory))
 write("uni.hex", 24, map(pack, uniforms))
 write("cfg.hex", 5, [start << 8 | first for start, first in slots])
 write("in.hex", 51, inputs)
