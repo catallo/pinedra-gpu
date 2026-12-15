@@ -71,7 +71,8 @@
 // is written, after the status word, when the frame is done. A DRAW or CLEAR
 // that follows a register or texture change first writes a state snapshot
 // (256 bytes, doc/CORE.md §4) to the heap half + 256 * index; indices restart
-// every frame.
+// every frame. With ES2 the registers 0x40 to 0x47 are kept too, in the snapshot's
+// words 24 to 27.
 
 module cmd_proc #(
     parameter logic [31:0] CTRL = 32'h3100_0000,
@@ -80,7 +81,7 @@ module cmd_proc #(
     parameter logic [15:0] CLK_MHZ = 16'd0,  // the core clock in MHz to +0x58 [63:48]; 0: 100 MHz (core_top)
     parameter int POLL = 4096,
     parameter int POLL_BUSY = 4096,         // the poll interval while a frame renders
-    parameter bit ES2 = 1'b0                // the OpenGL ES 2.0 profile (doc/SPEC_ES2.md): its tag and packets
+    parameter bit ES2 = 1'b0                // the OpenGL ES 2.0 profile (doc/SPEC_ES2.md): tag, packets, registers
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -203,7 +204,8 @@ module cmd_proc #(
 
     // ------------------------------------------------------------------ register file
     // 24 pairs: pair i holds registers 2i (even memory) and 2i+1 (odd memory);
-    // pairs 16..19 texture stage 0 words, 20..23 stage 1. Two plain 32-bit
+    // pairs 16..19 texture stage 0 words, 20..23 stage 1; with ES2 24..27
+    // registers 0x40 to 0x47. Two plain 32-bit
     // memories, read together as one 64-bit snapshot beat.
     (* ramstyle = "M10K" *) logic [31:0] rf_e [32];
     (* ramstyle = "M10K" *) logic [31:0] rf_o [32];
@@ -232,6 +234,7 @@ module cmd_proc #(
             5'd6:  return {32'h0, 32'h0000_000F};             // COLOR_MASK, FOG
             5'd12: return {32'h00FF_FFFF, 32'h0};             // CLEAR_COLOR, CLEAR_DEPTH
             5'd13: return {32'h0000_0001, 32'h0};             // CLEAR_STENCIL, FB_CONFIG
+            5'd26: return {ES2 ? 32'hFFFF_0000 : 32'h0, 32'h0};   // WINDOW, STENCIL_FUNC_BACK
             default: return 64'd0;
         endcase
     endfunction
@@ -366,7 +369,7 @@ module cmd_proc #(
         S_INIT: begin                     // register file to its reset values
             rf_we <= 1'b1; rf_wa <= sk; rf_wd <= reset_pair(sk); rf_be <= 8'hFF;
             sk <= sk + 5'd1;
-            if (sk == 5'd23) begin
+            if (sk == (ES2 ? 5'd27 : 5'd23)) begin
                 sk <= 5'd0;
                 r_smin <= 32'd0; r_smax <= 32'hFFFF_FFFF; r_cull <= 32'd0; r_pof <= 32'd0; r_pou <= 32'd0;
                 r_fbcfg <= 32'd1;
@@ -519,12 +522,13 @@ module cmd_proc #(
             packets <= packets + 32'd1;
             st <= S_RING;
             case (op)
-                8'h01: if (fb < 16'h20) begin        // SET_REG
-                    rf_we <= 1'b1; rf_wa <= fb[5:1]; rf_wd <= {p1, p1}; rf_be <= fb[0] ? 8'hF0 : 8'h0F;
+                8'h01: if (fb < 16'h20 || (ES2 && fb[15:3] == 13'h8)) begin      // SET_REG
+                    rf_we <= 1'b1; rf_wa <= (ES2 && fb[6]) ? {3'b110, fb[2:1]} : fb[5:1];
+                    rf_wd <= {p1, p1}; rf_be <= fb[0] ? 8'hF0 : 8'h0F;
                     dirty <= 1'b1;
-                    case (fb[4:0])
-                        5'h00: r_smin <= p1;  5'h01: r_smax <= p1;  5'h02: r_cull <= p1;
-                        5'h04: r_pof <= p1;   5'h05: r_pou <= p1;   5'h1B: r_fbcfg <= p1;
+                    case ({ES2 && fb[6], fb[4:0]})
+                        6'h00: r_smin <= p1;  6'h01: r_smax <= p1;  6'h02: r_cull <= p1;
+                        6'h04: r_pof <= p1;   6'h05: r_pou <= p1;   6'h1B: r_fbcfg <= p1;
                         default: ;
                     endcase
                 end
@@ -550,7 +554,7 @@ module cmd_proc #(
             sk <= 5'd0;
             st <= S_SNAP_RD;
         end
-        S_SNAP_RD: begin                  // 24 register-file words, then 8 zeros
+        S_SNAP_RD: begin                  // 24 register-file words (28 with ES2), then zeros
             rf_ra <= sk;
             sv[0] <= 1'b1;
             sk <= sk + 5'd1;
@@ -687,7 +691,7 @@ module cmd_proc #(
         // snapshot words arriving from the register file (three clocks after rf_ra)
         if (sv[2]) begin
             wq_wr <= 1'b1;
-            wq_din <= {8'hFF, (snap_k2 < 5'd24) ? rf_q : 64'd0};
+            wq_din <= {8'hFF, (snap_k2 < (ES2 ? 5'd28 : 5'd24)) ? rf_q : 64'd0};
         end
         if (rst) begin
             st <= S_INIT; armed <= 1'b0; session <= 1'b0; frames <= 32'd0; packets <= 32'd0; bad_op <= 1'b0;

@@ -29,8 +29,9 @@
 
 module rec_fetch #(
     parameter int GD = 128,                 // record groups buffered (a power of two), 3 words each
-    parameter int RO = 2                    // reads out at a time (more only lengthen the queue ahead of
+    parameter int RO = 2,                   // reads out at a time (more only lengthen the queue ahead of
                                             // snapshots and texture fills)
+    parameter int SNAP_GROUPS = 8           // groups of three words read of a state snapshot, 10 at most
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -55,7 +56,7 @@ module rec_fetch #(
     output logic        d_v,
     input  logic        d_pop,
     output logic [191:0] d_out,
-    // state snapshots, likewise: words 0-23, eight groups each
+    // state snapshots, likewise: SNAP_GROUPS groups each, from word 0
     output logic        s_v,
     input  logic        s_pop,
     output logic [191:0] s_out
@@ -78,7 +79,7 @@ module rec_fetch #(
         .dout(tq_dout), .dvalid(tq_v), .count(tq_count));
 
     // a record's beats into groups: its length from the header beat (beat 0), the padding dropped;
-    // a snapshot's 24 beats likewise
+    // a snapshot's beats likewise
     logic [5:0]  ub;                        // beat of the current read
     logic [5:0]  nw;                        // words of the record being received
     logic [1:0]  gm;                        // place of the next word in its group
@@ -152,7 +153,7 @@ module rec_fetch #(
     wire         room = ({1'b0, res} + ($clog2(GD)+4)'(rbeats) <= ($clog2(GD)+4)'(3 * GD));
     // a snapshot read goes first; a record read only while every header on its way still finds
     // a place for its snapshot request
-    wire         s_issue = sr_v && !m_rd && (tq_count < 5'(RO)) && (sres <= 6'd24);
+    wire         s_issue = sr_v && !m_rd && (tq_count < 5'(RO)) && (sres <= 6'(32 - SNAP_GROUPS));
     wire         can_issue = !m_rd && (tq_count < 5'(RO)) && !s_issue && (sr_count + tq_count < 5'd14);
     assign       sr_pop = s_issue;
 
@@ -221,13 +222,13 @@ module rec_fetch #(
         endcase
         res <= res + (issue_rec ? ($clog2(GD)+3)'(rbeats) : '0) - ($clog2(GD)+3)'(hrel)
                    - ((d_pop && d_v) ? ($clog2(GD)+3)'(3) : '0);
-        // a snapshot read: 24 words at state_base + 256 * index
+        // a snapshot read: 3 SNAP_GROUPS words at state_base + 256 * index
         if (s_issue) begin
             ta = state_base + {sr_idx, 8'd0};
-            m_rd <= 1'b1; m_addr <= ta[31:3]; m_bcnt <= 8'd24;
-            tq_wr <= 1'b1; tq_din <= {2'b10, 6'd24};
+            m_rd <= 1'b1; m_addr <= ta[31:3]; m_bcnt <= 8'(3 * SNAP_GROUPS);
+            tq_wr <= 1'b1; tq_din <= {2'b10, 6'(3 * SNAP_GROUPS)};
         end
-        sres <= sres + (s_issue ? 6'd8 : 6'd0) - ((s_pop && s_v) ? 6'd1 : 6'd0);
+        sres <= sres + (s_issue ? 6'(SNAP_GROUPS) : 6'd0) - ((s_pop && s_v) ? 6'd1 : 6'd0);
         if (sr_wr) begin pst <= m_dout[31:16]; pv <= 1'b1; end
         if (rst) begin
             st <= F_IDLE; m_rd <= 1'b0; res <= '0; sres <= '0; pv <= 1'b0;

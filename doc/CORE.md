@@ -110,7 +110,7 @@ texture descriptors):
 | 0–15 | registers 0x00–0x1F, two 32-bit registers per word (register 2i in [31:0], 2i+1 in [63:32]) |
 | 16–19 | texture descriptor of stage 0 (8 × 32-bit, SPEC §8.1), or 0 |
 | 20–23 | texture descriptor of stage 1, or 0 |
-| 24–31 | reserved, 0 |
+| 24–31 | reserved, 0; with the parameter `ES2` words 24–27 are registers 0x40–0x47 (`SPEC_ES2.md` §8) |
 
 A new snapshot is written whenever a draw or clear follows a register or
 texture change; consecutive draws with unchanged state share one.

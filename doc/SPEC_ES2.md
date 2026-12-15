@@ -222,8 +222,12 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 
 - The shader core uses one shared file, `rtl/core/sync_fifo.sv`.
 - **Shared modules** that differ for the profile have a parameter `ES2`, 0 by default, with which they are the GL
-  core's. `rtl/core/cmd_proc.sv` with `ES2` = 1 writes the tag above and knows the length of `SET_DEPTH`. It does
-  not use the address yet. No shared file of the GL core's model has changed.
+  core's. No shared file of the GL core's model has changed.
+  - `rtl/core/cmd_proc.sv` with `ES2` = 1 writes the tag above and knows the length of `SET_DEPTH`; it does not use
+    the address yet. It keeps registers 0x40 to 0x47 and writes them into words 24 to 27 of the state snapshot
+    (`CORE.md` §4), which are 0 in the GL core. Words 0 to 23 are the same in both. A write to any other register
+    number from 0x20 has no effect. Texture units 2 to 7 are not kept yet.
+  - `rtl/core/rec_fetch.sv` reads `SNAP_GROUPS` groups of three words of a snapshot: 8 in the GL core, 10 here.
 - `sh_scalar` reads its table from `sh_scalar.hex`. The model writes that file; it is not in Git.
 
 ## 9. The driver (informative)

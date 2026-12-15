@@ -1,23 +1,31 @@
 """Command rings for tb_es2_cmd.sv: gen.py SEED
 
-Writes es2.hex and gl.hex, rings of 32-bit words, es2_draws.hex and gl_draws.hex, the draws that must come out of
-them, and info.txt: for each ring its words, packets and draws."""
+For each core (gl, es2): NAME.hex, a ring of 32-bit words; NAME_draws.hex, the draws that must come out of it, with
+the index of their state snapshot and the state that setup takes; NAME_state.hex, the snapshots of the last frame,
+32 words each, and one of the reset state. info.txt has for each core the number of words, packets, draws and snapshots.
+The last draw and snapshot are those of a second session, which the bench writes: one draw without any state."""
 import os
 import random
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "model"))
+from pinedra import state as gl_state
+from pinedra.es2 import state
 from pinedra.es2.commands import OP_SET_DEPTH, PACKET_WORDS, CommandWriter, header
 
 R = random.Random(int(sys.argv[1]))
 FENCE = 0x31001000
+SETUP = [state.SCISSOR_MIN, state.SCISSOR_MAX, state.CULL, state.POLY_OFFSET_FACTOR, state.POLY_OFFSET_UNITS]
 
 
 class Words:
-    """A texture descriptor of random words"""
+    """A texture descriptor of given words"""
+
+    def __init__(self, words):
+        self.words = words
 
     def to_words(self):
-        return [R.getrandbits(32) for _ in range(8)]
+        return self.words
 
 
 def depth_address(es2):
@@ -27,22 +35,55 @@ def depth_address(es2):
     return top << 24 | R.getrandbits(18) << 6
 
 
+def register():
+    """Any register number: the GL core's, the profile's, and some that neither has"""
+    return R.choice([R.randrange(0x20), R.randrange(0x40, 0x48), R.randrange(0x20, 0x60), R.getrandbits(16)])
+
+
+class State:
+    """What the core keeps: a snapshot's 64 words of 32 bits"""
+
+    def __init__(self, es2):
+        self.es2 = es2
+        self.words = [0] * 64
+        for i, v in (state if es2 else gl_state).RESET_VALUES.items():
+            self.words[self.place(i)] = v
+        # the GL core's registers that the profile reserves keep the GL core's reset values
+        for i in set(gl_state.RESET_VALUES) - set(state.RESET_VALUES):
+            self.words[i] = gl_state.RESET_VALUES[i]
+
+    def place(self, register):
+        if register < 0x20:
+            return register
+        return 48 + register - 0x40 if self.es2 and 0x40 <= register < state.NUM_REGS else None
+
+
 def ring(es2):
-    w, draws = CommandWriter(), []
+    w, draws, snaps, s, dirty = CommandWriter(), [], [], State(es2), True
     w.set_fb(0x20000000, 64, 64, 256)
-    for _ in range(600):
+    for n in range(700):
         k = R.randrange(10)
-        if k < 3:
+        if k < 2:
             w.words += [header(OP_SET_DEPTH, R.randrange(256), R.randrange(65536)), depth_address(es2)]
         elif k < 5:
-            w.set_reg(R.randrange(0x20), R.getrandbits(32))
+            r, v = register(), R.getrandbits(32)
+            w.set_reg(r, v)
+            if s.place(r) is not None:
+                s.words[s.place(r)], dirty = v, True
         elif k < 8:
-            draws.append((R.getrandbits(32), R.randrange(1, 1 << 32), R.getrandbits(32)))
-            w.draw(*draws[-1][:2], 0, draws[-1][2])
+            if dirty:
+                snaps.append(list(s.words))
+                dirty = False
+            a, count, i = R.getrandbits(32), R.randrange(1, 1 << 32), R.getrandbits(32)
+            w.draw(a, count, 0, i)
+            draws.append([a, count, i, len(snaps) - 1] + [s.words[x] for x in SETUP])
         elif k == 8:
-            w.bind_texture(R.randrange(2), Words())
-        elif R.random() < 0.3:
+            unit, words = R.randrange(2), [R.getrandbits(32) for _ in range(8)]
+            w.bind_texture(unit, Words(words))
+            s.words[32 + 8 * unit : 40 + 8 * unit], dirty = words, True
+        elif R.random() < 0.3 and n < 400:
             w.frame_end()
+            snaps, dirty = [], True
         else:
             w.nop()
     w.fence(FENCE, 0x600D)
@@ -51,14 +92,20 @@ def ring(es2):
         op = w.words[i] >> 24
         i += PACKET_WORDS[op]
         n += 1 if es2 or op != OP_SET_DEPTH else 2
-    return w.words, n, draws
+    return w.words, n, draws, snaps
+
+
+def write(name, lines):
+    with open(name, "w") as f:
+        f.writelines("".join("%08x" % x for x in line) + "\n" for line in lines)
 
 
 with open("info.txt", "w") as info:
     for name in ("gl", "es2"):
-        words, packets, draws = ring(name == "es2")
-        with open(name + ".hex", "w") as f:
-            f.writelines("%08x\n" % x for x in words)
-        with open(name + "_draws.hex", "w") as f:
-            f.writelines("%08x%08x%08x\n" % d for d in draws)
-        info.write("%d %d %d\n" % (len(words), packets, len(draws)))
+        words, packets, draws, snaps = ring(name == "es2")
+        fresh = State(name == "es2").words
+        draws.append([1, 2, 3, 0] + [fresh[x] for x in SETUP])
+        write(name + ".hex", ([x] for x in words))
+        write(name + "_draws.hex", draws)
+        write(name + "_state.hex", ((s[i + 1], s[i]) for s in snaps + [fresh] for i in range(0, 64, 2)))
+        info.write("%d %d %d %d\n" % (len(words), packets, len(draws), len(snaps)))
