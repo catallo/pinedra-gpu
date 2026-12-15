@@ -217,7 +217,7 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 | `doc/SPEC_ES2.md` | this document |
 | `model/pinedra/es2/` | the model; what is the same as in the GL core is imported from `model/pinedra/` |
 | `tests/test_es2_*.py`, `tests/es2_helpers.py` | the model's tests; `test_es2_gl_core.py` compares it with the GL core's model |
-| `rtl/es2/` | the shader core: `sh_core` (scheduler), `sh_alu` (registers and arithmetic), `f24_lane`, `sh_scalar`, `sh_conv`; and `varying_div`, the quotient of §4 |
+| `rtl/es2/` | the shader core: `sh_core` (scheduler), `sh_alu` (registers and arithmetic), `f24_lane`, `sh_scalar`, `sh_conv`; `varying_div`, the quotient of §4; `texel_coord`, `texel_lod`, `texel_level`, `texel_addr`, the coordinates, levels and addresses of §5 |
 | `sim/es2_*` | benches of the above, and `sim/es2_cmd` for shared modules with `ES2` = 1 |
 
 - The profile's modules use these shared files so far: `sync_fifo`, `delay_ram` (`rtl/core/`), `recip27` and
@@ -256,9 +256,11 @@ warning. The model used there is a C version that is compared with this one.
 
 ## 11. Not built yet
 
-In RTL the shader core and the division of varyings exist, not connected to each other, and nothing else of the
-profile. Missing in particular: the bias bit and the
-third coordinate of `TEX`, loading programs and uniforms from memory, fetch and setup for up to 8 varyings, and everything in §5 to §8. The output of `sh_core` for coordinates already has 18 fraction bits.
+In RTL the shader core, the division of varyings, and the texel coordinates, levels and addresses of §5 exist, not
+connected to each other, and nothing else of the profile. Missing in particular: the bias bit and the third
+coordinate of `TEX`, loading programs and uniforms from memory, fetch and setup for up to 8 varyings, the faces of
+cube maps, the rest of §5, and everything in §6 to §8. The output of `sh_core` for coordinates already has 18
+fraction bits.
 
 ## 12. Decisions log
 

@@ -174,23 +174,25 @@ def fetch(mem, desc, level, i, j, face):
     return decode_texel(mem, desc.fmt, addr)
 
 
-def sample_level(mem, desc, level, u, v, linear, face):
+def taps(desc, level, u, v, linear):
+    """The first texel (i, j) and the weights of the next ones, U0.8"""
     if not linear:
         # A pixel exactly between two texels takes the right or lower one: 2 units of s and t are added, which is
         # more than their rounding is off. Without this the rounding decides, and scaled pixel art gets uneven columns
-        i = u + (desc.width >> 1) >> 16 + level
-        j = v + (desc.height >> 1) >> 16 + level
-        return fetch(mem, desc, level, i, j, face)
-    ul = u >> level
-    vl = v >> level
-    ub = ul - (1 << 15)
-    vb = vl - (1 << 15)
-    i0, j0 = ub >> 16, vb >> 16
-    fu, fv = (ub >> 8) & 0xFF, (vb >> 8) & 0xFF
-    t00 = fetch(mem, desc, level, i0, j0, face)
-    t10 = fetch(mem, desc, level, i0 + 1, j0, face)
-    t01 = fetch(mem, desc, level, i0, j0 + 1, face)
-    t11 = fetch(mem, desc, level, i0 + 1, j0 + 1, face)
+        return u + (desc.width >> 1) >> 16 + level, v + (desc.height >> 1) >> 16 + level, 0, 0
+    ub = (u >> level) - (1 << 15)
+    vb = (v >> level) - (1 << 15)
+    return ub >> 16, vb >> 16, (ub >> 8) & 0xFF, (vb >> 8) & 0xFF
+
+
+def sample_level(mem, desc, level, u, v, linear, face):
+    i, j, fu, fv = taps(desc, level, u, v, linear)
+    t00 = fetch(mem, desc, level, i, j, face)
+    if not linear:
+        return t00
+    t10 = fetch(mem, desc, level, i + 1, j, face)
+    t01 = fetch(mem, desc, level, i, j + 1, face)
+    t11 = fetch(mem, desc, level, i + 1, j + 1, face)
     out = []
     for c in range(4):
         top = lerp8_bin(t00[c], t10[c], fu)
