@@ -40,6 +40,8 @@ def program(r, inputs, length, slots):
 
     def one(kind):
         op = r.choice([4, 5]) if kind in (core.KILL, core.BRK) else r.choice([0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 7])
+        if kind == core.SCL:
+            op = r.randrange(6)
         dst = r.randrange(16)
         mask = r.randrange(1, 16) if dst in known else 15
         i = ins(kind, op, dst, source(), source(), source(), u=r.randrange(slots), sat=r.random() < 0.3, wmask=mask)

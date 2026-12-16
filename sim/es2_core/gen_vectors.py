@@ -33,8 +33,11 @@ def source():
 
 def instruction(kind=None):
     if kind is None:
-        kind = R.choices([ALU, SCL, TEX, KILL], [60, 15, 18, 4])[0]
-    op = R.choice([4, 5]) if kind in (KILL, BRK) else R.choice([0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7])
+        kind = R.choices([ALU, SCL, TEX, KILL], [60, 25, 18, 4])[0]
+    if kind == SCL:
+        op = R.randrange(6)
+    else:
+        op = R.choice([4, 5]) if kind in (KILL, BRK) else R.choice([0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7])
     return ins(
         kind,
         op,
@@ -59,7 +62,17 @@ def program():
             body.insert(R.randrange(len(body) + 1), instruction(BRK))
         p += [ins(LOOP, u=R.randrange(1, 6))] + body + [ins(ENDLOOP)]
         p += [instruction() for _ in range(R.randrange(0, 5))]
-    return p + [instruction(END)]
+    for op in (core.DDX, core.DDY):  # both in every program, and often one more whose result the colour depends on
+        i = instruction(SCL)
+        i['op'] = op
+        p.insert(R.randrange(len(p) + 1), i)
+    end = instruction(END)
+    if R.random() < 0.7:
+        i = instruction(SCL)
+        i.update(op=R.choice([core.DDX, core.DDY]), wmask=15, sat=False)
+        p.append(i)
+        end['a'] = src(i['dst'], [R.randrange(4) for _ in range(4)], neg=R.random() < 0.5)
+    return p + [end]
 
 
 def texture(slot):

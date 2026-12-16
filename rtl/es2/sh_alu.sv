@@ -12,7 +12,8 @@ package sh_pkg;
     } src_t;                    // 15 bits
     typedef enum logic [2:0] {
         K_ALU,                  // op: see f24_lane
-        K_SCL,                  // op: see sh_scalar; works on a.x, every component gets the result
+        K_SCL,                  // op 0 to 3: see sh_scalar; works on a.x, every component gets the result
+                                // op 4, 5: a*b+c with a of the right (lower) pixel and c of the left (upper) one
         K_TEX,                  // dst <- texture `samp` at the result
         K_KILL,                 // discard the pixel if the result's x is not 0
         K_LOOP,                 // repeat up to the matching ENDLOOP, `u` times at most; one level
@@ -99,12 +100,19 @@ module sh_alu import sh_pkg::*; (
         end
     endfunction
 
-    logic [2:0] op3; logic sat3; logic [13:3] scl;
-    always_ff @(posedge clk) begin op3 <= i2.op; sat3 <= i2.sat; scl <= {scl[12:3], i2.kind == K_SCL}; end
+    // Derivatives: b = 1 and c = -a give the difference of two pixels. Across a row the operands change places after
+    // the registers. Down a column both rows read a from row 1 and c from row 0.
+    logic [2:0] op3; logic sat3, dx3; logic [13:3] scl;
+    wire d2 = i2.kind == K_SCL && i2.op[2];
+    always_ff @(posedge clk) begin
+        op3 <= d2 ? 3'd0 : i2.op; sat3 <= i2.sat; dx3 <= d2 && !i2.op[0]; scl <= {scl[12:3], i2.kind == K_SCL && !i2.op[2]};
+    end
+    wire dy = insn.kind == K_SCL && insn.op[2] && insn.op[0];
+    logic [1:0][95:0] a3, c3;
 
     genvar n, k;
     generate for (n = 0; n < 2; n = n + 1) begin : alu
-        logic [95:0] ra, rb, rc, a3, b3, c3, vec; logic [23:0] sc;
+        logic [95:0] ra, rb, rc, b3, vec, al, cl; logic [23:0] sc;
         logic we; logic [11:0] be; logic [8:0] wa; logic [95:0] wd;
         always_comb begin
             logic [3:0] m;
@@ -112,19 +120,21 @@ module sh_alu import sh_pkg::*; (
             else begin we = ext_we[n]; wa = ext_a; wd = ext_d[n]; m = ext_mask; end
             for (int j = 0; j < 12; j++) be[j] = m[j/3];
         end
-        sh_ram #(.AW(9)) ma (.clk, .we, .be, .wa, .ra({quad, row, insn.a.r}), .wd, .rd(ra));
+        sh_ram #(.AW(9)) ma (.clk, .we, .be, .wa, .ra({quad, row | dy, insn.a.r}), .wd, .rd(ra));
         sh_ram #(.AW(9)) mb (.clk, .we, .be, .wa, .ra({quad, row, insn.b.r}), .wd, .rd(rb));
-        sh_ram #(.AW(9)) mc (.clk, .we, .be, .wa, .ra({quad, row, insn.c.r}), .wd, .rd(rc));
+        sh_ram #(.AW(9)) mc (.clk, .we, .be, .wa, .ra({quad, row & ~dy, insn.c.r}), .wd, .rd(rc));
         always_ff @(posedge clk) begin
-            a3 <= mods(i2.a.uni ? uq : ra, i2.a);
+            a3[n] <= mods(i2.a.uni ? uq : ra, i2.a);
             b3 <= i2.one ? {4{24'h3F0000}} : mods(i2.b.uni ? uq : rb, i2.b);
-            c3 <= mods(i2.c.uni ? uq : rc, i2.c);
+            c3[n] <= mods(i2.c.uni ? uq : rc, i2.c);
         end
+        assign al = dx3 ? a3[1] : a3[n];
+        assign cl = dx3 ? c3[0] : c3[n];
         for (k = 0; k < 4; k = k + 1) begin : l
-            f24_lane f (.clk, .op(op3), .sat(sat3), .a(a3[24*k +: 24]), .b(b3[24*k +: 24]), .c(c3[24*k +: 24]),
+            f24_lane f (.clk, .op(op3), .sat(sat3), .a(al[24*k +: 24]), .b(b3[24*k +: 24]), .c(cl[24*k +: 24]),
                         .r(vec[24*k +: 24]));
         end
-        sh_scalar s (.clk, .op(op3[1:0]), .sat(sat3), .x(a3[23:0]), .r(sc));
+        sh_scalar s (.clk, .op(op3[1:0]), .sat(sat3), .x(a3[n][23:0]), .r(sc));
         always_ff @(posedge clk) res[n] <= scl[13] ? {4{sc}} : vec;
     end endgenerate
 endmodule

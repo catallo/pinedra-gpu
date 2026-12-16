@@ -51,15 +51,24 @@ def decode(w):
     )
 
 
-def result(i, regs, uni, ubase):
-    ops = []
-    for un, r, sw, ng, ab in (i['a'], i['b'], i['c']):
-        v = uni[(i['u'] + ubase) & 255] if un else regs[r]
+DDX, DDY = 4, 5  # SCL
+
+
+def result(i, regs, uni, ubase, p=0):
+    """The result for pixel p. regs: all four pixels' registers"""
+    ops, at = [], [p, p, p]
+    if i['kind'] == SCL and i['op'] & 4:
+        bit = 2 if i['op'] & 1 else 1  # the right or lower pixel for a, the left or upper one for c
+        at = [p | bit, p, p & ~bit]
+    for q, (un, r, sw, ng, ab) in zip(at, (i['a'], i['b'], i['c'])):
+        v = uni[(i['u'] + ubase) & 255] if un else regs[q][r]
         ops.append([((v[s] & 0x7FFFFF) if ab else v[s]) ^ (ng << 23) for s in sw])
     if i['one']:
         ops[1] = [f24.ONE] * 4
+    if i['kind'] == SCL and i['op'] & 4:
+        return [f24.lane(f24.MAD, i['sat'], ops[0][k], ops[1][k], ops[2][k]) for k in range(4)]
     if i['kind'] == SCL:
-        r = scalar.scalar(i['op'] & 3, ops[0][0])
+        r = scalar.scalar(i['op'], ops[0][0])
         if i['sat']:
             r = 0 if r >> 23 else f24.ONE if r >> 16 >= 63 else r
         return [r] * 4
@@ -88,7 +97,7 @@ def quad(prog, pc, uni, ubase, regs, cov, texture, full=False):
                 run = [True] * 4
             cnt = (cnt - 1) & 255
             continue
-        res = [result(i, regs[p], uni, ubase) for p in range(4)]
+        res = [result(i, regs, uni, ubase, p) for p in range(4)]
         if k == TEX and full:
             res = [[conv.u8_to_f24(x) for x in t] for t in texture(i['samp'], res, i['bias'])]
         elif k == TEX:

@@ -230,6 +230,31 @@ def test_loop():
     assert [p[0] for p in sc.pixels()[1]] == [(255 * k + 4) // 8 for k in range(1, 9)]
 
 
+def test_derivatives():
+    """dFdx and dFdy of a varying that is linear on the screen, and of its square, which differs from quad to quad"""
+    sc = Scene(W, H)
+    src, v = core.src, core.src(0)
+    minus = lambda r, swz=core.ID: src(r, swz, neg=True)
+    sc.shader(
+        [
+            core.ins(core.ALU, f24.MUL, 1, v, v),
+            core.ins(core.SCL, core.DDX, 2, v, c=minus(0), one=True, wmask=1),  # red: dFdx(x)
+            core.ins(core.SCL, core.DDY, 2, v, c=minus(0), one=True, wmask=2),  # green: dFdy(y)
+            core.ins(core.SCL, core.DDX, 2, src(1, (0,) * 4), c=minus(1, (0,) * 4), one=True, wmask=4),  # dFdx(x * x)
+            core.ins(core.SCL, core.DDY, 2, src(1, (1,) * 4), c=minus(1, (1,) * 4), one=True, wmask=8),  # dFdy(y * y)
+            core.ins(core.END, f24.MUL, 0, src(2), src(0, uni=True), sat=True),
+        ],
+        # x grows by 2 a pixel and y by 3, so a square by 2 * 2 * (4 * quad + 2) and 3 * 3 * (4 * quad + 2)
+        [(50 / 255, 30 / 255, 1 / 255 / 4, 1 / 255 / 9)],
+    )
+    sc.rect(0, 0, W, H, lambda i, j: (2 * W * i, 3 * H * j), sizes=(2,))
+    sc.end()
+    for y, row in enumerate(sc.pixels()):
+        for x, p in enumerate(row):
+            want = (100, 90, 4 * (x // 2) + 2, 4 * (y // 2) + 2)
+            assert all(abs(a - b) <= 1 for a, b in zip(p, want)), (x, y, p, want)
+
+
 def test_render_to_texture():
     """Draw into a 24 x 20 target, then use it as a texture"""
     sc = Scene(24, 20)

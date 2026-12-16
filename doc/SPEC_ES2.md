@@ -1,6 +1,6 @@
 # Pinedra GPU SPEC ES2
 
-Draft 4, 2026-12-15 ([issue #10](https://github.com/catallo/pinedra-gpu/issues/10)).
+Draft 5, 2026-12-16 ([issue #10](https://github.com/catallo/pinedra-gpu/issues/10)).
 
 **Pinedra GPU SPEC ES2** ("the profile" below) is an optional second build of Pinedra GPU for OpenGL ES 2.0. A
 program runs for every pixel, in place of the texture environment, fog and alpha test. The GL core stays the default, and nothing here changes it.
@@ -76,22 +76,25 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
 | 52:45 | u | uniform slot, relative to the program's first; the count of a `LOOP` |
 | 44:30, 29:15, 14:0 | c, b, a | operands: `[14]` uniform, `[13:10]` register, `[9:2]` swizzle, `[1]` negate, `[0]` absolute |
 
-| op | `ALU`, `TEX`, `KILL`, `BRK`, `END` | `SCL`: on a.x, every component gets the result |
+| op | `ALU`, `TEX`, `KILL`, `BRK`, `END` | `SCL`: 0 to 3 on a.x, every component gets the result |
 |---|---|---|
 | 0 | a * b + c | 1 / x |
 | 1 | min(a, b) | 1 / sqrt(abs(x)) |
 | 2 | max(a, b) | 2^x |
 | 3 | a < 0 ? b : c | log2(abs(x)) |
-| 4 | a < b | |
-| 5 | a >= b | |
-| 6 | floor(a) | |
-| 7 | a * b | |
+| 4 | a < b | a * b + c for each component, a of the right pixel and c of the left pixel of the row |
+| 5 | a >= b | the same, a of the lower pixel and c of the upper pixel of the column |
+| 6 | floor(a) | reserved |
+| 7 | a * b | reserved |
 
 - An instruction reads at most one uniform slot, in as many operands as it likes. The driver fills slots with
   any mix of uniforms and literals, so this costs a move only when an instruction needs more than four
   different scalars.
 - `TEX`: the result is the coordinate, s in x, t in y, and r in z for a cube map. A coordinate can so
   be computed and used in one instruction.
+- **Derivatives:** `SCL` 4 and 5 with b = 1 and c = -a give dFdx(a), and dFdy(a) with y down. Both pixels of the row or
+  column get the same value. a and c come after their swizzle, negation and absolute value, b from the pixel itself.
+  A pixel that left the loop supplies what its registers then hold. The core has them from level 2 on (§8).
 - `KILL` discards the pixel if the result's x is not 0. The pixel goes on running for its neighbours.
 - `LOOP n` to `ENDLOOP`: at most *n* rounds, 1 to 255, one level deep. `BRK` takes a pixel out of the loop if
   the result's x is not 0.
@@ -231,10 +234,11 @@ are 0, without the sign extension of the GL core. Where a varying begins says `V
 The tag and the macro are agreed with Pinedra's author (2026-12-15).
 
 - **Identity:** control word 0x10 `[31:0]` is **"PES2"** in place of "PNDR". Each driver so refuses the other
-  core. `[63:32]`, the level, starts at 1 for the profile. The version at 0x58 is as in the GL core.
+  core. `[63:32]`, the level, starts at 1 for the profile. Level 2 added the derivatives of §3.2; on level 1 they give
+  1 / x and 1 / sqrt(abs(x)). The version at 0x58 is as in the GL core.
 - **Macro:** **`PND_ES2`**, in the way of `PND_CLK125`. The project's file list chooses the modules, and the
   macro only the instances that differ in name or ports. That is one: `core_top` in `fpga/own/pinedra_top.sv`, with
-  `ES2` = 1, `VERSION` = 1 and the name of the setup program. With the macro in `Pinedra.qsf`, as
+  `ES2` = 1, `VERSION` = 2 and the name of the setup program. With the macro in `Pinedra.qsf`, as
   `MACROS="PND_ES2"` of `tools/probe/own_sweep.sh` puts it there, `fpga/own/build.sh` takes the file list
   `files_es2.qip` and makes the two tables below.
 - **Files:**
@@ -279,7 +283,8 @@ compiles fragment shaders to §3.2, and writes the packets above. What it does n
 
 - Integers in shaders, and more than 16 temporaries and inputs together. A shader that needs more does not link.
 - Loops with an unknown count inside another loop. GLES2 makes such loops optional (GLSL ES 1.00, appendix A).
-- `OES_standard_derivatives`: **open**. `GL_MIN_EXT` and `GL_MAX_EXT` blending: **open**.
+- `GL_MIN_EXT` and `GL_MAX_EXT` blending: **open**.
+- `OES_standard_derivatives` on a core of level 1.
 
 With the profile's model in place of the GPU, that driver passes 13,953 cases of dEQP-GLES2 and fails 2; both
 fail on Mesa's softpipe too. The other 310 of 14,265 are 271 that are not supported and 39 that pass with a
@@ -288,8 +293,8 @@ warning. The model used there is a C version that is compared with this one.
 ## 10. Size and speed (informative)
 
 - The shader core alone, in a harness like `rtl/probe/fmax`: 6,641 ALMs, 79 memory blocks, 133 to 137 MHz.
-- The whole core in Pinedra's own framework, Quartus 17.0.2: 34,908 to 35,106 ALMs (84 %), 98 DSP blocks, 482 memory
-  blocks. Seeds 4, 5 and 6 meet 100 MHz in all corners, the closest by 0.004 ns.
+- The whole core in Pinedra's own framework, Quartus 17.0.2: 35,354 to 35,436 ALMs (84 %), 98 DSP blocks, 482 memory
+  blocks. Seeds 4, 5 and 6 meet 100 MHz in all corners, the closest by 0.030 ns. (Level 1: 34,908 to 35,106 ALMs.)
 - The core starts one instruction for a quad every two clocks. A program of one texture read and one
   multiplication takes 8 clocks a quad in simulation, with texels 60 clocks after their request.
 - Setup takes 109 clocks for a triangle without varyings and 11 for each component; with polygon offset 75 more. The
@@ -300,7 +305,8 @@ warning. The model used there is a C version that is compared with this one.
 ## 11. Not built yet
 
 Sections 1 to 8 are in RTL. On a MiSTer the core has run random scenes (`tools/core/run_es2.py`), with the memory equal
-to the model's in every word. The driver of §9 has not used the core yet: it ran with the model only.
+to the model's in every word. The Mesa driver of §9 runs on it too, with
+results equal to the model's in every byte of its 49 test scenes.
 
 ## 12. Decisions log
 
@@ -321,3 +327,4 @@ to the model's in every word. The driver of §9 has not used the core yet: it ra
 | E13 | `BLEND_ALPHA` is a register of its own with an enable bit | `BLEND` keeps its layout and its reset value |
 | E14 | Depth and stencil get their address from a packet of their own | `SET_FB` keeps its length |
 | E15 | Larger targets in pieces | The binner's list keeps its length |
+| E16 | A derivative is a multiply-add with operands of two pixels | The arithmetic is there. `dFdy` is another row in two read addresses, `dFdx` a multiplexer in front of two operands |
