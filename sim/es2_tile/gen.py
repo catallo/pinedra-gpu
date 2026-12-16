@@ -1,4 +1,4 @@
-"""A frame for tb_es2_tile.sv: gen.py SEED, or gen.py picture
+"""A frame for tb_es2_tile.sv: gen.py SEED, gen.py picture or gen.py textures
 
 mem.hex: {address, word} of the memory before the frame, with the binned frame in it. want.hex: the words that the frame
 may change, as they must be afterwards. info.txt: the descriptor's address."""
@@ -8,7 +8,7 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tests"))
-from es2_helpers import FB, Scene, align, core  # noqa: E402
+from es2_helpers import FB, TB, Scene, align, core, random_texture  # noqa: E402
 from pinedra.es2 import state as S  # noqa: E402
 from pinedra.es2.gpu import DISCARD, Gpu  # noqa: E402
 from pinedra.es2.host import pack_program, pack_uniforms  # noqa: E402
@@ -31,7 +31,7 @@ class Capture(Gpu):
 
 def program(r, inputs, length, slots):
     """A random program that reads only what it has written, or the `inputs` first registers"""
-    known, out = set(range(inputs)), []
+    known, out, tex = set(range(inputs)), [], r.choice([0, 10, 60])
 
     def source():
         if not known or r.random() < 0.3:
@@ -43,16 +43,22 @@ def program(r, inputs, length, slots):
         dst = r.randrange(16)
         mask = r.randrange(1, 16) if dst in known else 15
         i = ins(kind, op, dst, source(), source(), source(), u=r.randrange(slots), sat=r.random() < 0.3, wmask=mask)
-        if kind in (core.ALU, core.SCL):
+        if kind == core.TEX:
+            i.update(samp=r.randrange(8), bias=r.random() < 0.3)
+        if kind in (core.ALU, core.SCL, core.TEX):
             known.add(dst)
         return i
 
-    kinds = lambda n: [one(r.choices([core.ALU, core.SCL, core.KILL], [80, 15, 5])[0]) for _ in range(n)]
+    kinds = lambda n: [one(r.choices([core.ALU, core.SCL, core.KILL, core.TEX], [80, 15, 5, tex])[0]) for _ in range(n)]
     out += kinds(length)
     if r.random() < 0.3:
         before = set(known)
         out += [ins(core.LOOP, u=r.randrange(1, 5))] + kinds(2) + [one(core.BRK)] + kinds(1) + [ins(core.ENDLOOP)]
         known.intersection_update(before)  # a pixel that left the loop has not written the rest
+    if tex and known and r.random() < 0.6:  # a texture's colour is the pixel's
+        a, b = src(r.choice(sorted(known))), src(r.choice(sorted(known)))
+        out += [ins(core.TEX, 2, dst=1, a=a, b=b, samp=r.randrange(8), bias=r.random() < 0.3)]
+        return out + [ins(core.END, 2, a=src(1), b=src(1))]
     if inputs and r.random() < 0.6:
         return out + [ins(core.END, 2, a=src(r.randrange(inputs)), b=src(r.randrange(inputs)))]
     return out + [ins(core.END, r.choice([0, 1, 2, 7]), a=source(), b=source(), c=source(), sat=True)]
@@ -112,6 +118,15 @@ def random_frame(seed):
     s.gpu = Capture(s.mem)
     for y in range(h):
         s.mem.write(FB + y * align(w * 4, 64), r.randbytes(4 * w))
+    # none shares a line with another: the cache keeps a line in the order of its texture's format
+    textures, at = [], TB
+    for _ in range(12):
+        d, size = random_texture(r, at, DESC - at, 8)
+        s.mem.write(at, r.randbytes(size))
+        textures.append(d)
+        at += size
+    for unit in range(8):
+        s.cw.bind_texture(unit, r.choice(textures))
     shaders = [Shader(r, s, small) for _ in range(r.choice([1, 2, 3, 6, 9]))]
     sh = shaders[0]
     if r.random() < 0.6:
@@ -120,6 +135,8 @@ def random_frame(seed):
     for _ in range(r.choice([1, 3, 8, 20])):
         if r.random() < 0.6:
             sh = r.choice(shaders)
+        if r.random() < 0.3:
+            s.cw.bind_texture(r.randrange(8), r.choice(textures))
         s.cw.set_reg(S.SHADER_PROG, sh.at[0])
         s.cw.set_reg(S.SHADER_UNI, sh.at[1])
         inputs = sh.inputs
@@ -189,9 +206,42 @@ def picture():
     return s
 
 
+def textures():
+    """Each of the eight texture units on a plane that leads away, with a format and a filter of its own; one is a cube map"""
+    s = Scene(320, 240)
+    s.gpu = Capture(s.mem)
+    s.cw.set_reg(S.DEPTH, 0x1F)
+    s.clear((20, 24, 40, 255))
+    s.cw.set_reg(S.DEPTH, 1 | 3 << 1 | 16)
+    ramp = lambda n, tint: [
+        tuple((c * (3 if (x ^ y) & n // 4 else 1) // 4 * (x + n) // (2 * n)) for c in tint) + (255 - 128 * y // n,)
+        for y in range(n)
+        for x in range(n)
+    ]
+    tints = [(255, 80, 60), (80, 255, 90), (90, 120, 255), (255, 230, 60), (80, 230, 255), (255, 90, 255), (255, 255, 255), (255, 160, 70)]
+    for unit, tint in enumerate(tints):
+        if unit == 5:
+            faces = [ramp(32, t) for t in tints[:6]]
+            s.texture(unit, 32, 32, faces, 0, wrap_s=1, wrap_t=1, min_filter=3)
+        else:
+            s.texture(unit, 64, 64, ramp(64, tint), unit if unit < 5 else unit - 1, min_filter=[5, 4, 3, 2, 1, 5, 5, 0][unit], mag_filter=unit != 7)
+    for unit in range(8):
+        prog = [
+            ins(core.TEX, op=3 if unit == 5 else 2, dst=1, a=src(0), b=src(0), samp=unit),
+            ins(core.END, op=2, a=src(1), b=src(1)),
+        ]
+        s.shader(prog)
+        x, y = 80 * (unit % 4) + 4, 120 * (unit // 4) + 6
+        pts = [(x, y + 108, 0.2, 2.0), (x + 20, y, 0.8, 0.25), (x + 52, y, 0.8, 0.25), (x + 72, y + 108, 0.2, 2.0)]
+        at = [(-1, 1, 1), (-1, -1, -1), (1, -1, -1), (1, 1, 1)] if unit == 5 else [(0, 0, 0), (0, 6, 0), (2, 6, 0), (2, 0, 0)]
+        s.draw([(*p, uv) for p, uv in zip(pts, at)], (3,), [0, 1, 2, 0, 2, 3])
+    s.end(DISCARD)
+    return s
+
+
 if __name__ == "__main__":
-    if sys.argv[1] == "picture":
-        s = picture()
+    if sys.argv[1] in ("picture", "textures"):
+        s = picture() if sys.argv[1] == "picture" else textures()
     else:
         s = random_frame(int(sys.argv[1]))
     before, after, g = s.gpu.before, s.mem.data, s.gpu

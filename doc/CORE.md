@@ -112,6 +112,9 @@ texture descriptors):
 | 20–23 | texture descriptor of stage 1, or 0 |
 | 24–31 | reserved, 0; with the parameter `ES2` words 24–27 are registers 0x40–0x47 (`SPEC_ES2.md` §8) |
 
+With the parameter `ES2` a snapshot has 512 bytes: words 32–55 are the
+descriptors of texture units 2 to 7, words 56–63 are 0.
+
 A new snapshot is written whenever a draw or clear follows a register or
 texture change; consecutive draws with unchanged state share one.
 
@@ -314,7 +317,7 @@ session the lower one. Offsets from the half's start:
 
 | Offset | Content |
 |---|---|
-| 0x000000 | state snapshots, 256 bytes each (§4), up to 4,096 per frame |
+| 0x000000 | state snapshots, 256 bytes each (§4), up to 4,096 per frame (`ES2`: 512 bytes, up to 2,048) |
 | 0x100000 | tile table, 4 bytes per tile, up to 2,048 tiles (1920 × 1080 has 2,040) |
 | 0x104000 | list chunks, upwards, at most to 16 MB (0x100_0000) |
 | ... | free |

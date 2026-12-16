@@ -28,10 +28,10 @@ def record_words(rec, state_index):
 
 
 def state_words(state):
-    """A snapshot: registers 0x00 to 0x1F, texture units 0 and 1, registers 0x40 to 0x47"""
-    tex = [t.to_words() if t else [0] * 8 for t in state.tex[:2]]
-    w = list(state.regs[:32]) + tex[0] + tex[1] + list(state.regs[0x40:0x48])
-    return [a | b << 32 for a, b in zip(w[::2], w[1::2])] + [0] * 4
+    """A snapshot: registers 0x00 to 0x1F, texture units 0 and 1, registers 0x40 to 0x47, units 2 to 7"""
+    tex = [t.to_words() if t else [0] * 8 for t in state.tex]
+    w = list(state.regs[:32]) + tex[0] + tex[1] + list(state.regs[0x40:0x48]) + [0] * 8 + sum(tex[2:], []) + [0] * 16
+    return [a | b << 32 for a, b in zip(w[::2], w[1::2])]
 
 
 def build_image(bins, fb, heap, desc, fence=0, fence_value=0, discard=False):

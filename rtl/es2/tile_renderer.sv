@@ -4,15 +4,16 @@
 // The sequencer, the two tile buffers, clears, early depth rejection, resolve and write engine are those of the GL
 // core's renderer, and its header describes them; what is said there about them is not repeated. Different are
 //   - the records (SPEC_ES2 §4) and the state snapshots (§8),
-//   - the way of a pixel:  walker -> quad_inputs -> sh_core -> sync_fifo -> tile_pixel_lane.
+//   - the way of a pixel:  walker -> quad_inputs -> sh_core (<-> texel_unit) -> sync_fifo -> tile_pixel_lane.
 // quad_inputs issues a quad only when the lanes' queues have room for its pixels, so nothing behind it waits. The
 // shader core gives the quads out in the order they went in, so pixels stay in submission order.
 // One sample a pixel: the descriptor's bit for two has no effect.
 //
 // Programs and uniforms (SPEC_ES2 §3.3) are loaded when the first triangle of a state comes and sh_banks.sv does not know
 // them, through the sequencer's own port to the memory. They wait until no quad uses the banks they go to.
+// A state's texture descriptors go from its snapshot into texel_unit.sv, once the state slot that they are for is free.
 //
-// Not here yet: textures, and SPEC_ES2 §6 and §7.
+// Not here yet: SPEC_ES2 §6 and §7.
 
 module tile_renderer #(
     parameter bit EZ = 1'b1                 // early depth rejection
@@ -52,6 +53,14 @@ module tile_renderer #(
     output logic [63:0] wo_din,
     output logic [7:0]  wo_be,
     input  logic        wo_busy,
+
+    // texture reads (a fourth master)
+    output logic        tm_rd,
+    output logic [28:0] tm_addr,
+    output logic [7:0]  tm_bcnt,
+    input  logic        tm_busy,
+    input  logic [63:0] tm_dout,            // the DDR read data, a copy next to the cache
+    input  logic        tm_dout_ready,
 
     output logic [31:0] out_fb_base,        // framebuffer of the last accepted descriptor
     output logic [11:0] out_fb_w, out_fb_h,
@@ -210,8 +219,22 @@ module tile_renderer #(
         .clk(clk), .rst(rst), .prog_we(prog_we), .prog_a(ld_a), .prog_d(prog_d), .uni_we(uni_we), .uni_a(ld_a[7:0]), .uni_d(uni_d),
         .cfg_we(cfg_we), .cfg_slot(cur_slot), .cfg_pc({pb_bank, 8'd0}), .cfg_u({ub_bank, 6'd0}),
         .in_v(in_v), .in_rdy(in_rdy), .in_row(in_row), .in_reg(in_reg), .in_d(in_d), .in_last(in_last), .in_cov(in_cov), .in_slot(in_slot),
-        .tq_v(), .tq_rdy(1'b1), .tq_row(), .tq_slot(), .tq_samp(), .tq_bias(), .tq_c(), .tr_v(1'b0), .tr_rgba(64'd0),
+        .tq_v(tq_v), .tq_rdy(tq_rdy), .tq_row(tq_row), .tq_slot(tq_slot), .tq_samp(tq_samp), .tq_bias(tq_bias), .tq_c(tq_c),
+        .tr_v(tr_v), .tr_rgba(tr_rgba),
         .out_v(sh_v), .out_row(sh_row), .out_alive(sh_alive), .out_rgba(sh_rgba), .idle(sh_idle));
+
+    logic        tq_v, tq_rdy, tq_row, tq_bias, tr_v;
+    logic [1:0]  tq_slot;
+    logic [2:0]  tq_samp, d_we;
+    logic [1:0][95:0] tq_c;
+    logic [1:0][31:0] tr_rgba;
+    logic [4:0]  d_at [3];
+    logic [63:0] d_w [3];
+    texel_unit u_tex (
+        .clk(clk), .rst(rst), .d_we(d_we), .d_at(d_at), .d_w(d_w), .inval(rf_start),
+        .tq_v(tq_v), .tq_rdy(tq_rdy), .tq_row(tq_row), .tq_slot(tq_slot), .tq_samp(tq_samp), .tq_bias(tq_bias), .tq_c(tq_c),
+        .tr_v(tr_v), .tr_rgba(tr_rgba), .m_rd(tm_rd), .m_addr(tm_addr), .m_bcnt(tm_bcnt), .m_busy(tm_busy), .m_dout(tm_dout),
+        .m_dout_ready(tm_dout_ready), .st_misses());
 
     // ---- state: the latest snapshot and four state slots ----
     // A record's pixels carry the slot of its state; the slot tables (quad_inputs, the
@@ -381,18 +404,21 @@ module tile_renderer #(
     logic [7:0]  r_left;                     // groups of the record still to take
     // the record's state snapshot (read ahead by the record reader): needed, its groups taken
     logic        r_snap, sf_v, sf_pop;
-    logic [3:0]  sn_g;
+    localparam logic [4:0] SN = 5'd19;       // groups of a snapshot: registers to group 9, texture units 2 to 7 from 10
+    logic [4:0]  sn_g;
     logic [191:0] sf_d;
-    rec_fetch #(.SNAP_GROUPS(10), .COMPS(32)) u_rf (.clk(clk), .rst(rst), .start(rf_start), .table_base(table_base), .tiles_x(tiles_x),
+    rec_fetch #(.SNAP_GROUPS(19), .SNAP_BYTES(512), .COMPS(32)) u_rf (.clk(clk), .rst(rst), .start(rf_start), .table_base(table_base), .tiles_x(tiles_x),
         .tiles_y(tiles_y), .state_base(state_base), .m_rd(rf_rd), .m_addr(rf_addr), .m_bcnt(rf_bcnt), .m_busy(rf_busy),
         .m_dout(ddr_dout), .m_dout_ready(rf_dout_ready), .c_v(rf_cv), .c_pop(rf_cpop), .c_kind(rf_kind), .c_tx(rf_tx),
         .c_ty(rf_ty), .c_lines(rf_lines), .d_v(rf_dv), .d_pop(rf_dpop), .d_out(rf_d), .s_v(sf_v), .s_pop(sf_pop),
         .s_out(sf_d));
-    assign sf_pop = r_snap && (sn_g != 4'd10) && (state == S_REC || state == S_REC_END || state == S_SNAP);
+    // the descriptors (from group 5 on) go straight to the next slot: they wait until no quad of it is left
+    assign sf_pop = r_snap && (sn_g != SN) && (sn_g < 5'd5 || slot_free[cur_slot + 2'd1]) &&
+                    (state == S_REC || state == S_REC_END || state == S_SNAP);
     wire sf_take = sf_pop && sf_v;
     // a triangle waits for a context before it takes one, and the components for VARYING_SIZE in a new snapshot
     assign rf_dpop = (state == S_REC) && (r_left != 8'd0) && !(rg_v && rg_k == 6'd2 && es != 2'd2) &&
-                     (g_k != 6'd1 || ctx_free) && (g_k < 6'd5 || !r_snap || sn_g == 4'd10);
+                     (g_k != 6'd1 || ctx_free) && (g_k < 6'd5 || !r_snap || sn_g >= 5'd10);
     assign rf_cpop = rf_cv && (((state == S_TILE) && (rf_kind == 2'd3 || 16'(rf_ty) == ty)) || (state == S_ENTRY));
     wire rf_take = rf_dpop && rf_dv;
     // record header
@@ -483,19 +509,24 @@ module tile_renderer #(
 
         // ---- a state snapshot's groups (words 3 sn_g .. 3 sn_g + 2), into the sequencer's copy: from
         // the record's first group on, nothing reads that copy before the record ends ----
+        d_we <= 3'd0;
         if (sf_take) begin
             for (int i = 0; i < 3; i++) begin
-                logic [4:0] j;
-                j = 5'(3 * sn_g) + 5'(i);
-                if (j < 5'd16) begin
+                logic [5:0] j;
+                j = 6'(3 * sn_g) + 6'(i);
+                if (j < 6'd16) begin
                     regs[{j[3:0], 1'b0}] <= sf_d[64*i +: 32];
                     regs[{j[3:0], 1'b1}] <= sf_d[64*i + 32 +: 32];
-                end else if (j[4:2] == 3'd6) begin
+                end else if (j[5:2] == 4'd6) begin
                     regs2[{j[1:0], 1'b0}] <= sf_d[64*i +: 32];
                     regs2[{j[1:0], 1'b1}] <= sf_d[64*i + 32 +: 32];
+                end else if (j[1:0] != 2'd3) begin            // units 0 and 1 at 16 and 20, the others from 32 to 55
+                    d_we[j[1:0]] <= j[5] ? j[4:3] != 2'b11 : j[4:3] == 2'b10;
+                    d_at[j[1:0]] <= {cur_slot + 2'd1, j[5] ? j[4:2] + 3'd2 : {2'b00, j[2]}};
+                    d_w[j[1:0]] <= sf_d[64*i +: 64];
                 end
             end
-            sn_g <= sn_g + 4'd1;
+            sn_g <= sn_g + 5'd1;
         end
         // ---- generic: drop the command once accepted; count beats ----
         if (cmd_accept && ddr_rd) ddr_rd <= 1'b0;
@@ -535,7 +566,7 @@ module tile_renderer #(
             end
             rs_rd <= nrd;
             rs_take <= nrd && (rs_urg || (!lane_front[0] && !fifo_dvalid[0] && !lane_front[1] && !fifo_dvalid[1]) ||
-                               (state != S_SNAP_SLOT && fifo_count[0] < 32 && fifo_count[1] < 32));
+                               (state != S_SNAP && state != S_SNAP_SLOT && fifo_count[0] < 32 && fifo_count[1] < 32));
         end
         if (rs_run) begin
             if (!rs_rd && rs_p == 3'd0) begin
@@ -627,7 +658,7 @@ module tile_renderer #(
             if (rf_kind == 2'd2) state <= S_TEND;
             else begin
                 r_left <= 8'd1;                // the header's group; it tells the rest
-                r_snap <= 1'b0; sn_g <= 4'd0;
+                r_snap <= 1'b0; sn_g <= 5'd0;
                 stat_records <= stat_records + 32'd1;
                 state <= S_REC;
             end
@@ -693,7 +724,7 @@ module tile_renderer #(
         end
         // ---- state snapshot: into regs and regs2 as its groups come (nothing in flight reads
         // them), then into the other slot's tables once that slot's last pixel has left ----
-        S_SNAP: if (sn_g == 4'd10) state <= S_SNAP_SLOT;
+        S_SNAP: if (sn_g == SN) state <= S_SNAP_SLOT;
         S_SNAP_SLOT: begin
             if (slot_free[cur_slot + 2'd1]) begin
                 nsl <= cur_slot + 2'd1;

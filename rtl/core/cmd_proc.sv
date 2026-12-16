@@ -174,7 +174,8 @@ module cmd_proc #(
     logic [7:0]  rd_got;
     logic        rd_ring, rd_first_odd;
     logic [5:0]  rd_nwords;
-    logic [4:0]  snap_k1, snap_k2;
+    localparam int RA = ES2 ? 6 : 5;         // bits for a pair of the register file, and for a snapshot's word
+    logic [RA-1:0] snap_k1, snap_k2;
 
     assign m_din  = wq_dout[63:0];
     assign m_be   = wq_dout[71:64];
@@ -206,12 +207,12 @@ module cmd_proc #(
     // ------------------------------------------------------------------ register file
     // 24 pairs: pair i holds registers 2i (even memory) and 2i+1 (odd memory);
     // pairs 16..19 texture stage 0 words, 20..23 stage 1; with ES2 24..27
-    // registers 0x40 to 0x47. Two plain 32-bit
+    // registers 0x40 to 0x47, 32..55 texture units 2 to 7. Two plain 32-bit
     // memories, read together as one 64-bit snapshot beat.
-    (* ramstyle = "M10K" *) logic [31:0] rf_e [32];
-    (* ramstyle = "M10K" *) logic [31:0] rf_o [32];
+    (* ramstyle = "M10K" *) logic [31:0] rf_e [1 << RA];
+    (* ramstyle = "M10K" *) logic [31:0] rf_o [1 << RA];
     logic        rf_we;
-    logic [4:0]  rf_wa, rf_ra;
+    logic [RA-1:0] rf_wa, rf_ra;
     logic [63:0] rf_wd, rf_q0, rf_q;
     logic [7:0]  rf_be;                      // 0x0F: even register, 0xF0: odd, 0xFF: both
     always_ff @(posedge clk) begin
@@ -224,18 +225,18 @@ module cmd_proc #(
         rf_q0[63:32] <= rf_o[rf_ra];
         rf_q[63:32]  <= rf_q0[63:32];
     end
-    function automatic logic [63:0] reset_pair(input logic [4:0] i);
+    function automatic logic [63:0] reset_pair(input logic [RA-1:0] i);
         // SPEC §7.3 reset values, two registers per word
         case (i)
-            5'd0:  return {32'hFFFF_FFFF, 32'h0};             // SCISSOR_MIN, SCISSOR_MAX
-            5'd1:  return {32'h0000_0010, 32'h0};             // CULL, DEPTH
-            5'd3:  return {32'h0, 32'hFFFF_0000};             // STENCIL_FUNC, STENCIL_OP
-            5'd4:  return {32'h0000_0022, 32'h0};             // ALPHA_TEST, BLEND
-            5'd5:  return {32'h0000_0006, 32'h0};             // BLEND_COLOR, LOGIC_OP
-            5'd6:  return {32'h0, 32'h0000_000F};             // COLOR_MASK, FOG
-            5'd12: return {32'h00FF_FFFF, 32'h0};             // CLEAR_COLOR, CLEAR_DEPTH
-            5'd13: return {32'h0000_0001, 32'h0};             // CLEAR_STENCIL, FB_CONFIG
-            5'd26: return {ES2 ? 32'hFFFF_0000 : 32'h0, 32'h0};   // WINDOW, STENCIL_FUNC_BACK
+            RA'(0):  return {32'hFFFF_FFFF, 32'h0};             // SCISSOR_MIN, SCISSOR_MAX
+            RA'(1):  return {32'h0000_0010, 32'h0};             // CULL, DEPTH
+            RA'(3):  return {32'h0, 32'hFFFF_0000};             // STENCIL_FUNC, STENCIL_OP
+            RA'(4):  return {32'h0000_0022, 32'h0};             // ALPHA_TEST, BLEND
+            RA'(5):  return {32'h0000_0006, 32'h0};             // BLEND_COLOR, LOGIC_OP
+            RA'(6):  return {32'h0, 32'h0000_000F};             // COLOR_MASK, FOG
+            RA'(12): return {32'h00FF_FFFF, 32'h0};             // CLEAR_COLOR, CLEAR_DEPTH
+            RA'(13): return {32'h0000_0001, 32'h0};             // CLEAR_STENCIL, FB_CONFIG
+            RA'(26): return {ES2 ? 32'hFFFF_0000 : 32'h0, 32'h0};   // WINDOW, STENCIL_FUNC_BACK
             default: return 64'd0;
         endcase
     endfunction
@@ -306,7 +307,8 @@ module cmd_proc #(
     logic        fe_discard;                 // FRAME_END A bit 0: the frame's tiles start with color 0
     logic        fe_offscreen;               // FRAME_END A bit 1: the frame is not shown (a render target)
     logic [31:0] frame_no;
-    logic [4:0]  sk;                         // snapshot word
+    logic [RA-1:0] sk;                       // snapshot word
+    logic        snap_hi;                    // ES2: the snapshot's second half
     logic [2:0]  sv;                         // snapshot read pipeline
     // frames in flight: one renders while the next is binned into the other half of the heap
     logic        heap;                       // the half the frame being binned takes
@@ -378,9 +380,9 @@ module cmd_proc #(
         case (st)
         S_INIT: begin                     // register file to its reset values
             rf_we <= 1'b1; rf_wa <= sk; rf_wd <= reset_pair(sk); rf_be <= 8'hFF;
-            sk <= sk + 5'd1;
-            if (sk == (ES2 ? 5'd27 : 5'd23)) begin
-                sk <= 5'd0;
+            sk <= sk + RA'(1);
+            if (sk == RA'(ES2 ? 55 : 23)) begin
+                sk <= '0;
                 r_smin <= 32'd0; r_smax <= 32'hFFFF_FFFF; r_cull <= 32'd0; r_pof <= 32'd0; r_pou <= 32'd0;
                 if (ES2) r_vsize <= 16'd0;
                 r_fbcfg <= 32'd1;
@@ -470,7 +472,7 @@ module cmd_proc #(
                 tail <= pw[6][19:0]; head <= 20'd0; rptr <= 20'd0; rd_settle <= 2'd3;
                 fb_base <= 32'd0; fb_w <= 12'd0; fb_h <= 12'd0; fb_stride <= 32'd0;
                 snap_idx <= 16'd0; dirty <= 1'b1; frame_recs <= 1'b0;
-                sk <= 5'd0;
+                sk <= '0;
                 session <= 1'b1;
                 // the overflow flag a session reads in +0x18 is its own (identity level 14): the
                 // status word written before its epoch is acknowledged has it clear
@@ -521,7 +523,8 @@ module cmd_proc #(
             // texture descriptor words go straight into the register file
             if (op == 8'h06) begin
                 rf_we <= 1'b1;
-                rf_wa <= 5'(5'd16 + {fa[0], 2'b00} + 5'((pi - 4'd1) >> 1));
+                rf_wa <= RA'(5'd16 + {fa[0], 2'b00} + 5'((pi - 4'd1) >> 1));
+                if (ES2 && fa[2:1] != 2'd0) rf_wa <= RA'(6'd24 + {1'b0, fa[2:0], 2'b00} + 6'((pi - 4'd1) >> 1));
                 rf_wd <= {wword, wword};
                 rf_be <= ((pi - 4'd1) & 4'd1) ? 8'hF0 : 8'h0F;
                 dirty <= 1'b1;
@@ -534,7 +537,7 @@ module cmd_proc #(
             st <= S_RING;
             case (op)
                 8'h01: if (fb < 16'h20 || (ES2 && fb[15:3] == 13'h8)) begin      // SET_REG
-                    rf_we <= 1'b1; rf_wa <= (ES2 && fb[6]) ? {3'b110, fb[2:1]} : fb[5:1];
+                    rf_we <= 1'b1; rf_wa <= (ES2 && fb[6]) ? RA'({3'b110, fb[2:1]}) : RA'(fb[5:1]);
                     rf_wd <= {p1, p1}; rf_be <= fb[0] ? 8'hF0 : 8'h0F;
                     dirty <= 1'b1;
                     case ({ES2 && fb[6], fb[4:0]})
@@ -562,15 +565,19 @@ module cmd_proc #(
         end
         // ---------------------------------------------------------- state snapshot
         S_SNAP: if (wq_count <= 7'd32 && wd_count < 5'd15) begin
-            wd_wr <= 1'b1; wd_din <= {8'd32, 29'((bin_base >> 3) + {13'd0, snap_idx, 5'd0})};
-            sk <= 5'd0;
+            // ES2: two bursts, of words 0 to 31 and 32 to 63
+            wd_wr <= 1'b1; wd_din <= {8'd32, 29'((bin_base >> 3) + (ES2 ? {12'd0, snap_idx, snap_hi, 5'd0} : {13'd0, snap_idx, 5'd0}))};
+            sk <= RA'({snap_hi, 5'd0});
             st <= S_SNAP_RD;
         end
-        S_SNAP_RD: begin                  // 24 register-file words (28 with ES2), then zeros
+        S_SNAP_RD: begin                  // 24 register-file words, then zeros (ES2: 28, zeros, 24, zeros)
             rf_ra <= sk;
             sv[0] <= 1'b1;
-            sk <= sk + 5'd1;
-            if (sk == 5'd31) st <= S_SNAP_PUSH;
+            sk <= sk + RA'(1);
+            if (sk[4:0] == 5'd31) begin
+                st <= (ES2 && !snap_hi) ? S_SNAP : S_SNAP_PUSH;
+                snap_hi <= ES2 && !snap_hi;
+            end
         end
         S_SNAP_PUSH: if (sv == 3'd0) begin
             snap_cur <= snap_idx;
@@ -626,7 +633,7 @@ module cmd_proc #(
         S_FE_HOLD: if (!fb_hold) begin fb_waited <= fe_held; st <= S_FE_DESC; end else fe_held <= 1'b1;
         S_FE_DESC: if (wq_count <= 7'd48 && wd_count < 5'd15) begin
             wd_wr <= 1'b1; wd_din <= {8'd8, DESC[31:3]};
-            sk <= 5'd0;
+            sk <= '0;
             st <= S_FE_DESCW;
         end
         S_FE_DESCW: begin
@@ -640,8 +647,8 @@ module cmd_proc #(
                 default: w = 64'd0;
             endcase
             wq_wr <= 1'b1; wq_din <= {8'hFF, w};
-            sk <= sk + 5'd1;
-            if (sk == 5'd7) st <= S_FE_RUN;
+            sk <= sk + RA'(1);
+            if (sk == RA'(7)) st <= S_FE_RUN;
         end
         S_FE_RUN: if (writes_idle) begin   // the descriptor is in memory
             r_desc <= DESC; r_start <= 1'b1; r_out <= 1'b1;
@@ -703,17 +710,17 @@ module cmd_proc #(
         // snapshot words arriving from the register file (three clocks after rf_ra)
         if (sv[2]) begin
             wq_wr <= 1'b1;
-            wq_din <= {8'hFF, (snap_k2 < (ES2 ? 5'd28 : 5'd24)) ? rf_q : 64'd0};
+            wq_din <= {8'hFF, (snap_k2 < RA'(ES2 ? 28 : 24) || (ES2 && snap_k2 >= RA'(32) && snap_k2 < RA'(56))) ? rf_q : 64'd0};
         end
         if (rst) begin
             st <= S_INIT; armed <= 1'b0; session <= 1'b0; frames <= 32'd0; packets <= 32'd0; bad_op <= 1'b0;
             in_order <= 1'b0; alive <= 1'b0; analog_h <= 5'd0; analog_v <= 5'd0; wait_max <= 24'd0;
             analog_mix <= 2'd0; analog_set <= 1'b0; osd_hide <= 16'd0; hold_v <= 16'd0; hold_m <= 16'd0; scan_cfg <= 80'd0;
-            tmr <= 16'd0; rd_req <= 1'b0; d_valid <= 1'b0; clr_valid <= 1'b0; sk <= 5'd0;
+            tmr <= 16'd0; rd_req <= 1'b0; d_valid <= 1'b0; clr_valid <= 1'b0; sk <= '0;
             frame_no <= 32'd1; sv <= 3'd0; rptr <= 20'd0; head <= 20'd0; tail <= 20'd0;
             heap <= 1'b0; r_out <= 1'b0; fin <= 1'b0; fq_h <= 2'd0; fq_n <= 3'd0; frame_recs <= 1'b0;
             rd_settle <= 2'd3;
-            snap_cur <= 16'd0;
+            snap_cur <= 16'd0; snap_hi <= 1'b0;
             cmd_mask <= 20'd15; cmd_base <= 32'd0;
         end
     end

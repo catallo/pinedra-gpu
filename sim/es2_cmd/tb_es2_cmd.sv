@@ -86,10 +86,11 @@ module tb_es2_cmd;
             if (k == 400000) begin $display("ES2=%0d: the ring does not end", g); bad[g]++; end
         endtask
         // ---- the record reader
-        localparam int SW = g == 1 ? 30 : 24;   // words of a snapshot that it gives
+        localparam int SW = g == 1 ? 57 : 24;   // words of a snapshot that it gives
+        localparam int SL = g == 1 ? 64 : 32;   // words of a snapshot
         logic f_start = 0, c_v, d_v, s_v, s_pop = 0; logic [1:0] c_kind; logic [191:0] s_out;
         logic [63:0] snaps [0:32767]; int nw = 0, ncyc = 0; logic f_done = 0;
-        rec_fetch #(.SNAP_GROUPS(g == 1 ? 10 : 8)) f (.clk, .rst, .start(f_start), .table_base(HEAP - 32'h10000), .tiles_x(16'd1), .tiles_y(16'd1),
+        rec_fetch #(.SNAP_GROUPS(g == 1 ? 19 : 8), .SNAP_BYTES(8 * SL)) f (.clk, .rst, .start(f_start), .table_base(HEAP - 32'h10000), .tiles_x(16'd1), .tiles_y(16'd1),
             .state_base(bin_base), .m_rd(f_rd), .m_addr(f_addr), .m_bcnt(f_bcnt), .m_busy, .m_dout(f_dout), .m_dout_ready(f_ready),
             .c_v, .c_pop(c_v), .c_kind, .c_tx(), .c_ty(), .c_lines(), .d_v, .d_pop(d_v), .d_out(), .s_v, .s_pop, .s_out);
         always @(posedge clk) begin
@@ -97,7 +98,7 @@ module tb_es2_cmd;
             s_pop <= (ncyc < 3000) ? $urandom_range(60) == 0 : $urandom_range(1) == 0;
             if (c_v && c_kind == 2'd3) f_done <= 1'b1;
             if (s_v && s_pop) begin
-                for (int i = 0; i < 3; i++) if (s_out[64*i +: 64] !== snaps[32 * (nw / SW) + nw % SW + i]) begin
+                for (int i = 0; i < 3; i++) if (s_out[64*i +: 64] !== snaps[SL * (nw / SW) + nw % SW + i]) begin
                     if (bad[g] < 5) $display("ES2=%0d: the reader's snapshot %0d, word %0d is %h", g, nw / SW, nw % SW + i, s_out[64*i +: 64]);
                     bad[g]++;
                 end
@@ -127,7 +128,7 @@ module tb_es2_cmd;
             wait (!rst);
             $readmemh(g == 1 ? "es2.hex" : "gl.hex", ring, 0, nwords[g] - 1);
             $readmemh(g == 1 ? "es2_draws.hex" : "gl_draws.hex", draws, 0, ndraws[g] - 1);
-            $readmemh(g == 1 ? "es2_state.hex" : "gl_state.hex", snaps, 0, 32 * nsnaps[g] + 31);
+            $readmemh(g == 1 ? "es2_state.hex" : "gl_state.hex", snaps, 0, SL * nsnaps[g] + SL - 1);
             // after the ring: an opcode that neither core knows, and a fence
             ring[nwords[g]] = 32'h0900_0000; ring[nwords[g] + 1] = 32'h0500_0000;
             ring[nwords[g] + 2] = CTRL + 32'h1000; ring[nwords[g] + 3] = 32'hBAD;
@@ -140,9 +141,9 @@ module tb_es2_cmd;
             expect64("the status word", CTRL + 32'h18, {30'd0, g == 0, 1'b0, 32'(npackets[g])});
             run_to(1, nwords[g] + 4, 32'hBAD);
             expect64("the status word after opcode 9", CTRL + 32'h18, {30'd0, 1'b1, 1'b0, 32'(npackets[g] + 2)});
-            for (int n = 0; n < nsnaps[g]; n++) for (int i = 0; i < 32; i++)
-                if (rd(bin_base + 32'(256 * n + 8 * i)) !== snaps[32 * n + i]) begin
-                    if (bad[g] < 5) $display("ES2=%0d: snapshot %0d, word %0d is %h, not %h", g, n, i, rd(bin_base + 32'(256 * n + 8 * i)), snaps[32 * n + i]);
+            for (int n = 0; n < nsnaps[g]; n++) for (int i = 0; i < SL; i++)
+                if (rd(bin_base + 32'(8 * SL * n + 8 * i)) !== snaps[SL * n + i]) begin
+                    if (bad[g] < 5) $display("ES2=%0d: snapshot %0d, word %0d is %h, not %h", g, n, i, rd(bin_base + 32'(8 * SL * n + 8 * i)), snaps[SL * n + i]);
                     bad[g]++;
                 end
             read_records();
@@ -150,7 +151,7 @@ module tb_es2_cmd;
             mem[29'(RING >> 3)] = {32'd1, 32'h0218_0000}; mem[29'((RING >> 3) + 1)] = {32'd3, 32'd2};
             mem[29'((RING >> 3) + 2)] = {CTRL + 32'h1000, 32'h0500_0000}; mem[29'((RING >> 3) + 3)] = 64'h5E55;
             run_to(2, 7, 32'h5E55);
-            for (int i = 0; i < 32; i++) expect64($sformatf("word %0d of a new session's snapshot", i), HEAP + 32'(8 * i), snaps[32 * nsnaps[g] + i]);
+            for (int i = 0; i < SL; i++) expect64($sformatf("word %0d of a new session's snapshot", i), HEAP + 32'(8 * i), snaps[SL * nsnaps[g] + i]);
             if (nd != ndraws[g]) begin $display("ES2=%0d: %0d draws of %0d", g, nd, ndraws[g]); bad[g]++; end
             finished[g] = 1'b1;
         end

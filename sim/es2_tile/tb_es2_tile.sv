@@ -9,16 +9,17 @@ module tb_es2_tile;
     logic [11:0] out_fb_w, out_fb_h; logic [13:0] out_fb_stride;
     logic ddr_rd, ddr_we, ddr_busy, ddr_dout_ready, rf_rd, rf_busy, rf_dout_ready, wo_we, wo_busy;
     logic [28:0] ddr_addr, rf_addr, wo_addr; logic [7:0] ddr_burstcnt, ddr_be, rf_bcnt, wo_bcnt, wo_be;
+    logic tm_rd, tm_busy, tm_dout_ready; logic [28:0] tm_addr; logic [7:0] tm_bcnt;
     logic [63:0] ddr_din, wo_din, q;
-    tile_renderer dut (.*, .ddr_dout(q), .sq_dout(q), .ld_dout(q));
+    tile_renderer dut (.*, .ddr_dout(q), .sq_dout(q), .ld_dout(q), .tm_dout(q));
 
     logic m_rd, m_we, m_busy = 1, m_rdy = 0; logic [28:0] m_addr; logic [7:0] m_bcnt, m_be; logic [63:0] m_din;
-    logic [28:0] aa [3]; logic [7:0] ab [3], ae [3]; logic [63:0] ad [3];
-    assign aa = '{ddr_addr, wo_addr, rf_addr}; assign ab = '{ddr_burstcnt, wo_bcnt, rf_bcnt};
-    assign ae = '{ddr_be, wo_be, 8'd0}; assign ad = '{ddr_din, wo_din, 64'd0};
+    logic [28:0] aa [4]; logic [7:0] ab [4], ae [4]; logic [63:0] ad [4];
+    assign aa = '{ddr_addr, wo_addr, rf_addr, tm_addr}; assign ab = '{ddr_burstcnt, wo_bcnt, rf_bcnt, tm_bcnt};
+    assign ae = '{ddr_be, wo_be, 8'd0, 8'd0}; assign ad = '{ddr_din, wo_din, 64'd0, 64'd0};
     logic nc;
-    ddr_arb #(.N(3)) u_arb (.clk, .rst, .m_rd({rf_rd, 1'b0, ddr_rd}), .m_we({1'b0, wo_we, ddr_we}), .m_addr(aa), .m_bcnt(ab),
-        .m_din(ad), .m_be(ae), .m_busy({rf_busy, wo_busy, ddr_busy}), .m_dout_ready({rf_dout_ready, nc, ddr_dout_ready}),
+    ddr_arb #(.N(4)) u_arb (.clk, .rst, .m_rd({tm_rd, rf_rd, 1'b0, ddr_rd}), .m_we({2'b00, wo_we, ddr_we}), .m_addr(aa), .m_bcnt(ab),
+        .m_din(ad), .m_be(ae), .m_busy({tm_busy, rf_busy, wo_busy, ddr_busy}), .m_dout_ready({tm_dout_ready, rf_dout_ready, nc, ddr_dout_ready}),
         .ddr_rd(m_rd), .ddr_we(m_we), .ddr_addr(m_addr), .ddr_burstcnt(m_bcnt), .ddr_din(m_din), .ddr_be(m_be),
         .ddr_busy(m_busy), .ddr_dout_ready(m_rdy));
 

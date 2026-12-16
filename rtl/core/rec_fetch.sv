@@ -32,6 +32,7 @@ module rec_fetch #(
     parameter int RO = 2,                   // reads out at a time (more only lengthen the queue ahead of
                                             // snapshots and texture fills)
     parameter int SNAP_GROUPS = 8,          // groups of three words read of a state snapshot, 21 at most
+    parameter int SNAP_BYTES = 256,         // from one snapshot to the next, a power of two
     parameter int COMPS = 0                 // components of varyings in a record at most, counted in its header
                                             // (doc/SPEC_ES2.md §4); 0: the GL core's records
 ) (
@@ -232,9 +233,9 @@ module rec_fetch #(
         endcase
         res <= res + (issue_rec ? ($clog2(GD)+3)'(rbeats) : '0) - ($clog2(GD)+3)'(hrel)
                    - ((d_pop && d_v) ? ($clog2(GD)+3)'(3) : '0);
-        // a snapshot read: 3 SNAP_GROUPS words at state_base + 256 * index
+        // a snapshot read: 3 SNAP_GROUPS words at state_base + SNAP_BYTES * index
         if (s_issue) begin
-            ta = state_base + {sr_idx, 8'd0};
+            ta = state_base + {sr_idx, {$clog2(SNAP_BYTES){1'b0}}};
             m_rd <= 1'b1; m_addr <= ta[31:3]; m_bcnt <= 8'(3 * SNAP_GROUPS);
             tq_wr <= 1'b1; tq_din <= {2'b10, BW'(3 * SNAP_GROUPS)};
         end

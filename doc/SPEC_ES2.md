@@ -156,7 +156,7 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
 A coefficient has its 48 bits in `[47:0]`. C0 of 1/w and of a component has the exponent in `[55:48]`. The other bits
 are 0, without the sign extension of the GL core. Where a varying begins says `VARYING_SIZE` in the state.
 
-## 5. Textures (model)
+## 5. Textures (built)
 
 - There are eight units: `BIND_TEXTURE` field A is 0 to 7.
 - **The descriptor** of a texture whose sides are powers of two is that of SPEC §8.1, with sides up to 4,096
@@ -185,6 +185,9 @@ are 0, without the sign extension of the GL core. Where a varying begins says `V
   0 to 2. If these lie on different faces there is no common s and t; then `rho` is the largest step in x, y or
   z from pixel 0 to pixel 1 or 2, times width / 2, divided by pixel 0's largest coordinate.
 - A texel becomes four f24 as `u / 255`, rounded half up.
+- Two textures of different formats must not share a 64-byte line of memory: the cache keeps a line in the order of the
+  format it was read for. A texture's base is 64-aligned (SPEC §8.1), so this only asks that nothing else follows in a
+  texture's last line.
 
 ## 6. After the program (model)
 
@@ -236,20 +239,22 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 | `doc/SPEC_ES2.md` | this document |
 | `model/pinedra/es2/` | the model; what is the same as in the GL core is imported from `model/pinedra/` |
 | `tests/test_es2_*.py`, `tests/es2_helpers.py` | the model's tests; `test_es2_gl_core.py` compares it with the GL core's model |
-| `rtl/es2/` | the shader core: `sh_core` (scheduler), `sh_alu` (registers and arithmetic), `f24_lane`, `sh_scalar`, `sh_conv`; `varying_div`, the quotient of §4; `tex_request`, from a `TEX` to coordinates, with the faces of cube maps; `texel_coord`, `texel_lod`, `texel_level`, `texel_addr`, the coordinates, levels and addresses of §5; `setup_unit`, `setup_prog`, the planes of §4; `quad_inputs` with `plane_prep` and `plane_eval`, from planes to the shader core's input registers; `sh_banks`, what the banks of §3.3 hold; `tile_renderer`, one frame from the bin heap to the framebuffer |
+| `rtl/es2/` | the shader core: `sh_core` (scheduler), `sh_alu` (registers and arithmetic), `f24_lane`, `sh_scalar`, `sh_conv`; `varying_div`, the quotient of §4; `tex_request`, from a `TEX` to coordinates, with the faces of cube maps; `texel_coord`, `texel_lod`, `texel_level`, `texel_addr`, the coordinates, levels and addresses of §5; `texel_unit`, all of §5 with these, two pixels a clock; `setup_unit`, `setup_prog`, the planes of §4; `quad_inputs` with `plane_prep` and `plane_eval`, from planes to the shader core's input registers; `sh_banks`, what the banks of §3.3 hold; `tile_renderer`, one frame from the bin heap to the framebuffer |
 | `sim/es2_*` | benches of the above, and `sim/es2_cmd` and `sim/es2_setup` for shared modules as the profile sets them |
 
 - The profile's modules use these shared files so far: `sync_fifo`, `delay_ram`, `rec_fetch` (`rtl/core/`), `recip27`,
   `recip_table` (`rtl/interp/`), `f32_mul`, `f32_add` (`rtl/setup/`), `quad_coverage` (`rtl/raster/`),
-  `tile_pixel_lane` and `depth_copy` (`rtl/tile/`).
+  `tile_pixel_lane` and `depth_copy` (`rtl/tile/`), `tex_cache`, `tex_decode`, `bilinear` and `lerp8x2` (`rtl/texture/`).
 - **Shared modules** that differ for the profile have a parameter for what differs. With its default they are the GL
   core's. No shared file of the GL core's model has changed.
   - `rtl/core/cmd_proc.sv`, `ES2` = 1: it writes the tag above and knows the length of `SET_DEPTH`, but does not use
     the address yet. It keeps registers 0x40 to 0x47 and writes them into words 24 to 27 of the state snapshot
     (`CORE.md` §4), which are 0 in the GL core. Words 0 to 23 are the same in both. A write to any other register
-    number from 0x20 has no effect. Texture units 2 to 7 are not kept yet. For a `DRAW` it adds up the components
+    number from 0x20 has no effect. A snapshot has 64 words here: texture units 2 to 7 are words 32 to 55, the rest
+    is 0. The space for snapshots is the same, so a frame has at most 2,048. For a `DRAW` it adds up the components
     (`x_comps`).
-  - `rtl/core/rec_fetch.sv` reads `SNAP_GROUPS` groups of three words of a snapshot: 8 in the GL core, 10 here.
+  - `rtl/core/rec_fetch.sv` reads `SNAP_GROUPS` groups of three words of a snapshot, 8 in the GL core and 19 here, and
+    finds one every `SNAP_BYTES`, 256 or 512.
   - `COMPS`, the most components a vertex has, is 0 in the GL core and 32 here. With it `rtl/core/vtx_fetch.sv` fetches
     the vertices of §4, `rtl/setup/setup_int.sv` takes them, and `rtl/core/binner.sv` and `rec_fetch.sv` take a
     record's length from its header.
@@ -289,9 +294,8 @@ warning. The model used there is a C version that is compared with this one.
 
 ## 11. Not built yet
 
-In RTL the way from the command ring to the records in the bin heap exists, and the way from there to the framebuffer
-for programs without textures. The texel coordinates, cube map faces, levels and addresses of §5 exist too, but nothing
-uses them yet. Missing are the rest of §5, everything in §6 and §7, and the profile's core top.
+In RTL the way from the command ring to the records in the bin heap exists, and the way from there to the framebuffer.
+Missing are §6, §7 and the profile's core top.
 
 ## 12. Decisions log
 

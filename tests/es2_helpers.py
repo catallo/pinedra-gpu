@@ -9,6 +9,7 @@ from pinedra.es2 import CommandWriter, Gpu, Memory  # noqa: E402
 from pinedra.es2 import core  # noqa: E402
 from pinedra.es2 import state as S  # noqa: E402
 from pinedra.es2.host import pack_program, pack_uniforms, pack_vertex, upload_texture  # noqa: E402
+from pinedra.es2.texture import face_bytes  # noqa: E402
 
 FB, ZB, VB, PB, TB = 0x100000, 0x180000, 0x10000, 0x200000, 0x280000
 # colour = varying 0
@@ -85,6 +86,29 @@ class Scene:
 
     def pixels(self):
         return rgba_rows(self.gpu)
+
+
+def random_texture(r, at, room, top):
+    """A descriptor of any kind, of at most `room` bytes from `at` on and 2^top texels a side. Returns it and its bytes"""
+    cube, rows = r.random() < 0.25, r.random() < 0.1
+    w, h = r.randrange(top + 1), r.randrange(top + 1)
+    if cube:
+        w = h = min(w, 9)
+    d = dict(fmt=8 if rows and not cube else r.randrange(7), mag_filter=r.randrange(2))
+    d.update(lod_bias=r.choice([0, 0, r.randrange(-600, 600), r.randrange(-32768, 32768)]))
+    if not cube and r.random() < 0.25:
+        s = [r.randrange(1, (1 << top) + 1) for _ in range(2)]
+        d.update(width=s[0], height=s[1], min_filter=r.randrange(2), wrap_s=1, wrap_t=1)
+        if not (s[0] & s[0] - 1 or s[1] & s[1] - 1):
+            d.update(wrap_s=r.randrange(3), wrap_t=r.randrange(3))
+    else:
+        full = max(w, h) + 1
+        d.update(width=1 << w, height=1 << h, levels=full if r.random() < 0.8 else r.randrange(1, full + 1))
+        d.update(min_filter=r.randrange(6), wrap_s=r.randrange(3), wrap_t=r.randrange(3), cube=cube)
+    size = face_bytes(S.TextureDescriptor(base=at, **d)) * (6 if cube else 1)
+    if size > room:
+        return random_texture(r, at, room, top - 1)
+    return S.TextureDescriptor(base=at, **d), size
 
 
 def rgba_rows(gpu):

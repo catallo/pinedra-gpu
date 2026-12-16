@@ -2,7 +2,7 @@
 
 For each core (gl, es2): NAME.hex, a ring of 32-bit words; NAME_draws.hex, the draws that must come out of it, with
 the index of their state snapshot and the state that setup takes; NAME_state.hex, the snapshots of the last frame,
-32 words each, and one of the reset state. info.txt has for each core the number of words, packets, draws and snapshots.
+of 32 words or, for es2, 64, and one of the reset state. info.txt has for each core the number of words, packets, draws and snapshots.
 The last draw and snapshot are those of a second session, which the bench writes: one draw without any state."""
 import os
 import random
@@ -41,11 +41,11 @@ def register():
 
 
 class State:
-    """What the core keeps: a snapshot's 64 words of 32 bits"""
+    """What the core keeps: a snapshot's 64 or 128 words of 32 bits"""
 
     def __init__(self, es2):
         self.es2 = es2
-        self.words = [0] * 64
+        self.words = [0] * (128 if es2 else 64)
         for i, v in (state if es2 else gl_state).RESET_VALUES.items():
             self.words[self.place(i)] = v
         # the GL core's registers that the profile reserves keep the GL core's reset values
@@ -82,9 +82,10 @@ def ring(es2):
             w.words += [header(OP_DRAW, 0x10 + nv if es2 else nv), a, count, i]
             draws.append([a, count, i, comps << 16 | len(snaps) - 1] + [s.words[x] for x in SETUP])
         elif k == 8:
-            unit, words = R.randrange(2), [R.getrandbits(32) for _ in range(8)]
+            unit, words = R.randrange(8 if es2 else 2), [R.getrandbits(32) for _ in range(8)]
+            at = 32 + 8 * unit if unit < 2 else 48 + 8 * unit
             w.bind_texture(unit, Words(words))
-            s.words[32 + 8 * unit : 40 + 8 * unit], dirty = words, True
+            s.words[at : at + 8], dirty = words, True
         elif R.random() < 0.3 and n < 400:
             w.frame_end()
             snaps, dirty = [], True
@@ -111,5 +112,5 @@ with open("info.txt", "w") as info:
         draws.append([1, 2, 3, 8 << 16 if name == "es2" else 0] + [fresh[x] for x in SETUP])
         write(name + ".hex", ([x] for x in words))
         write(name + "_draws.hex", draws)
-        write(name + "_state.hex", ((s[i + 1], s[i]) for s in snaps + [fresh] for i in range(0, 64, 2)))
+        write(name + "_state.hex", ((s[i + 1], s[i]) for s in snaps + [fresh] for i in range(0, len(s), 2)))
         info.write("%d %d %d %d\n" % (len(words), packets, len(draws), len(snaps)))
