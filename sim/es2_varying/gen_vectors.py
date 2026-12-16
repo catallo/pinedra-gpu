@@ -1,6 +1,7 @@
 """Tests for rtl/es2/varying_div.sv: gen_vectors.py COUNT SEED FILE
 
-A line: the mantissa of w, four of components, four exponent differences, four results."""
+A line: whether the numbers are whole ones, the mantissa of w, four of components, four exponent differences, four
+results."""
 import os
 import random
 import sys
@@ -40,12 +41,13 @@ def test():
 with open(sys.argv[3], "w") as out:
     for _ in range(int(sys.argv[1])):
         w, comps, shifts = test()
-        kr = reciprocal(0 if w >> 27 else w & TOP)
-        word = w
+        whole = R.random() < 0.2  # gl_FragCoord: not divided, whatever w is
+        kr = (26, 1 << 26) if whole else reciprocal(0 if w >> 27 else w & TOP)
+        word = whole << 28 | w
         for a in comps:
             word = word << 28 | a
         for d in shifts:
             word = word << 10 | d & 1023
         for a, d in zip(comps, shifts):
             word = word << 24 | quotient(-(a & TOP) if a >> 27 else a, kr, d, 0)
-        out.write("%069x\n" % word)
+        out.write("%070x\n" % word)

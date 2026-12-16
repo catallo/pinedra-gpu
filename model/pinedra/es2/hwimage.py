@@ -1,4 +1,8 @@
-"""Records as the hardware stores them (doc/CORE.md §3; ES2 §4)."""
+"""What the hardware keeps in memory: records, state snapshots and a binned frame (doc/CORE.md §1 to §4; ES2 §4, §8)."""
+
+import struct
+
+from ..hwimage import MAGIC, TILE, Image, _align
 
 KIND_TRIANGLE, KIND_CLEAR = 0, 1
 M48 = (1 << 48) - 1
@@ -21,3 +25,59 @@ def record_words(rec, state_index):
     for plane, e in [(rec.z, 0), (rec.w, rec.ew)] + comps:
         w += [plane.c0 & M48 | (e & 255) << 48, plane.c1 & M48, plane.c2 & M48]
     return w + [0] * (8 * lines - n)
+
+
+def state_words(state):
+    """A snapshot: registers 0x00 to 0x1F, texture units 0 and 1, registers 0x40 to 0x47"""
+    tex = [t.to_words() if t else [0] * 8 for t in state.tex[:2]]
+    w = list(state.regs[:32]) + tex[0] + tex[1] + list(state.regs[0x40:0x48])
+    return [a | b << 32 for a, b in zip(w[::2], w[1::2])] + [0] * 4
+
+
+def build_image(bins, fb, heap, desc, fence=0, fence_value=0, discard=False):
+    """The binned frame `bins` (Gpu.bins before the frame ends) as an Image: tables, records and lists from `heap` on,
+    the frame descriptor at `desc`"""
+    img = Image()
+    tx, ty = (fb.width + TILE - 1) // TILE, (fb.height + TILE - 1) // TILE
+    at = heap
+
+    def put(words):
+        nonlocal at
+        here = at = _align(at)
+        img.words(at, words)
+        at += 8 * len(words)
+        return here
+
+    order = [rec for tile in sorted(bins, key=lambda t: (t[1], t[0])) for rec in bins[tile]]
+    states = {}
+    for rec in order:
+        states.setdefault(tuple(state_words(rec.state)), len(states))
+    base = put([w for s in states for w in s])
+    where = {}
+    for rec in order:
+        if id(rec) not in where:
+            w = record_words(rec, states[tuple(state_words(rec.state))])
+            where[id(rec)] = put(w) | len(w) // 8
+    table = [0] * (tx * ty + 1 & -2)
+    for (x, y), recs in bins.items():
+        chunks = [[where[id(r)] for r in recs[k : k + 15]] for k in range(0, len(recs), 15)]
+        following = 0
+        for c in reversed(chunks):
+            c += [0] * (15 - len(c)) + [following]
+            following = put([a | b << 32 for a, b in zip(c[::2], c[1::2])])
+        table[y * tx + x] = following
+    table = put([a | b << 32 for a, b in zip(table[::2], table[1::2])])
+    img.words(
+        desc,
+        [
+            MAGIC,
+            fb.base | fb.width << 32 | fb.height << 48,
+            fb.stride | discard << 33,
+            table | tx << 32 | ty << 48,
+            base,
+            fence | fence_value << 32,
+            0,
+            0,
+        ],
+    )
+    return img

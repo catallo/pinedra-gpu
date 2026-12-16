@@ -1,10 +1,10 @@
 module tb_es2_varying;
     localparam int N = 200000;
     logic clk = 0; always #5 clk = ~clk;
-    logic [275:0] t [0:N-1]; logic [275:0] x = '0;
+    logic [279:0] t [0:N-1]; logic [279:0] x = '0;
     logic valid_in = 0, valid_out; logic [27:0] p_a [4]; logic signed [9:0] d_e [4]; logic [3:0][23:0] v;
     always_comb for (int i = 0; i < 4; i++) begin p_a[i] = x[220 - 28*i +: 28]; d_e[i] = x[126 - 10*i +: 10]; end
-    varying_div d (.clk, .valid_in, .p_w(x[275:248]), .p_a, .d_e, .valid_out, .v);
+    varying_div d (.clk, .valid_in, .whole(x[276]), .p_w(x[275:248]), .p_a, .d_e, .valid_out, .v);
 
     int bad = 0, nout = 0, t0 = -1, lat = 0, cyc = 0, i = 0;
     always @(posedge clk) begin
