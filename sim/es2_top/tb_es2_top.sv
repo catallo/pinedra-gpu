@@ -7,7 +7,7 @@ module tb_es2_top;
     logic [63:0] low [1 << MW], want [1 << MW], high [logic [28:0]]; logic [87:0] img [1 << MW]; logic [31:0] ring [1 << 18];
 
     logic ddr_rd, ddr_we, ddr_busy = 1, ddr_dout_ready = 0; logic [28:0] ddr_addr; logic [7:0] ddr_burstcnt, ddr_be; logic [63:0] ddr_din, ddr_dout;
-    core_top #(.CTRL(CTRL), .VERSION(32'd3), .POLL(64), .ES2(1'b1), .UCODE("setup_prog.hex")) dut (.clk, .clk_2x, .rst,
+    core_top #(.CTRL(CTRL), .VERSION(32'd4), .POLL(64), .ES2(1'b1), .UCODE("setup_prog.hex")) dut (.clk, .clk_2x, .rst,
         .ddr_rd, .ddr_we, .ddr_addr, .ddr_burstcnt, .ddr_din, .ddr_be, .ddr_busy, .ddr_dout, .ddr_dout_ready,
         .fb_base(), .fb_w(), .fb_h(), .fb_stride(), .rendering(), .hdmi_vbl(1'b0), .hdmi_wait(), .hdmi_waits(1'b0), .vid_31k(1'b1), .vid_50hz(1'b0),
         .vid_lines(2'd0), .vsync_analog(1'b0), .vid_r(), .vid_g(), .vid_b(), .vid_hs(), .vid_vs(), .vid_de(), .vid_f1(), .vid_15k(), .vid_pe(),
@@ -52,7 +52,7 @@ module tb_es2_top;
         for (int i = 0; i < words; i += 2) high[at(RING + 32'(4 * i))] = {ring[i + 1], ring[i]};
         repeat (8) @(posedge clk); #1; rst = 0;
         repeat (2000) @(posedge clk); #1;
-        if (high[at(CTRL + 32'h10)] !== {32'd3, "2SEP"}) begin $display("the identity is %h", high[at(CTRL + 32'h10)]); bad++; end
+        if (high[at(CTRL + 32'h10)] !== {32'd4, "2SEP"}) begin $display("the identity is %h", high[at(CTRL + 32'h10)]); bad++; end
         high[at(CTRL + 32'h20)] = {32'd262144, RING};
         high[at(CTRL + 32'h28)] = {32'h0200_0000, HEAP};
         repeat (1000) @(posedge clk); #1;       // a poll in between must not find the epoch with an older ring

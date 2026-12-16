@@ -196,7 +196,9 @@ are 0, without the sign extension of the GL core. Where a varying begins says `V
 
 ## 6. After the program (built)
 
-- `BLEND` (0x09) is as in SPEC §7.3, for colour **and** alpha.
+- `BLEND` (0x09) is as in SPEC §7.3, for colour **and** alpha. Equation code 3, free there, is **MIN or MAX** of
+  the source and the target, per channel, from level 4 on: the source factor's lowest bit chooses, 0 MIN and 1 MAX
+  (GL's `ZERO` and `ONE` codes), and the factors are not used. The same holds for `BLEND_ALPHA`.
 
 | Index | Register | Fields | Reset |
 |---|---|---|---|
@@ -237,7 +239,7 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 
 - **Identity:** control word 0x10 `[31:0]` is **"PES2"** in place of "PNDR". Each driver so refuses the other
   core. `[63:32]`, the level, starts at 1 for the profile. Level 2 added the derivatives of §3.2; on level 1 they give
-  1 / x and 1 / sqrt(abs(x)). Level 3 added the dot product of §3.2; on level 2 it gives a derivative. The version at 0x58 is as in the GL core.
+  1 / x and 1 / sqrt(abs(x)). Level 3 added the dot product of §3.2; on level 2 it gives a derivative. Level 4 added MIN and MAX blending (§6); before it, equation 3 gives `D·fd − S·fs`. The version at 0x58 is as in the GL core.
 - **Macro:** **`PND_ES2`**, in the way of `PND_CLK125`. The project's file list chooses the modules, and the
   macro only the instances that differ in name or ports. That is one: `core_top` in `fpga/own/pinedra_top.sv`, with
   `ES2` = 1, `VERSION` = 2 and the name of the setup program. With the macro in `Pinedra.qsf`, as
@@ -285,7 +287,7 @@ compiles fragment shaders to §3.2, and writes the packets above. What it does n
 
 - Integers in shaders, and more than 16 temporaries and inputs together. A shader that needs more does not link.
 - Loops with an unknown count inside another loop. GLES2 makes such loops optional (GLSL ES 1.00, appendix A).
-- `GL_MIN_EXT` and `GL_MAX_EXT` blending: **open**.
+- `GL_MIN_EXT` and `GL_MAX_EXT` blending on a core below level 4.
 - `OES_standard_derivatives` on a core of level 1.
 
 With the profile's model in place of the GPU, that driver passes 13,953 cases of dEQP-GLES2 and fails 2; both
@@ -330,3 +332,4 @@ results equal to the model's in every byte of its 49 test scenes.
 | E14 | Depth and stencil get their address from a packet of their own | `SET_FB` keeps its length |
 | E15 | Larger targets in pieces | The binner's list keeps its length |
 | E16 | A derivative is a multiply-add with operands of two pixels | The arithmetic is there. `dFdy` is another row in two read addresses, `dFdx` a multiplexer in front of two operands |
+| E17 | MIN and MAX blending are equation code 3, the source factor's lowest bit chooses | `BLEND` and `BLEND_ALPHA` keep their layout; GL's MIN and MAX do not use the factors |

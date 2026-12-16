@@ -32,8 +32,8 @@ def state():
     f = lambda: R.getrandbits(32) & ~1 | (R.random() < 0.7)
     values = [R.getrandbits(5), f(), R.getrandbits(9), f(), R.getrandbits(9), 0, 0, colour(), R.choice([15, 15, R.randrange(16)])]
     if R.random() < 0.8:
-        values[5] = S.blend_word(R.randrange(15), R.randrange(15), R.randrange(3))
-        values[6] = S.blend_word(R.randrange(15), R.randrange(15), R.randrange(3)) & ~(R.random() < 0.4)
+        values[5] = S.blend_word(R.randrange(15), R.randrange(15), R.randrange(4))
+        values[6] = S.blend_word(R.randrange(15), R.randrange(15), R.randrange(4)) & ~(R.random() < 0.4)
     for k, v in zip(ORDER, values):
         regs[k] = v
     return S.StateSnapshot(regs, [None] * 8, None), values

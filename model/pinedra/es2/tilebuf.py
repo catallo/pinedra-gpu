@@ -29,7 +29,14 @@ def blend(state, src, dst):
     fs, fd = (blend_factor(code, src, dst, const, False) for code in rgb[:2])
     out = [_equation(rgb[2], src[c] * fs[c], dst[c] * fd[c]) for c in range(3)]
     fs, fd = (255 if code == 10 else _alpha_factor(code, src, dst, const) for code in alpha[:2])
-    return tuple(out + [_equation(alpha[2], src[3] * fs, dst[3] * fd)])
+    out += [_equation(alpha[2], src[3] * fs, dst[3] * fd)]
+    for c, (f, _, eq) in enumerate([rgb] * 3 + [alpha]):
+        if eq == MIN_MAX:  # the factors are not used; the source factor's low bit chooses
+            out[c] = max(src[c], dst[c]) if f & 1 else min(src[c], dst[c])
+    return tuple(out)
+
+
+MIN_MAX = 3  # equation code 3 (SPEC_ES2 §6, level 4)
 
 
 def _equation(eq, s, d):

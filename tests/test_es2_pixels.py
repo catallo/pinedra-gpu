@@ -65,7 +65,7 @@ def test_blend_table():
         return (table + [saturate, c[i], 1 - c[i], c[3], 1 - c[3]])[code]
 
     for _ in range(4000):
-        colour, alpha = ((R.randrange(15), R.randrange(15), R.randrange(3)) for _ in range(2))
+        colour, alpha = ((R.randrange(15), R.randrange(15), R.randrange(4)) for _ in range(2))
         src, dst, const = (tuple(R.randrange(256) for _ in range(4)) for _ in range(3))
         regs = [0] * S.NUM_REGS
         regs[S.BLEND], regs[S.BLEND_ALPHA] = S.blend_word(*colour), S.blend_word(*alpha)
@@ -75,7 +75,7 @@ def test_blend_table():
         for i in range(4):
             fs, fd, eq = alpha if i == 3 else colour
             x, y = s[i] * factor(fs, s, d, c, i), d[i] * factor(fd, s, d, c, i)
-            want = min(1, max(0, (x + y, x - y, y - x)[eq]))
+            want = min(1, max(0, (x + y, x - y, y - x)[eq])) if eq < 3 else (max if fs & 1 else min)(s[i], d[i])
             assert abs(got[i] - 255 * want) <= Fraction(1, 2), (colour, alpha, src, dst, const, i)
 
 

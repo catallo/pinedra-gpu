@@ -233,9 +233,9 @@ module pixel_lane #(
     logic signed [8:0] fs3 [4], fd3 [4];        // factors with the equation's sign
     (* multstyle = BLEND_MULTSTYLE *) logic signed [17:0] p4 [4];
     logic signed [18:0] u5 [4];
-    logic [31:0] c3, c4, c5, d3, d4, d5, d6, z3, z4, z5, z6, sel6;
+    logic [31:0] c3, c4, c5, d3, d4, d5, d6, z3, z4, z5, z6, sel6, mm5;
     logic        w3, w4, w5;
-    blend_t            bl [4];                  // a channel's factors and equation
+    blend_t            bl [4], bl6 [4], bl7 [4];   // a channel's factors and equation, at stages 3, 5 and 6
     logic signed [8:0] fs [4], fd [4];
     logic [31:0]       res;
     always_comb for (int c = 0; c < 4; c++) begin
@@ -243,6 +243,8 @@ module pixel_lane #(
         fs[c] = $signed({1'b0, factor(bl[c].fs, c == 3, c2b[8*c +: 8], dst2b[8*c +: 8], st3.b_const[8*c +: 8], c2b[31:24], dst2b[31:24], st3.b_const[31:24])});
         fd[c] = $signed({1'b0, factor(bl[c].fd, c == 3, c2b[8*c +: 8], dst2b[8*c +: 8], st3.b_const[8*c +: 8], c2b[31:24], dst2b[31:24], st3.b_const[31:24])});
         res[8*c +: 8] = div255(u5[c]);
+        bl6[c] = c == 3 ? st6.alpha : st6.rgb;
+        bl7[c] = c == 3 ? st7.alpha : st7.rgb;
     end
     always_ff @(posedge clk) begin
         // 3: ADD src fs + dst fd, SUBTRACT src fs - dst fd, REVERSE_SUBTRACT dst fd - src fs
@@ -260,10 +262,12 @@ module pixel_lane #(
         // 5
         v5 <= v4; a5 <= a4; c5 <= c4; d5 <= d4; z5 <= z4; w5 <= w4;
         for (int c = 0; c < 4; c++) u5[c] <= 19'(p4[c]) + 19'sd128;
+        // equation 3: MIN or MAX of source and target, by the source factor's low bit
+        for (int c = 0; c < 4; c++) mm5[8*c +: 8] <= (c4[8*c +: 8] < d4[8*c +: 8]) != bl6[c].fs[0] ? c4[8*c +: 8] : d4[8*c +: 8];
         st7 <= st6;
         // 6: round(t / 255), 0 to 255
         v6 <= v5; a6 <= a5; d6 <= d5; z6 <= z5;
-        for (int c = 0; c < 4; c++) sel6[8*c +: 8] <= !(w5 && st7.cmask[c]) ? d5[8*c +: 8] : st7.b_en ? res[8*c +: 8] : c5[8*c +: 8];
+        for (int c = 0; c < 4; c++) sel6[8*c +: 8] <= !(w5 && st7.cmask[c]) ? d5[8*c +: 8] : st7.b_en ? (bl7[c].eq == 2'd3 ? mm5[8*c +: 8] : res[8*c +: 8]) : c5[8*c +: 8];
         // 7
         wr_en <= direct ? dir_we : v6;
         wr_px <= !direct;

@@ -207,5 +207,5 @@ class StateSnapshot:
 
 
 def blend_word(src=1, dst=0, eq=0):
-    """BLEND, or BLEND_ALPHA"""
+    """BLEND, or BLEND_ALPHA. Equation 3: MIN for src 0, MAX for src 1 (level 4)"""
     return 1 | src << 1 | dst << 5 | eq << 9
