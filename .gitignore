@@ -38,6 +38,10 @@ sim/*/errors.txt
 sim/*/*.log
 # the model's tests
 tests/scenes/out/
+# the driver's builds (driver/Makefile)
+driver/build/
+# ports/runtime/build.sh's work directory, wherever it is put inside the checkout
+/work/
 # Python
 __pycache__/
 *.pyc

@@ -1,7 +1,8 @@
-# Every pull request and every push to main: the model's tests and golden scenes, the Verilator benches
-# and a secret scan. "CI result" sums it up: the check that main's protection asks for. The benches run in
-# the Verilator project's own image at the version the project uses (5.032). The long benches of the
-# whole framework (each a quarter of an hour or more) run on main and by hand, not for every pull request.
+# Every pull request and every push to main: the model's tests and golden scenes, the Verilator benches,
+# the driver's host build and its checks, the ARM build in the build container, and a secret scan.
+# "CI result" sums it up: the check that main's protection asks for. The benches run in the Verilator
+# project's own image at the version the project uses (5.032). The long benches of the whole framework
+# (each a quarter of an hour or more) run on main and by hand, not for every pull request.
 name: CI
 
 on:
@@ -96,6 +97,45 @@ jobs:
       - name: The bench
         run: bash .github/run_benches.sh ${{ matrix.bench }}
 
+  # the driver against an emulated device, and its checks: the packets it writes, against each other or
+  # against the model's
+  host:
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build
+        run: make -C driver -j4
+      - name: The host checks
+        run: |
+          bad=0
+          for t in driver/tools/*test.sh; do
+            echo "::group::$t"
+            if bash "$t"; then echo "$t passed"; else echo "::error::$t failed"; bad=1; fi
+            echo "::endgroup::"
+          done
+          exit $bad
+
+  arm:
+    needs: plan
+    if: needs.plan.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: The build container
+        run: docker build -t pinedra-arm driver/docker
+      - name: The driver's tools for the MiSTer
+        run: make -C driver arm
+      - name: libGL.so.1 and libGLU.so.1
+        run: |
+          ports/runtime/build.sh work gl
+          ls -la work/runtime/lib/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libgl-armhf
+          path: work/runtime/lib/
+
   secret-scan:
     runs-on: ubuntu-24.04
     steps:
@@ -108,14 +148,14 @@ jobs:
   result:
     name: CI result
     if: always()
-    needs: [plan, model, benches, secret-scan]
+    needs: [plan, model, benches, host, arm, secret-scan]
     runs-on: ubuntu-24.04
     steps:
       - name: Everything passed
         run: |
           code="${{ needs.plan.outputs.code }}"
-          echo "code $code: model ${{ needs.model.result }}, benches ${{ needs.benches.result }}, secret scan ${{ needs.secret-scan.result }}"
+          echo "code $code: model ${{ needs.model.result }}, benches ${{ needs.benches.result }}, host ${{ needs.host.result }}, arm ${{ needs.arm.result }}, secret scan ${{ needs.secret-scan.result }}"
           [ "${{ needs.plan.result }}" = success ] && [ "${{ needs.secret-scan.result }}" = success ] || exit 1
-          for r in "${{ needs.model.result }}" "${{ needs.benches.result }}"; do
+          for r in "${{ needs.model.result }}" "${{ needs.benches.result }}" "${{ needs.host.result }}" "${{ needs.arm.result }}"; do
             [ "$r" = success ] || { [ "$r" = skipped ] && [ "$code" = false ]; } || exit 1
           done
