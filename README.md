@@ -35,6 +35,16 @@ There is also **[Pinedra Collection](https://github.com/pinedra-collection/colle
 project: a collection of games, apps and demos for players, with a launcher, that runs on Pinedra GPU.
 Each of its releases ships a tested core and driver, as a game ships its engine.
 
+## Writing programs for Pinedra
+
+[`sdk/docs/`](sdk/docs/) is the guide for porters, and it begins with a
+[quick start](sdk/docs/01-quick-start.md). It covers what the GPU does and what it costs, the OpenGL
+functions and extensions the driver has, SDL2, the driver's own calls, environment variables, debugging
+and shipping a port. It is written for the Pinedra SDK, the package of the built driver and runtime, the
+GPU core, the examples and the toolchain. The SDK comes with each driver release on the
+[Releases page](https://github.com/catallo/pinedra-gpu/releases). The releases up to 0.5.81 are on
+[pinedra-driver's](https://github.com/catallo/pinedra-driver/releases).
+
 ## What is here
 
 | Folder | What |
@@ -47,7 +57,7 @@ Each of its releases ships a tested core and driver, as a game ships its engine.
 | `sim/` | Verilator benches, one per block and a few for the whole core |
 | `tools/` | Trace replay and comparison (`tools/replay_trace.py`, `tools/compare_png.py`), device tools (`tools/core/`), timing probes and seed sweeps (`tools/probe/`) |
 | `driver/` | The driver: the library (`driver/src/`, with the device and its command ring in `dev.c`, the driver thread on the second core, the fast path, the start animation and the overlay), its headers (`driver/include/`), `pndreplay` to replay a recorded call stream (`driver/replay/`), the host checks and the tools for the MiSTer (`driver/tools/`), the build container (`driver/docker/`) |
-| `sdk/` | The porters' guide (`sdk/docs/`), the SDK's header and examples, its CMake toolchain file and container script |
+| `sdk/` | The porters' guide ([`sdk/docs/`](sdk/docs/)), the SDK's header and examples, its CMake toolchain file and container script |
 | `ports/runtime/` | The runtime the ports share: the build of `libGL.so.1` and `libGLU.so.1` (`glu.c`), SDL2 2.30.9 with the Pinedra video, joystick and sound drivers (`sdl2-2.30.9-pinedra.patch`), SDL2_image, SDL2_mixer, sdl12-compat, OpenAL Soft, the MIDI instruments |
 | `doc/` | Besides the specification: the core's data formats and memory map (`CORE.md`), the timing rules (`TIMING.md`), the framework's description (`FRAMEWORK_INTERFACE.md`), the driver thread (`DRIVER_THREAD.md`) and the SDL2 drivers (`SDL2.md`) |
 
@@ -130,13 +140,6 @@ ports/runtime/build.sh work                # the whole runtime: SDL2, its add-on
 To try a driver on a MiSTer with games that use it, install Pinedra Collection, which brings a core
 and a driver, and copy `work/runtime/lib/libGL.so.1` over the one in `/media/fat/pinedra/lib/`. Keep a
 copy of the file you replace: update_all or the offline installer's repair puts the released one back.
-
-## Writing programs for Pinedra
-
-`sdk/docs/` is the guide for porters: what the GPU does and what it costs, the OpenGL functions and
-extensions the driver has, SDL2, the driver's own calls, environment variables, debugging and
-shipping a port. It is written for the Pinedra SDK, the package of the built driver and runtime, the
-GPU core, the examples and the toolchain, which this repository's releases carry.
 
 ## Contributing
 
