@@ -15,7 +15,7 @@ from pinedra.es2.host import pack_program, pack_uniforms  # noqa: E402
 from pinedra.es2.hwimage import build_image  # noqa: E402
 
 HEAP, DESC, FENCE = 0x400000, 0x3FFF00, 0x3FFF80
-COORD, FACE, KILLS = 1 << 22, 1 << 23, 1 << 21
+COORD, FACE, KILLS, HALF = 1 << 22, 1 << 23, 1 << 21, 1 << 24
 src, ins = core.src, core.ins
 
 
@@ -106,6 +106,7 @@ class Shader:
         self.prog = program(r, self.inputs, r.choice([230, 255, 256, 400, 600]) if long else r.choice([0, 0, 1, 2, 4, 8]), slots)
         uni = [[r.uniform(-2, 2) for _ in range(4)] for _ in range(slots)]
         self.at = s.put("programs", pack_program(self.prog), 16), s.put("programs", pack_uniforms(uni), 16)
+        self.regs = 1 + max(max([i["dst"]] + [i[k][1] for k in "abc" if not i[k][0]]) for i in self.prog)
         kills = any(i["kind"] == core.KILL for i in self.prog)
         self.size = len(self.prog) - 1 | slots << 10 | kills * KILLS
 
@@ -160,7 +161,8 @@ def random_draws(r, s, w, h, shaders, textures, count):
         coord, face = coord or inputs > 8, face or inputs > 9
         low = max(0, inputs - coord - face)
         sizes = [r.randrange(1, 5) for _ in range(r.randrange(low, 9) if r.random() < 0.3 else min(8, low))]
-        s.cw.set_reg(S.SHADER_SIZE, sh.size | coord * COORD | face * FACE)
+        half = max(sh.regs, len(sizes) + coord + face) <= 8 and r.random() < 0.7
+        s.cw.set_reg(S.SHADER_SIZE, sh.size | coord * COORD | face * FACE | half * HALF)
         s.draw(vertices(r, w, h, r.choice([1, 2, 6]), sizes), sizes)
 
 

@@ -110,7 +110,7 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
 | Index | Register | Fields | Reset |
 |---|---|---|---|
 | 0x40 | `SHADER_PROG` | address of the program, 16-aligned | 0 |
-| 0x41 | `SHADER_SIZE` | `[9:0]` instructions - 1, `[16:10]` uniform slots, `[21]` the program uses `KILL`, `[22]` it reads gl_FragCoord, `[23]` it reads gl_FrontFacing | 0 |
+| 0x41 | `SHADER_SIZE` | `[9:0]` instructions - 1, `[16:10]` uniform slots, `[21]` the program uses `KILL`, `[22]` it reads gl_FragCoord, `[23]` it reads gl_FrontFacing, `[24]` it uses registers 0 to 7 only, its inputs included: twice as many quads of it fit into the core at a time | 0 |
 | 0x42 | `SHADER_UNI` | address of the uniforms, 16-aligned | 0 |
 
 - They are part of the state that a primitive keeps when it is binned (SPEC §7.3). The tile renderer loads what
@@ -316,7 +316,7 @@ results equal to the model's in every byte of its 49 test scenes.
 | E2 | New registers from 0x40, a new opcode, and new bits in fields that are 0 today. What is valid in the GL core's format keeps its meaning | The command processor and the register layer stay shared |
 | E3 | 24-bit floats | A 17 x 17 bit product is one DSP block; 2^-17 is well above what `mediump` asks for |
 | E4 | One sample a pixel | GLES2 does not ask for more, and 2x sampling makes room for the shader core |
-| E5 | 16 quads in turn, one instruction of each in flight | No dependency checks, and a quad that waits for a texel does not stop the others |
+| E5 | 16 quads in turn, or 32 of programs with at most 8 registers, one instruction of each in flight | No dependency checks, and a quad that waits for a texel does not stop the others |
 | E6 | No dot product instruction | It is two or three multiply-adds. Over 104 shaders of games the median program grew from 14.5 to 16 instructions |
 | E7 | One loop level, no branches | Mesa unrolls loops with constant counts, which are the ones GLES2 requires. Of dEQP-GLES2, 12 cases have a loop inside a loop that it cannot unroll; they count as not supported |
 | E8 | One uniform slot an instruction | One read port. The driver chooses what shares a slot |

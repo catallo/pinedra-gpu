@@ -1,8 +1,8 @@
 module tb_es2_core import sh_pkg::*; ();
     logic clk = 0; always #5 clk = ~clk;
-    logic [72:0] prog [0:1023]; logic [95:0] uni [0:255]; logic [17:0] cfg [0:3]; logic [203:0] in [0:65535];
+    logic [72:0] prog [0:1023]; logic [95:0] uni [0:255]; logic [18:0] cfg [0:3]; logic [203:0] in [0:65535];
     logic [66:0] exp [0:65535]; logic [31:0] cn [0:2];
-    logic rst = 1, prog_we = 0, uni_we = 0, cfg_we = 0, in_v = 0, tr_v = 0;
+    logic rst = 1, cfg_half = 0, prog_we = 0, uni_we = 0, cfg_we = 0, in_v = 0, tr_v = 0;
     logic in_rdy, in_row, in_last, tq_v, tq_rdy, tq_row, out_v, out_row, idle;
     logic [9:0] prog_a, cfg_pc; logic [72:0] prog_d; logic [7:0] uni_a, cfg_u; logic [95:0] uni_d;
     logic [1:0] cfg_slot, in_slot, tq_slot, out_alive;
@@ -46,7 +46,7 @@ module tb_es2_core import sh_pkg::*; ();
         repeat (4) @(posedge clk); #1; rst = 0;
         for (int i = 0; i < 1024; i++) begin
             prog_we = 1; prog_a = 10'(i); prog_d = prog[i]; uni_we = i < 256; uni_a = 8'(i); uni_d = uni[i % 256];
-            cfg_we = i < 4; cfg_slot = 2'(i); {cfg_pc, cfg_u} = cfg[i % 4]; @(posedge clk); #1;
+            cfg_we = i < 4; cfg_slot = 2'(i); {cfg_half, cfg_pc, cfg_u} = cfg[i % 4]; @(posedge clk); #1;
         end
         prog_we = 0; uni_we = 0; cfg_we = 0; t0 = t;
         while (j < int'(cn[0])) begin

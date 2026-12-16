@@ -1,6 +1,10 @@
-// The shader unit: 16 quads in flight, two pixels a clock. Bit-exact with model/pinedra/es2/core.py.
+// The shader unit: 32 quads in flight, two pixels a clock. Bit-exact with model/pinedra/es2/core.py.
 //
-// A quad takes a context, gets its inputs written into registers, runs its program and leaves in the order it came.
+// There are 32 contexts of 8 registers a pixel. A quad of a program that uses only registers 0 to 7 takes one. Others take
+// two, an even one and the next, and are known by the even one. So bit 3 of a register's number is bit 0 of the context's
+// for the first kind, and for the second, where that is 0, its own: an OR of both, made at the issue (`at8`).
+//
+// A quad takes its context, gets its inputs written into registers, runs its program and leaves in the order it came.
 // It has one instruction in flight at a time: a plain one comes round again after 16 clocks, so eight ready quads
 // keep the ALU busy. A quad waiting for a texture does not hold up the others.
 //
@@ -19,6 +23,7 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
     input  logic [1:0]    cfg_slot,
     input  logic [PA-1:0] cfg_pc,
     input  logic [7:0]    cfg_u,
+    input  logic          cfg_half,     // the program uses registers 0 to 7 only
     // a quad's inputs: one register of a pixel row a clock; `last` ends the quad and brings its coverage and slot
     input  logic          in_v,
     output logic          in_rdy,
@@ -46,32 +51,36 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
     output logic [1:0][31:0] out_rgba,
     output logic          idle
 );
+    localparam int QB = 5, NQ = 1 << QB;
+    localparam logic [NQ-1:0] ONE = 1;
     logic [1:0] rs; always_ff @(posedge clk) rs <= {rs[0], rst};
     wire        r = rs[1];
 
     // ---- contexts ----
-    logic [15:0] ready, first, done;
-    logic [3:0]  run [16];              // pixels still in the loop
-    logic [3:0]  alive [16];
-    logic [1:0]  slot [16];
-    logic [3:0]  tail, head; logic [4:0] used; logic free;
-    logic [PA-1:0] s_start [4]; logic [7:0] s_u [4];
-    always_ff @(posedge clk) if (cfg_we) begin s_start[cfg_slot] <= cfg_pc; s_u[cfg_slot] <= cfg_u; end
+    logic [NQ-1:0] ready, first, done;
+    logic [3:0]  run [NQ];              // pixels still in the loop
+    logic [3:0]  alive [NQ];
+    logic [1:0]  slot [NQ];
+    logic [QB-1:0] tail, head; logic [QB:0] used; logic free;
+    logic [PA-1:0] s_start [4]; logic [7:0] s_u [4]; logic [3:0] s_half;
+    always_ff @(posedge clk) if (cfg_we) begin s_start[cfg_slot] <= cfg_pc; s_u[cfg_slot] <= cfg_u; s_half[cfg_slot] <= cfg_half; end
+    function automatic logic [3:0] at8(input logic [3:0] r, input logic [QB-1:0] q); return {r[3] | q[0], r[2:0]}; endfunction
+    logic [NQ-1:0] wide, skip;          // takes the next context too; an odd one left out before such a quad
 
     // ---- pick, on every second clock: the next ready quad after the last one picked ----
-    logic ph, p1_v; logic [3:0] p1_q;
-    logic [15:0] above, hi; logic [3:0] pq; logic pv;
-    function automatic logic [3:0] low16(input logic [15:0] x);
-        low16 = 4'd0; for (int i = 15; i >= 0; i--) if (x[i]) low16 = 4'(i);
+    logic ph, p1_v; logic [QB-1:0] p1_q;
+    logic [NQ-1:0] above, hi; logic [QB-1:0] pq; logic pv;
+    function automatic logic [QB-1:0] low(input logic [NQ-1:0] x);
+        low = '0; for (int i = NQ - 1; i >= 0; i--) if (x[i]) low = i[QB-1:0];
     endfunction
     assign hi = ready & above;
-    assign pq = |hi ? low16(hi) : low16(ready);
+    assign pq = |hi ? low(hi) : low(ready);
     assign pv = |ready;
 
     // ---- state: program counter, loop count, loop start. Read after the pick, written at the decode ----
     typedef struct packed { logic [PA-1:0] pc; logic [7:0] cnt; logic [PA-1:0] lpc; } st_t;
-    (* ramstyle = "MLAB, no_rw_check" *) logic [2*PA+7:0] stm [16];
-    st_t s1, s2, s3, sn; logic v1, v2, v3; logic [3:0] q1, q2, q3; logic [1:0] sl1, sl2, sl3;
+    (* ramstyle = "MLAB, no_rw_check" *) logic [2*PA+7:0] stm [NQ];
+    st_t s1, s2, s3, sn; logic v1, v2, v3; logic [QB-1:0] q1, q2, q3; logic [1:0] sl1, sl2, sl3;
     (* ramstyle = "M10K, no_rw_check" *) logic [72:0] prog [1 << PA];
     logic [72:0] pr2, pr3; insn_t d3;
     assign d3 = insn_t'(pr3);
@@ -94,12 +103,12 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
     wire dec = v3 && ph;                // v3 lasts two clocks
     always_ff @(posedge clk) if (dec) stm[q3] <= sn;
 
-    insn_t is; logic is_v, is_row; logic [3:0] is_q; logic [1:0] is_s;
+    insn_t is; logic is_v, is_row; logic [QB-1:0] is_q; logic [1:0] is_s;
     always_ff @(posedge clk) begin
         ph <= !ph && !r;
         if (!ph) begin
             p1_v <= pv; p1_q <= pq;
-            if (pv) above <= 16'hFFFE << pq;
+            if (pv) above <= ~ONE << pq;
         end
         // s1 from p1 on the clock after the pick; each stage then holds for two clocks
         if (ph) begin
@@ -109,20 +118,20 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
         v2 <= v1; q2 <= q1; s2 <= s1; sl2 <= sl1;
         v3 <= v2; q3 <= q2; s3 <= s2; sl3 <= sl2;
         if (ph) begin
-            is_v <= v3; is <= d3; is.u <= d3.u + s_u[sl3]; is_q <= q3; is_s <= sl3;
+            is_v <= v3; is <= d3; is.u <= d3.u + s_u[sl3]; is.a.r <= at8(d3.a.r, q3); is.b.r <= at8(d3.b.r, q3); is.c.r <= at8(d3.c.r, q3); is.dst <= at8(d3.dst, q3); is_q <= q3; is_s <= sl3;
         end
         is_row <= !ph;                  // the first clock of an instruction is row 0
-        if (r) begin p1_v <= 1'b0; v1 <= 1'b0; v2 <= 1'b0; v3 <= 1'b0; is_v <= 1'b0; above <= 16'd0; end
+        if (r) begin p1_v <= 1'b0; v1 <= 1'b0; v2 <= 1'b0; v3 <= 1'b0; is_v <= 1'b0; above <= '0; end
     end
 
     // ---- ALU, and what goes with an instruction beside it ----
     logic ext_ready; logic [1:0] ext_we; logic [8:0] ext_a; logic [3:0] ext_mask; logic [1:0][95:0] ext_d, res;
     wire [1:0] is_run = {run[is_q][{is_row, 1'b1}], run[is_q][{is_row, 1'b0}]};
-    sh_alu u_alu (.clk, .wr(is_v && (is.kind == K_ALU || is.kind == K_SCL)), .quad(is_q), .row(is_row),
+    sh_alu u_alu (.clk, .wr(is_v && (is.kind == K_ALU || is.kind == K_SCL)), .quad(is_q[QB-1:1]), .row(is_row),
         .insn(is), .mask(is_run),
         .ext_we, .ext_a, .ext_mask, .ext_d, .ext_ready, .uni_we, .uni_a, .uni_d, .res);
     typedef struct packed {
-        logic row; logic [3:0] q; kind_t kind; logic [1:0] run; logic [3:0] dst, wmask;
+        logic row; logic [QB-1:0] q; kind_t kind; logic [1:0] run; logic [3:0] dst, wmask;
         logic [2:0] samp; logic bias; logic [1:0] slot;
     } tag_t;
     logic [LAT+2:1] gv; tag_t g [1:LAT+2]; tag_t gl; logic glv;
@@ -136,9 +145,9 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
     // ---- a quad becomes ready again ----
     // plain: so that the next issue is 16 clocks after this one, when the result is in the registers.
     // kill, break: when run[] and alive[] hold the result. Loop start and end: at once, the state is written.
-    logic [15:0] wake; logic tx_wake, in_wake; logic [3:0] tx_wq;
+    logic [NQ-1:0] wake; logic tx_wake, in_wake; logic [QB-1:0] tx_wq;
     always_comb begin
-        wake = 16'd0;
+        wake = '0;
         if (is_v && !is_row && (is.kind == K_LOOP || is.kind == K_ENDLOOP)) wake[is_q] = 1'b1;
         if (gv[9] && !g[9].row && (g[9].kind == K_ALU || g[9].kind == K_SCL)) wake[g[9].q] = 1'b1;
         if (gv[10] && !g[10].row && (g[10].kind == K_KILL || g[10].kind == K_BRK)) wake[g[10].q] = 1'b1;
@@ -151,7 +160,7 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
     assign nz = {res[1][22:16] != 7'd0, res[0][22:16] != 7'd0} & gl.run;
     logic rrow, o_go;
     always_ff @(posedge clk) begin
-        ready <= (ready | wake) & ~((!ph && pv) ? 16'd1 << pq : 16'd0);
+        ready <= (ready | wake) & ~((!ph && pv) ? ONE << pq : '0);
         if (in_wake) begin first[tail] <= 1'b1; alive[tail] <= in_cov; slot[tail] <= in_slot; run[tail] <= 4'hF; end
         if (dec) first[q3] <= 1'b0;
         if (dec && d3.kind == K_ENDLOOP && !again) run[q3] <= 4'hF;
@@ -159,24 +168,24 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
             if (gl.kind == K_KILL) alive[gl.q][{gl.row, n[0]}] <= 1'b0;
             if (gl.kind == K_BRK)  run[gl.q][{gl.row, n[0]}] <= 1'b0;
         end
-        if (r) begin ready <= 16'd0; first <= 16'd0; end
+        if (r) begin ready <= '0; first <= '0; end
     end
 
-    // ---- texture requests, through a FIFO. 16 quads have at most 32 rows waiting ----
+    // ---- texture requests, through a FIFO. 32 quads have at most 64 rows waiting ----
     genvar n, k;
     tag_t gx; logic gxv; assign gx = g[LAT+2]; assign gxv = gv[LAT+2];
     wire tq_wr = glv && gl.kind == K_TEX;
-    sync_fifo #(.W(192 + 7), .DEPTH(32)) u_tq (.clk, .rst(r), .wr(tq_wr), .din({gl.row, gl.slot, gl.samp, gl.bias, res}),
+    sync_fifo #(.W(192 + 7), .DEPTH(2*NQ)) u_tq (.clk, .rst(r), .wr(tq_wr), .din({gl.row, gl.slot, gl.samp, gl.bias, res}),
         .pop(tq_v && tq_rdy), .dout({tq_row, tq_slot, tq_samp, tq_bias, tq_c}), .dvalid(tq_v), .count());
     // where the texels go
-    logic tt_v, tt_row, tx_pop, tr_hv; logic [3:0] tt_q, tt_dst, tt_mask; logic [1:0] tt_run;
-    sync_fifo #(.W(15), .DEPTH(32)) u_tt (.clk, .rst(r), .wr(tq_wr), .din({gl.row, gl.q, gl.dst, gl.wmask, gl.run}),
+    logic tt_v, tt_row, tx_pop, tr_hv; logic [QB-1:0] tt_q; logic [3:0] tt_dst, tt_mask; logic [1:0] tt_run;
+    sync_fifo #(.W(11+QB), .DEPTH(2*NQ)) u_tt (.clk, .rst(r), .wr(tq_wr), .din({gl.row, gl.q, gl.dst, gl.wmask, gl.run}),
         .pop(tx_pop),
         .dout({tt_row, tt_q, tt_dst, tt_mask, tt_run}), .dvalid(tt_v), .count());
     logic [1:0][95:0] tf, tr_h, tx_d;       // converted before the FIFO: the block's output is slow
-    sync_fifo #(.W(192), .DEPTH(32)) u_tr (.clk, .rst(r), .wr(tr_v), .din(tf), .pop(tx_pop),
+    sync_fifo #(.W(192), .DEPTH(2*NQ)) u_tr (.clk, .rst(r), .wr(tr_v), .din(tf), .pop(tx_pop),
         .dout(tr_h), .dvalid(tr_hv), .count());
-    logic tx_v, tx_row; logic [3:0] tx_q, tx_dst, tx_mask; logic [1:0] tx_run;
+    logic tx_v, tx_row; logic [QB-1:0] tx_q; logic [3:0] tx_dst, tx_mask; logic [1:0] tx_run;
     generate for (n = 0; n < 2; n = n + 1) begin : g_tf
         for (k = 0; k < 4; k = k + 1) begin : c
             u8_to_f24 u (.u(tr_rgba[n][8*k +: 8]), .f(tf[n][24*k +: 24]));
@@ -193,12 +202,14 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
     end
 
     // ---- register writes from outside: texels first, then inputs ----
-    assign in_rdy = !used[4] && ext_ready && !tx_v && !r;
+    wire   in_half = s_half[in_slot];
+    wire   in_skip = in_v && !in_half && tail[0] && !used[QB];
+    assign in_rdy = !used[QB] && (in_half || (!tail[0] && !(&used[QB-1:0]))) && ext_ready && !tx_v && !r;
     wire   in_go = in_v && in_rdy;
     assign in_wake = in_go && in_last;
     always_comb begin
-        if (tx_v) begin ext_we = tx_run; ext_a = {tx_q, tx_row, tx_dst}; ext_mask = tx_mask; ext_d = tx_d; end
-        else begin ext_we = {2{in_go}}; ext_a = {tail, in_row, in_reg}; ext_mask = 4'hF; ext_d = in_d; end
+        if (tx_v) begin ext_we = tx_run; ext_a = {tx_q[QB-1:1], tx_row, tx_dst}; ext_mask = tx_mask; ext_d = tx_d; end
+        else begin ext_we = {2{in_go}}; ext_a = {tail[QB-1:1], in_row, at8(in_reg, tail)}; ext_mask = 4'hF; ext_d = in_d; end
     end
 
     // ---- colours: to 8 bits, kept until the quad's turn ----
@@ -208,24 +219,32 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
             f24_to_u8 u (.clk, .f(res[n][24*k +: 24]), .u(c8[n][8*k +: 8]));
         end
     end endgenerate
-    (* ramstyle = "M10K, no_rw_check" *) logic [65:0] om [32];
+    (* ramstyle = "M10K, no_rw_check" *) logic [65:0] om [2*NQ];
     logic [65:0] oq1, oq2; logic ov1, ov2, or1, or2;
     wire o_wr = gxv && gx.kind == K_END;
     assign o_go = done[head];
     assign free = o_go && rrow;
+    wire   o_skip = skip[head];
+    logic [QB:0] take, give;
+    always_comb begin
+        take = in_wake ? (in_half ? 6'd1 : 6'd2) : in_skip ? 6'd1 : 6'd0;
+        give = free ? (wide[head] ? 6'd2 : 6'd1) : o_skip ? 6'd1 : 6'd0;
+    end
     always_ff @(posedge clk) begin
         if (o_wr) om[{gx.q, gx.row}] <= {alive[gx.q][{gx.row, 1'b1}], alive[gx.q][{gx.row, 1'b0}], c8};
         oq1 <= om[{head, rrow}]; oq2 <= oq1;
         ov1 <= o_go; ov2 <= ov1; or1 <= rrow; or2 <= or1;
         if (o_wr && gx.row) done[gx.q] <= 1'b1;
         if (o_go) rrow <= !rrow;
-        if (free) begin done[head] <= 1'b0; head <= head + 4'd1; end
-        if (in_wake) tail <= tail + 4'd1;
-        used <= used + {4'd0, in_wake} - {4'd0, free};
+        if (free) done[head] <= 1'b0;
+        if (o_skip) skip[head] <= 1'b0;
+        if (in_wake) wide[tail] <= !in_half;
+        if (in_skip) skip[tail] <= 1'b1;
+        head <= head + give[QB-1:0]; tail <= tail + take[QB-1:0]; used <= used + take - give;
         if (r) begin
-            done <= 16'd0; rrow <= 1'b0; head <= 4'd0; tail <= 4'd0; used <= 5'd0; ov1 <= 1'b0; ov2 <= 1'b0;
+            done <= '0; skip <= '0; rrow <= 1'b0; head <= '0; tail <= '0; used <= '0; ov1 <= 1'b0; ov2 <= 1'b0;
         end
     end
     assign out_v = ov2; assign out_row = or2; assign {out_alive, out_rgba} = oq2;
-    always_ff @(posedge clk) idle <= used == 5'd0 && !ov1 && !ov2;
+    always_ff @(posedge clk) idle <= used == '0 && !ov1 && !ov2;
 endmodule

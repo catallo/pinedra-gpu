@@ -220,7 +220,7 @@ module tile_renderer #(
         .m_pop(sh_v), .m_v(m_v), .m_slot(m_slot), .m_at(m_at), .m_cov(m_cov), .m_front(m_front), .m_z(m_z));
     sh_core u_core (
         .clk(clk), .rst(rst), .prog_we(prog_we), .prog_a(ld_a), .prog_d(prog_d), .uni_we(uni_we), .uni_a(ld_a[7:0]), .uni_d(uni_d),
-        .cfg_we(cfg_we), .cfg_slot(cur_slot), .cfg_pc({pb_bank, 8'd0}), .cfg_u({ub_bank, 6'd0}),
+        .cfg_we(cfg_we), .cfg_slot(cur_slot), .cfg_pc({pb_bank, 8'd0}), .cfg_u({ub_bank, 6'd0}), .cfg_half(regs2[1][24]),
         .in_v(in_v), .in_rdy(in_rdy), .in_row(in_row), .in_reg(in_reg), .in_d(in_d), .in_last(in_last), .in_cov(in_cov), .in_slot(in_slot),
         .tq_v(tq_v), .tq_rdy(tq_rdy), .tq_row(tq_row), .tq_slot(tq_slot), .tq_samp(tq_samp), .tq_bias(tq_bias), .tq_c(tq_c),
         .tr_v(tr_v), .tr_rgba(tr_rgba),

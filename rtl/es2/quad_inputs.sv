@@ -283,7 +283,7 @@ module quad_inputs (
         mw <= rm.v && rm.first && !rst;
         md <= {rm.slot, rm.y[3:0], rm.row, rm.x[3:0], rm.row ? rm.cov[3:2] : rm.cov[1:0], rm.front, zz[1], zz[0]};
     end
-    sync_fifo #(.W(63), .DEPTH(128)) u_m (.clk, .rst, .wr(mw), .din(md), .pop(m_pop), .dout({m_slot, m_at, m_cov, m_front, m_z}),
+    sync_fifo #(.W(63), .DEPTH(256)) u_m (.clk, .rst, .wr(mw), .din(md), .pop(m_pop), .dout({m_slot, m_at, m_cov, m_front, m_z}),
         .dvalid(m_v), .count());
 
     logic [7:0] u;

@@ -12,7 +12,7 @@ from pinedra.es2.core import ALU, BRK, END, ENDLOOP, KILL, LOOP, SCL, TEX, ins, 
 
 OUT = sys.argv[1]
 R = random.Random(int(sys.argv[2]))
-REGS = R.choice([2, 3, 5, 9, 16])
+REGS = 16  # of the program being made
 QUADS = 400
 
 
@@ -100,26 +100,29 @@ def write(name, digits, words):
 
 
 memory, slots, at = [ins(END)] * 1024, [], 0
+only_half = R.random() < 0.3
 for _ in range(4):
+    REGS = R.choice([2, 3, 5, 8] if only_half else [2, 3, 5, 8, 9, 16])
     p = program()
     at += R.randrange(0, 50)
     memory[at : at + len(p)] = p
-    slots.append((at, R.randrange(0, 192)))
+    half = REGS <= 8 and (only_half or R.random() < 0.8)  # the core may be told, and then a quad takes half the space
+    slots.append((at, R.randrange(0, 192), REGS, half))
     at += len(p)
 uniforms = [vector() for _ in range(256)]
 
 inputs, expected, steps = [], [], 0
 for _ in range(QUADS):
     slot, coverage = R.randrange(4), R.randrange(1, 16)
-    regs = [[vector() for _ in range(REGS)] for _ in range(4)]
-    writes = [(row, r) for r in range(REGS) for row in range(2)]
+    start, first, count, _ = slots[slot]
+    regs = [[vector() for _ in range(count)] for _ in range(4)]
+    writes = [(row, r) for r in range(count) for row in range(2)]
     R.shuffle(writes)
     for n, (row, r) in enumerate(writes):
         last = n == len(writes) - 1
         # the coverage counts with the last write only
         head = ((last << 2 | slot) << 4 | (coverage if last else R.randrange(16))) << 5 | row << 4 | r
         inputs.append(head << 192 | pack(regs[2 * row + 1][r]) << 96 | pack(regs[2 * row][r]))
-    start, first = slots[slot]
     covered = [coverage >> p & 1 for p in range(4)]
     alive, colours, n = core.quad(memory, start, uniforms, first, regs, covered, texture(slot), full=True)
     steps += n
@@ -130,7 +133,7 @@ for _ in range(QUADS):
 
 write("prog.hex", 19, map(core.encode, memory))
 write("uni.hex", 24, map(pack, uniforms))
-write("cfg.hex", 5, [start << 8 | first for start, first in slots])
+write("cfg.hex", 5, [half << 18 | start << 8 | first for start, first, _, half in slots])
 write("in.hex", 51, inputs)
 write("exp.hex", 17, expected)
 write("count.hex", 8, [len(inputs), len(expected), steps])
