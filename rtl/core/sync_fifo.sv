@@ -39,4 +39,10 @@ module sync_fifo #(
             count  <= count + (wr ? 1'b1 : 1'b0) - ((pop && dvalid) ? 1'b1 : 1'b0);
         end
     end
+
+`ifdef VERILATOR
+    // a word written while the memory is full takes the place of one that was not read yet
+    always_ff @(posedge clk)
+        if (!rst && wr && nmem == (A+1)'(DEPTH) && !rd) begin $display("sync_fifo: %m is full"); $fatal; end
+`endif
 endmodule

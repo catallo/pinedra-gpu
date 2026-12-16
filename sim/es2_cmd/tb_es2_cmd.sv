@@ -5,7 +5,8 @@
 //                      registers' reset values
 //   record reader      afterwards, a tile list with a clear record for each of these snapshots: the groups of words
 //                      that come out. They are taken slowly at first, so that the reader's FIFO fills up
-// The units behind the command processor are always ready here.
+// The ring comes in parts, and the memory is busy for long now and then. The units behind the command processor are
+// always ready here.
 `timescale 1ns/1ps
 module tb_es2_cmd;
     localparam logic [31:0] CTRL = 32'h3100_0000, RING = 32'h3000_0000, HEAP = 32'h3200_0000;
@@ -19,14 +20,16 @@ module tb_es2_cmd;
         logic [63:0] mem [logic [28:0]];
         logic m_rd, m_we, m_busy = 0, m_ready = 0; logic [28:0] m_addr; logic [7:0] m_bcnt, m_be;
         logic [63:0] m_din, m_dout = '0;
-        logic [28:0] wa, ra; int wn = 0, rn = 0, rwait = 0;
+        logic [28:0] wa, ra; int wn = 0, rn = 0, rwait = 0, hold = 0;
         logic f_rd, f_ready = 0; logic [28:0] f_addr; logic [7:0] f_bcnt; logic [63:0] f_dout = '0;
         logic [36:0] fq [$]; int fwait = 0;     // the record reader's reads: {length, address}; 12 clocks at least
         function automatic logic [63:0] rd(input logic [31:0] a);
             return mem.exists(a[31:3]) ? mem[a[31:3]] : 64'd0;
         endfunction
         always @(posedge clk) begin
-            m_busy <= $urandom_range(3) == 0; m_ready <= 1'b0;
+            // now and then the port is taken for long, as by the other units' bursts: the queue of writes fills up
+            if (hold > 0) hold--; else if ($urandom_range(150) == 0) hold = $urandom_range(400);
+            m_busy <= hold > 0 || $urandom_range(3) == 0; m_ready <= 1'b0;
             if (m_we && !m_busy) begin
                 logic [28:0] a; logic [63:0] x;
                 a = (wn == 0) ? m_addr : wa;
@@ -98,6 +101,23 @@ module tb_es2_cmd;
             end
             if (k == 400000) begin $display("ES2=%0d: the ring does not end", g); bad[g]++; end
         endtask
+        // the ring up to `words` in parts of a few packets, as a driver sends a frame before it is complete: the status words
+        // then follow right behind a state's snapshot
+        task automatic in_parts(input int words);
+            int at, left, k; at = 0; left = 1;
+            while (at < words) begin
+                case (ring[at][31:24])
+                    8'h01: at += 2;  8'h02, 8'h07: at += 4;  8'h05: at += 3;  8'h06: at += 9;  8'h08: at += g == 1 ? 2 : 1;  default: at += 1;
+                endcase
+                left--;
+                if (left == 0 && at < words) begin
+                    left = $urandom_range(12) + 1; k = 0;
+                    mem[29'((CTRL + 32'h30) >> 3)] = {32'd0, 12'd1, 20'(at)};
+                    while (rd(CTRL + 32'h38) != {32'd1, 12'd0, 20'(at)} && k < 400000) begin @(posedge clk); #1; k++; end
+                    if (k == 400000) begin $display("ES2=%0d: the ring does not go on at %0d", g, at); bad[g]++; end
+                end
+            end
+        endtask
         // ---- the record reader
         localparam int SW = g == 1 ? 57 : 24;   // words of a snapshot that it gives
         localparam int SL = g == 1 ? 64 : 32;   // words of a snapshot
@@ -148,9 +168,12 @@ module tb_es2_cmd;
             ring[nwords[g] + 2] = CTRL + 32'h1000; ring[nwords[g] + 3] = 32'hBAD;
             for (int i = 0; i < nwords[g] + 4; i += 2) mem[29'((RING >> 3) + (i >> 1))] = {ring[i + 1], ring[i]};
             repeat (2000) @(posedge clk); #1;
+            while (!u.armed) begin @(posedge clk); #1; end          // the first poll: a session that is there already is an old one
             expect64("the identity", CTRL + 32'h10, {32'd7, g == 1 ? "2SEP" : "RDNP"});
             mem[29'((CTRL + 32'h20) >> 3)] = {32'd8192, RING};
             mem[29'((CTRL + 32'h28) >> 3)] = {32'h0100_0000, HEAP};
+            repeat (40) @(posedge clk); #1;           // a poll that began before has not seen the ring's place: the tail comes after it
+            in_parts(nwords[g]);
             run_to(1, nwords[g], 32'h600D);
             expect64("the status word", CTRL + 32'h18, {30'd0, g == 0, 1'b0, 32'(npackets[g])});
             run_to(1, nwords[g] + 4, 32'hBAD);

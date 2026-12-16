@@ -573,7 +573,8 @@ module cmd_proc #(
             endcase
         end
         // ---------------------------------------------------------- state snapshot
-        S_SNAP: if (wq_count <= 7'd32 && wd_count < 5'd15) begin
+        // room for a burst: the count does not have the last five words of the burst before yet
+        S_SNAP: if (wq_count <= 7'd27 && wd_count < 5'd15) begin
             // ES2: two bursts, of words 0 to 31 and 32 to 63
             wd_wr <= 1'b1; wd_din <= {8'd32, 29'((bin_base >> 3) + (ES2 ? {12'd0, snap_idx, snap_hi, 5'd0} : {13'd0, snap_idx, 5'd0}))};
             sk <= RA'({snap_hi, 5'd0});
@@ -676,7 +677,7 @@ module cmd_proc #(
                 fq_n <= fq_n + 3'd1;
                 st <= S_RING;
             end
-        end else if (f_idle && s_idle && b_idle && !d_valid && !clr_valid) begin
+        end else if (f_idle && s_idle && b_idle && !d_valid && !clr_valid && wq_count <= 7'd56 && wd_count < 5'd14) begin
             push_word(p1, {p2, p2}, p1[2] ? 8'hF0 : 8'h0F);
             st <= S_RING;
         end
@@ -701,7 +702,9 @@ module cmd_proc #(
             frame_recs <= 1'b0;
             st <= S_POLL_RX;
         end
-        S_CAUGHT_UP: if (!rd_req && !rd_inflight && !m_rd) begin
+        // room for the three status words: they may come right behind a snapshot that still waits for the port, and
+        // would take the place of its words
+        S_CAUGHT_UP: if (!rd_req && !rd_inflight && !m_rd && wq_count <= 7'd56 && wd_count < 5'd12) begin
             push_word(CTRL + 32'h18, {30'd0, bad_op, b_overflow, packets}, 8'hFF);
             st <= S_STAT;
         end
