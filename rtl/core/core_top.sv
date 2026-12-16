@@ -32,6 +32,9 @@ module core_top #(
     // the core clock in MHz (fpga/own/pinedra_top.sv): 100, or 125 in the fast core (PND_CLK125). The scanout counts
     // CLK_MHZ / 25 clocks a 25 MHz period; 0x58 [63:48] says it to programs (0 at 100: as every core before)
     parameter int CLK_MHZ = 100,
+    // the OpenGL ES 2.0 profile (doc/SPEC_ES2.md §8), with its setup_unit and tile_renderer from the file list. The
+    // instance that sets it also sets VERSION, whose levels are the profile's own, and UCODE
+    parameter bit ES2 = 1'b0,
     parameter UCODE = "setup_ucode.hex"
 ) (
     input  logic        clk,
@@ -87,6 +90,8 @@ module core_top #(
     output logic        alive,               // a program is there (cmd_proc.sv): no popup
     output logic        shown                // a frame has finished since reset: black before it
 );
+    localparam int COMPS = ES2 ? 32 : 0;     // components of varyings in a vertex and a record at most
+    localparam int FW = ES2 ? 6 : 1;         // bits for a vertex format: their number, or the GL core's two formats
     localparam int N = 8;                    // 0 renderer, 1 command processor, 2 vertex fetch, 3 binner, 4 texture cache,
                                              // 5 scanout and input bridge, 6 tile write-out, 7 record reader
     logic [N-1:0] m_rd, m_we, m_busy, m_rdy;
@@ -282,6 +287,7 @@ module core_top #(
     logic [31:0] d_vbase, d_count, d_ibase;
     logic [2:0]  x_flags, x_cull;
     logic        x_fmt;
+    logic [5:0]  x_comps;
     logic [15:0] x_sx0, x_sy0, x_sx1, x_sy1, x_state;
     logic [31:0] x_pof, x_pou;
     logic [11:0] x_fbw, x_fbh;
@@ -294,12 +300,12 @@ module core_top #(
     logic [2:0]  clr_mask;
     logic [15:0] clr_state;
     cmd_proc #(.CTRL(CTRL), .VERSION(VERSION), .RELEASE({VER_MAJOR, VER_MINOR, VER_PATCH}),
-        .CLK_MHZ(CLK_MHZ == 100 ? 16'd0 : 16'(CLK_MHZ)), .POLL(POLL)) u_cp (
+        .CLK_MHZ(CLK_MHZ == 100 ? 16'd0 : 16'(CLK_MHZ)), .POLL(POLL), .ES2(ES2)) u_cp (
         .clk, .rst, .m_rd(m_rd[1]), .m_we(m_we[1]), .m_addr(m_addr[1]), .m_bcnt(m_bcnt[1]), .m_din(m_din[1]),
         .m_be(m_be[1]), .m_busy(m_busy[1]), .m_dout(dq_cp), .m_dout_ready(m_rdy[1]),
         .r_start, .r_desc, .r_done, .r_bad, .r_cycles(st_cyc),
         .d_valid, .d_ready, .d_vbase, .d_count, .d_ibase, .d_fmt,
-        .x_flags, .x_fmt, .x_sx0, .x_sy0, .x_sx1, .x_sy1, .x_cull, .x_pof, .x_pou, .x_fbw, .x_fbh, .x_state,
+        .x_flags, .x_fmt, .x_comps, .x_sx0, .x_sy0, .x_sx1, .x_sy1, .x_cull, .x_pof, .x_pou, .x_fbw, .x_fbh, .x_state,
         .f_idle, .s_idle, .b_idle, .bin_base, .bin_lines, .tiles_x, .tiles_y,
         .clr_valid, .clr_ready, .clr_x0, .clr_y0, .clr_x1, .clr_y1, .clr_mask, .clr_state,
         .fe_req, .fe_done, .table_base, .b_overflow, .b_ovf_clear, .st_stall, .st_underrun, .st_held,
@@ -351,19 +357,19 @@ module core_top #(
     logic [31:0] vw_data;
     assign m_we[2] = 1'b0; assign m_din[2] = 64'd0; assign m_be[2] = 8'd0;
     // ---- vertex fetch ----
-    vtx_fetch u_fetch (
-        .clk, .rst, .d_valid, .d_ready, .d_vbase, .d_count, .d_ibase, .d_fmt,
+    vtx_fetch #(.COMPS(COMPS)) u_fetch (
+        .clk, .rst, .d_valid, .d_ready, .d_vbase, .d_count, .d_ibase, .d_fmt(ES2 ? FW'(x_comps) : FW'(d_fmt)),
         .m_rd(m_rd[2]), .m_addr(m_addr[2]), .m_bcnt(m_bcnt[2]), .m_busy(m_busy[2]), .m_dout(dq_vtx),
         .m_dout_ready(m_rdy[2]), .vw_valid, .vw_ready, .vw_data, .idle(f_idle));
 
     // ---- triangle setup ----
     logic        rec_valid, rec_release, st_tri, st_disc;
     logic [1:0]  rec_slot;
-    logic [7:0]  rd_addr;
+    logic [FW == 1 ? 7 : 8:0] rd_addr;       // {slot, word}
     logic [63:0] rd_data;
     wire [2:0]  s_flags = x_flags;
     wire [15:0] s_state = x_state;
-    wire        c_fmt = x_fmt;
+    wire [FW-1:0] c_fmt = ES2 ? FW'(x_comps) : FW'(x_fmt);
     wire [2:0]  c_cull = x_cull;
     wire [15:0] c_sx0 = x_sx0, c_sy0 = x_sy0, c_sx1 = x_sx1, c_sy1 = x_sy1;
     wire [31:0] c_pof = x_pof, c_pou = x_pou;
@@ -377,7 +383,7 @@ module core_top #(
     // ---- binner ----
     logic [31:0] b_records, b_refs;
     assign m_rd[3] = 1'b0;
-    binner u_bin (
+    binner #(.COMPS(COMPS)) u_bin (
         .clk, .rst, .bin_base, .bin_lines, .tiles_x, .tiles_y,
         .rec_valid, .rec_slot, .rec_release, .rd_addr, .rd_data,
         .clr_valid, .clr_ready, .clr_x0, .clr_y0, .clr_x1, .clr_y1, .clr_mask, .clr_state,

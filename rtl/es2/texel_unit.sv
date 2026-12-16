@@ -51,6 +51,8 @@ module texel_unit #(
     (* ramstyle = "MLAB, no_rw_check" *) logic [15:0] cf_l [32];     // level bias
     (* ramstyle = "MLAB, no_rw_check" *) logic [24:0] cf_s [32];     // {sides in here, sides}
     (* ramstyle = "MLAB, no_rw_check" *) logic [24:0] cf_t [32];
+    // cube has a reset only so that Quartus keeps it in registers. As a memory it took the output register of sh_core's
+    // request FIFO for its address, and that FIFO (199 bits by 32) was then built from registers
     logic [31:0] cube;
     wire  [49:0] dw0 = {d_w[0][31:6], d_w[0][55:32]};
     wire  [24:0] dw2 = {d_w[2][31], d_w[2][11:0], d_w[2][27:16]};
@@ -58,6 +60,7 @@ module texel_unit #(
         if (d_we[0]) begin cf_a[d_at[0]] <= dw0; cf_b[d_at[0]] <= dw0; cf_c[d_at[0]] <= dw0; end
         if (d_we[1]) cf_l[d_at[1]] <= d_w[1][47:32];
         if (d_we[2]) begin cf_s[d_at[2]] <= dw2; cf_t[d_at[2]] <= dw2; cube[d_at[2]] <= d_w[2][30]; end
+        if (rst) cube <= 32'd0;
     end
     function automatic size_t sides(input logic [24:0] s, input logic [3:0] lw, input logic [3:0] lh);
         size_t r;
@@ -133,7 +136,7 @@ module texel_unit #(
     end
     texel_lod u_lod (.clk, .valid_in(l_v), .u0(lu[0]), .v0(lv[0]), .u1(lu[1]), .v1(lv[1]), .u2(lu[2]), .v2(lv[2]), .bias(l_bias),
         .valid_out(lam_v), .lambda(lam));
-    sync_fifo #(.W(16), .DEPTH(RQ), .RAMSTYLE("MLAB")) u_lf (.clk, .rst, .wr(lam_v), .din(lam), .pop(lf_pop), .dout(lf), .dvalid(lf_v),
+    sync_fifo #(.W(16), .DEPTH(RQ), .RAMSTYLE("MLAB, no_rw_check")) u_lf (.clk, .rst, .wr(lam_v), .din(lam), .pop(lf_pop), .dout(lf), .dvalid(lf_v),
         .count());
 
     // ------------------------------------------------------------------ the levels of a row's pixels
@@ -156,7 +159,7 @@ module texel_unit #(
         texel_level u (.clk, .lambda(e_lam), .bias(e_bias[n]), .min_filter(e_m.min), .mag_filter(e_m.mag), .max_level(e_m.top),
             .l0(e_l[n].l0), .l1(e_l[n].l1), .f(e_l[n].f), .linear(e_l[n].lin));
     end endgenerate
-    sync_fifo #(.W(34), .DEPTH(RQ), .RAMSTYLE("MLAB")) u_lq (.clk, .rst, .wr(ev[3]), .din({e_l[1], e_l[0]}), .pop(rq_pop),
+    sync_fifo #(.W(34), .DEPTH(RQ), .RAMSTYLE("MLAB, no_rw_check")) u_lq (.clk, .rst, .wr(ev[3]), .din({e_l[1], e_l[0]}), .pop(rq_pop),
         .dout({s_l[1], s_l[0]}), .dvalid(lq_v), .count());
 
     // ------------------------------------------------------------------ passes

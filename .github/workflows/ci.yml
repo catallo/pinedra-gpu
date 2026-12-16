@@ -76,6 +76,7 @@ jobs:
           - "own_ar"
           - "es2_lane es2_scalar es2_core es2_cmd es2_varying es2_texel es2_request es2_setup es2_tex es2_pixel"
           - "es2_tile"
+          - "es2_top"
     steps:
       - uses: actions/checkout@v5
       - name: The benches

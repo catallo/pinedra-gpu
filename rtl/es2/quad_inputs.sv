@@ -112,7 +112,7 @@ module quad_inputs (
     quad_t qi, q; logic q_wr, q_pop, qv; logic [$clog2(QD):0] q_n;
     assign qi = {cq, q_x[11:1], q_y[11:1], q_cov, q_done};
     assign q_wr = q_v && !q_stall && (q_cov != 4'd0 || q_done);
-    sync_fifo #(.W($bits(quad_t)), .DEPTH(QD), .RAMSTYLE("MLAB")) u_q (.clk, .rst, .wr(q_wr), .din(qi), .pop(q_pop), .dout(q), .dvalid(qv), .count(q_n));
+    sync_fifo #(.W($bits(quad_t)), .DEPTH(QD), .RAMSTYLE("MLAB, no_rw_check")) u_q (.clk, .rst, .wr(q_wr), .din(qi), .pop(q_pop), .dout(q), .dvalid(qv), .count(q_n));
     always_ff @(posedge clk) begin
         q_stall <= rst || q_n >= ($clog2(QD) + 1)'(QD - 3);
         if (q_v && !q_stall && q_done) cq <= cq + 2'd1;

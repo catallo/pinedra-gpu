@@ -226,14 +226,17 @@ are 0, without the sign extension of the GL core. Where a varying begins says `V
   has 2,040 tiles.) The driver draws a larger one in pieces: the same packets for each piece, with the
   vertices, the scissor and the addresses moved. `WINDOW` tells the program where the piece lies.
 
-## 8. Identity, build and files (draft)
+## 8. Identity, build and files (built)
 
 The tag and the macro are agreed with Pinedra's author (2026-12-15).
 
 - **Identity:** control word 0x10 `[31:0]` is **"PES2"** in place of "PNDR". Each driver so refuses the other
   core. `[63:32]`, the level, starts at 1 for the profile. The version at 0x58 is as in the GL core.
 - **Macro:** **`PND_ES2`**, in the way of `PND_CLK125`. The project's file list chooses the modules, and the
-  macro only the instances that differ in name or ports.
+  macro only the instances that differ in name or ports. That is one: `core_top` in `fpga/own/pinedra_top.sv`, with
+  `ES2` = 1, `VERSION` = 1 and the name of the setup program. With the macro in `Pinedra.qsf`, as
+  `MACROS="PND_ES2"` of `tools/probe/own_sweep.sh` puts it there, `fpga/own/build.sh` takes the file list
+  `files_es2.qip` and makes the two tables below.
 - **Files:**
 
 | Path | Contents |
@@ -242,11 +245,12 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 | `model/pinedra/es2/` | the model; what is the same as in the GL core is imported from `model/pinedra/` |
 | `tests/test_es2_*.py`, `tests/es2_helpers.py` | the model's tests; `test_es2_gl_core.py` compares it with the GL core's model |
 | `rtl/es2/` | the shader core: `sh_core` (scheduler), `sh_alu` (registers and arithmetic), `f24_lane`, `sh_scalar`, `sh_conv`; `varying_div`, the quotient of §4; `tex_request`, from a `TEX` to coordinates, with the faces of cube maps; `texel_coord`, `texel_lod`, `texel_level`, `texel_addr`, the coordinates, levels and addresses of §5; `texel_unit`, all of §5 with these, two pixels a clock; `setup_unit`, `setup_prog`, the planes of §4; `quad_inputs` with `plane_prep` and `plane_eval`, from planes to the shader core's input registers; `sh_banks`, what the banks of §3.3 hold; `pixel_lane`, §6; `tile_renderer`, one frame from the bin heap to the framebuffer |
-| `sim/es2_*` | benches of the above, and `sim/es2_cmd` and `sim/es2_setup` for shared modules as the profile sets them |
+| `sim/es2_*` | benches of the above, and `sim/es2_cmd` and `sim/es2_setup` for shared modules as the profile sets them; `sim/es2_top`, the whole core from the command ring to the framebuffer |
 
 - The profile's modules use these shared files so far: `sync_fifo`, `delay_ram`, `rec_fetch` (`rtl/core/`), `recip27`,
   `recip_table` (`rtl/interp/`), `f32_mul`, `f32_add` (`rtl/setup/`), `quad_coverage` (`rtl/raster/`),
   `depth_copy` (`rtl/tile/`), `tex_cache`, `tex_decode`, `bilinear` and `lerp8x2` (`rtl/texture/`).
+- `rtl/core/core_top.sv` is shared, with `ES2` = 1. It sets the parameters below.
 - **Shared modules** that differ for the profile have a parameter for what differs. With its default they are the GL
   core's. No shared file of the GL core's model has changed.
   - `rtl/core/cmd_proc.sv`, `ES2` = 1: it writes the tag above, and the address of `SET_DEPTH` and the bits of §7 into
@@ -284,10 +288,8 @@ warning. The model used there is a C version that is compared with this one.
 ## 10. Size and speed (informative)
 
 - The shader core alone, in a harness like `rtl/probe/fmax`: 6,641 ALMs, 79 memory blocks, 133 to 137 MHz.
-- In the GL core, with these taken out: the second pixel lane, the second pixel and second path of the texture
-  unit, the texture environment, fog, alpha test, logic operations and 2x sampling: 30,604 to 30,692 ALMs (73 %), 64 DSP blocks, 381 memory blocks. Three seeds meet 100 MHz in all
-  corners, the closest by 0.035 ns. **That build measures size and timing only; it does not draw.** About 25
-  memory blocks of the tile memory are missing from it, and so is most of what is marked "model" above.
+- The whole core in Pinedra's own framework, Quartus 17.0.2: 34,908 to 35,106 ALMs (84 %), 98 DSP blocks, 482 memory
+  blocks. Seeds 4, 5 and 6 meet 100 MHz in all corners, the closest by 0.004 ns.
 - The core starts one instruction for a quad every two clocks. A program of one texture read and one
   multiplication takes 8 clocks a quad in simulation, with texels 60 clocks after their request.
 - Setup takes 109 clocks for a triangle without varyings and 11 for each component; with polygon offset 75 more. The
@@ -297,8 +299,8 @@ warning. The model used there is a C version that is compared with this one.
 
 ## 11. Not built yet
 
-In RTL the way from the command ring to the records in the bin heap exists, and the way from there to the framebuffer.
-Missing is the profile's core top.
+Sections 1 to 8 are in RTL. On a MiSTer the core has run random scenes (`tools/core/run_es2.py`), with the memory equal
+to the model's in every word. The driver of §9 has not used the core yet: it ran with the model only.
 
 ## 12. Decisions log
 

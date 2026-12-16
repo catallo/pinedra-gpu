@@ -19,6 +19,7 @@ module tile_renderer #(
     parameter bit EZ = 1'b1                 // early depth rejection
 ) (
     input  logic        clk,
+    input  logic        clk_2x,             // not used: the GL core's renderer has it for its cache at 125 MHz
     input  logic        rst,
     input  logic        start,
     input  logic [31:0] desc_addr,          // byte address of the frame descriptor
@@ -441,6 +442,7 @@ module tile_renderer #(
     // load / resolve / clear counters
     logic [5:0]  row;
     logic        issued;                     // command of the current step issued
+    logic        ld_v; logic [3:0] ld_k; logic [63:0] ld_q;     // a beat of ld_dout, its number in the row
     logic        ld_c, ld_z, ld_zn;          // the load takes the colour; is at the depth; takes the depth
     // resolved tile: a FIFO in RAM between the resolve and the write engine (a whole tile fits)
     logic        rb_wr, rb_v, rb_pop;
@@ -509,6 +511,7 @@ module tile_renderer #(
         if (bk_wait != 3'd0) bk_wait <= bk_wait - 3'd1;
         if (prog_we || uni_we) ld_a <= ld_a + 10'd1;
         dir_we[0] <= 1'b0; dir_we[1] <= 1'b0;
+        ld_v <= rx_beat; ld_k <= rx_k[3:0]; ld_q <= ld_dout;
         z_off <= depth_base - fb_base; zrow_base <= tile_row_base + z_off;      // both settle long before their use
         if (state != S_IDLE) stat_cycles <= stat_cycles + 32'd1;
         stat_pixels <= stat_pixels + 32'(fifo_pop[0] && !fifo_dout[0][PW-1]) + 32'(fifo_pop[1] && !fifo_dout[1][PW-1]);
@@ -650,16 +653,16 @@ module tile_renderer #(
                     issued <= 1'b1;
                 end
             end else begin
-                if (rx_beat) begin
+                if (ld_v) begin                // a beat, a clock later
                     for (int i = 0; i < 2; i++) begin
                         logic [31:0] c;            // (Verilator 5.032 loses a write with the call inside the ?:)
-                        c = fb_to_rgba(ld_dout[32*i +: 32]);
+                        c = fb_to_rgba(ld_q[32*i +: 32]);
                         dir_we[i]    <= 1'b1;
                         dir_color[i] <= ld_z ? 32'd0 : c;
-                        dir_zs[i]    <= ld_z ? ld_dout[32*i +: 32] : 32'h00FF_FFFF;
+                        dir_zs[i]    <= ld_z ? ld_q[32*i +: 32] : 32'h00FF_FFFF;
                     end
                     dir_keep <= ld_z && ld_c;
-                    dir_waddr <= {cur_buf, row[4:0], rx_k[3:0]};
+                    dir_waddr <= {cur_buf, row[4:0], ld_k};
                 end
                 if (!rx_busy && !rx_beat) begin
                     row <= row + 6'd1; issued <= 1'b0;

@@ -11,6 +11,7 @@ module tb_es2_tile;
     logic [28:0] ddr_addr, rf_addr, wo_addr; logic [7:0] ddr_burstcnt, ddr_be, rf_bcnt, wo_bcnt, wo_be;
     logic tm_rd, tm_busy, tm_dout_ready; logic [28:0] tm_addr; logic [7:0] tm_bcnt;
     logic [63:0] ddr_din, wo_din, q;
+    logic clk_2x; assign clk_2x = 1'b0;
     tile_renderer dut (.*, .ddr_dout(q), .sq_dout(q), .ld_dout(q), .tm_dout(q));
 
     logic m_rd, m_we, m_busy = 1, m_rdy = 0; logic [28:0] m_addr; logic [7:0] m_bcnt, m_be; logic [63:0] m_din;

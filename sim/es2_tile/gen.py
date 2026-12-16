@@ -108,32 +108,24 @@ class Shader:
         self.size = len(self.prog) - 1 | slots << 10 | kills * KILLS
 
 
-def random_frame(seed):
-    r = random.Random(seed)
-    w, h = r.randrange(1, 170), r.randrange(1, 130)
-    small = r.random() < 0.3
-    if small:
-        w, h = r.randrange(1, 50), r.randrange(1, 40)
-    s = Scene(w, h)
-    s.gpu = Capture(s.mem)
-    for y in range(h):
-        s.mem.write(FB + y * align(w * 4, 64), r.randbytes(4 * w))
-        s.mem.write(ZB + y * align(w * 4, 64), r.randbytes(4 * w))
-    # none shares a line with another: the cache keeps a line in the order of its texture's format
-    textures, at = [], TB
+def random_textures(r, s):
+    """Twelve textures, and one for each unit. None shares a line with another: the cache keeps a line in the order of its
+    texture's format"""
+    out, at = [], TB
     for _ in range(12):
         d, size = random_texture(r, at, DESC - at, 8)
         s.mem.write(at, r.randbytes(size))
-        textures.append(d)
+        out.append(d)
         at += size
     for unit in range(8):
-        s.cw.bind_texture(unit, r.choice(textures))
-    shaders = [Shader(r, s, small) for _ in range(r.choice([1, 2, 3, 6, 9]))]
+        s.cw.bind_texture(unit, r.choice(out))
+    return out
+
+
+def random_draws(r, s, w, h, shaders, textures, count):
+    """`count` draws with their states, and clears between them"""
     sh = shaders[0]
-    if r.random() < 0.6:
-        s.cw.set_reg(S.DEPTH, 0x1F)
-        s.clear([r.randrange(256) for _ in range(4)], r.choice([0xFFFFFF, r.getrandbits(24)]), r.randrange(256))
-    for _ in range(r.choice([1, 3, 8, 20])):
+    for _ in range(count):
         if r.random() < 0.6:
             sh = r.choice(shaders)
         if r.random() < 0.3:
@@ -168,6 +160,25 @@ def random_frame(seed):
         sizes = [r.randrange(1, 5) for _ in range(r.randrange(low, 9) if r.random() < 0.3 else min(8, low))]
         s.cw.set_reg(S.SHADER_SIZE, sh.size | coord * COORD | face * FACE)
         s.draw(vertices(r, w, h, r.choice([1, 2, 6]), sizes), sizes)
+
+
+def random_frame(seed):
+    r = random.Random(seed)
+    w, h = r.randrange(1, 170), r.randrange(1, 130)
+    small = r.random() < 0.3
+    if small:
+        w, h = r.randrange(1, 50), r.randrange(1, 40)
+    s = Scene(w, h)
+    s.gpu = Capture(s.mem)
+    for y in range(h):
+        s.mem.write(FB + y * align(w * 4, 64), r.randbytes(4 * w))
+        s.mem.write(ZB + y * align(w * 4, 64), r.randbytes(4 * w))
+    textures = random_textures(r, s)
+    shaders = [Shader(r, s, small) for _ in range(r.choice([1, 2, 3, 6, 9]))]
+    if r.random() < 0.6:
+        s.cw.set_reg(S.DEPTH, 0x1F)
+        s.clear([r.randrange(256) for _ in range(4)], r.choice([0xFFFFFF, r.getrandbits(24)]), r.randrange(256))
+    random_draws(r, s, w, h, shaders, textures, r.choice([1, 3, 8, 20]))
     s.end(DISCARD * r.randrange(2) | KEEP_DEPTH * r.randrange(2) | LOAD_DEPTH * r.randrange(2))
     return s
 

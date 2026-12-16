@@ -12,6 +12,7 @@ greybox_tmp/
 fpga/own/*.log
 fpga/own/cfgstr.mif
 fpga/own/yc_sin.mif
+fpga/own/*.hex
 fpga/probe/build_*/
 fpga/probe/results/
 fpga/probe/cfgstr.mif

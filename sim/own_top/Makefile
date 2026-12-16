@@ -6,8 +6,9 @@ FW    = $(OWN)/pinedra_top.sv $(OWN)/hps_ports.sv $(OWN)/main_link.sv $(OWN)/ctl
         $(OWN)/snd_out.sv $(OWN)/vid_mode.sv $(OWN)/vid_geom.sv $(OWN)/vid_fetch.sv $(OWN)/vid_scale.sv $(OWN)/vid_mask.sv \
         $(OWN)/vid_meter.sv $(OWN)/sync_comp.sv $(OWN)/yc_enc.sv $(OWN)/dv_out.sv $(OWN)/analog_out.sv \
         $(OWN)/board_io.sv
-# the core's files, as this framework's fpga/own/files.qip lists them
-CORE  = $(addprefix $(ROOT)/,$(shell grep 'SYSTEMVERILOG_FILE \.\./\.\./rtl' $(OWN)/files.qip | sed 's/.*FILE \.\.\/\.\.\///'))
+# the core's files, as this framework's fpga/own/files.qip lists them; QIP=files_es2.qip: the OpenGL ES 2.0 profile's
+QIP  ?= files.qip
+CORE  = $(addprefix $(ROOT)/,$(shell grep 'SYSTEMVERILOG_FILE \.\./\.\./rtl' $(OWN)/$(QIP) | sed 's/.*FILE \.\.\/\.\.\///'))
 OBJ   = obj_dir
 WARN  = -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-WIDTHTRUNC -Wno-WIDTHEXPAND -Wno-BLKSEQ -Wno-INITIALDLY \
         -Wno-UNUSEDPARAM -Wno-SYNCASYNCNET -Wno-PINCONNECTEMPTY -Wno-MULTIDRIVEN -Wno-TIMESCALEMOD
@@ -36,7 +37,7 @@ $(OBJ)/Vtb_own_top: $(FW) stubs.sv core_stub.sv tb_own_top.sv $(WAS)/stamp
 	$(VERILATOR) --binary --timing -O3 -Wall -Wno-fatal $(WARN) -Wno-REALCVT --top-module tb_own_top -Mdir $(OBJ) $(FW) $(OLD) stubs.sv core_stub.sv tb_own_top.sv
 # the top level read with the real core: every port there, every width right
 lint:
-	$(VERILATOR) --lint-only --timing -Wall -Wno-fatal $(WARN) -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-UNSIGNED -Wno-CMPCONST -Wno-ALWCOMBORDER -Wno-LATCH -Wno-VARHIDDEN -Wno-GENUNNAMED -Wno-IMPLICIT -Wno-UNDRIVEN --top-module pinedra_top $(FW) stubs.sv $(CORE)
+	$(VERILATOR) --lint-only --timing -Wall -Wno-fatal $(WARN) -Wno-UNOPTFLAT -Wno-CASEINCOMPLETE -Wno-UNSIGNED -Wno-CMPCONST -Wno-ALWCOMBORDER -Wno-LATCH -Wno-VARHIDDEN -Wno-GENUNNAMED -Wno-IMPLICIT -Wno-UNDRIVEN --top-module pinedra_top $(if $(findstring es2,$(QIP)),+define+PND_ES2) $(FW) stubs.sv $(CORE)
 clean:
 	rm -rf $(OBJ) cfgstr.hex yc_sin.hex
 .PHONY: run lint clean

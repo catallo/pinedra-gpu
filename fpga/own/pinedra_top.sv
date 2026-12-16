@@ -304,7 +304,13 @@ module pinedra_top #(
         vsync_analog <= opt[6];
     end
     /* verilator lint_off PINCONNECTEMPTY */
-    core_top #(.CLK_MHZ(CLK_MHZ)) u_core (.clk, .clk_2x, .rst(core_rst),
+    // PND_ES2: the OpenGL ES 2.0 profile (doc/SPEC_ES2.md §8), with the files of files_es2.qip
+`ifdef PND_ES2
+    core_top #(.CLK_MHZ(CLK_MHZ), .ES2(1'b1), .VERSION(32'd1), .UCODE("setup_prog.hex")) u_core (
+`else
+    core_top #(.CLK_MHZ(CLK_MHZ)) u_core (
+`endif
+        .clk, .clk_2x, .rst(core_rst),
         .ddr_rd(c_rd), .ddr_we(c_we), .ddr_addr(c_addr), .ddr_burstcnt(c_bcnt), .ddr_din(c_din), .ddr_be(c_be),
         .ddr_busy(c_busy), .ddr_dout(c_dout), .ddr_dout_ready(c_dout_ready),
         .fb_base, .fb_w, .fb_h, .fb_stride, .rendering, .hdmi_vbl(vbl),

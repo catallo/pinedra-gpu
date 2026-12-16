@@ -151,7 +151,13 @@ keep_compile() {
 case "${1:-asm}" in
     syn|fit|asm)
         python3 ../mkconfstr.py ../confstr/pinedra.txt cfgstr.mif > /dev/null
-        python3 mk_yc_sin.py yc_sin.mif ;;
+        python3 mk_yc_sin.py yc_sin.mif
+        # with the macro PND_ES2 in Pinedra.qsf, the OpenGL ES 2.0 profile: its files and tables (doc/SPEC_ES2.md §8)
+        if grep -q '^set_global.*VERILOG_MACRO "PND_ES2=1"' ${PROJECT}.qsf; then
+            sed -i 's/QIP_FILE files.qip/QIP_FILE files_es2.qip/' ${PROJECT}.qsf
+            python3 ../../rtl/es2/setup_prog.py . > /dev/null
+            PYTHONPATH=../../model python3 -c "from pinedra.es2.scalar import write_table; write_table('sh_scalar.hex')"
+        fi ;;
 esac
 
 case "${1:-asm}" in

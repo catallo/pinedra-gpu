@@ -1,0 +1,70 @@
+// The profile's whole core: commands in the ring, memory with random waits behind the one DDR port, the scanout reading
+// beside the rendering. After the last fence the memory must be the model's, in every word.
+module tb_es2_top;
+    logic clk = 0, clk_2x = 1, rst = 1; always #5 clk = ~clk; always #2.5 clk_2x = ~clk_2x;
+    localparam logic [31:0] CTRL = 32'h3100_0000, RING = 32'h3180_0000, HEAP = 32'h3400_0000;
+    localparam int MW = 20;                     // the scene's memory: 2^20 words of 8 bytes; the rest is sparse
+    logic [63:0] low [1 << MW], want [1 << MW], high [logic [28:0]]; logic [87:0] img [1 << MW]; logic [31:0] ring [1 << 18];
+
+    logic ddr_rd, ddr_we, ddr_busy = 1, ddr_dout_ready = 0; logic [28:0] ddr_addr; logic [7:0] ddr_burstcnt, ddr_be; logic [63:0] ddr_din, ddr_dout;
+    core_top #(.CTRL(CTRL), .VERSION(32'd1), .POLL(64), .ES2(1'b1), .UCODE("setup_prog.hex")) dut (.clk, .clk_2x, .rst,
+        .ddr_rd, .ddr_we, .ddr_addr, .ddr_burstcnt, .ddr_din, .ddr_be, .ddr_busy, .ddr_dout, .ddr_dout_ready,
+        .fb_base(), .fb_w(), .fb_h(), .fb_stride(), .rendering(), .hdmi_vbl(1'b0), .hdmi_wait(), .hdmi_waits(1'b0), .vid_31k(1'b1), .vid_50hz(1'b0),
+        .vid_lines(2'd0), .vsync_analog(1'b0), .vid_r(), .vid_g(), .vid_b(), .vid_hs(), .vid_vs(), .vid_de(), .vid_f1(), .vid_15k(), .vid_pe(),
+        .vid_retimed(), .ps2_key('0), .ps2_mouse('0), .ps2_mouse_ext('0), .joy('0), .joy_l('0), .joy_r('0), .pad_ev('0), .status('0),
+        .osd_hide(), .pic_fill(), .opt_set(), .opt_new(), .alive(), .shown());
+
+    // the core forces every address into the top half of the memory; the model's start at 0
+    function automatic logic [63:0] rd(input logic [28:0] a);
+        return a[25:MW] == 0 ? low[a[MW-1:0]] : high.exists(a) ? high[a] : 64'd0;
+    endfunction
+    int BUSY = 25, seed = 1, bad = 0; longint t = 0;
+    logic [28:0] ra [$]; longint rt [$]; int wl = 0; logic [28:0] wa;
+    always @(posedge clk) begin
+        t <= t + 1; ddr_busy <= $urandom_range(99) < BUSY; ddr_dout_ready <= 0;
+        if (!rst && !ddr_busy && ddr_we) begin
+            logic [28:0] a; logic [63:0] w;
+            a = wl == 0 ? ddr_addr : wa; w = rd(a);
+            for (int b = 0; b < 8; b++) if (ddr_be[b]) w[8*b +: 8] = ddr_din[8*b +: 8];
+            if (a[25:MW] == 0) low[a[MW-1:0]] = w; else high[a] = w;
+            wl <= wl == 0 ? int'(ddr_burstcnt) - 1 : wl - 1; wa <= a + 29'd1;
+        end
+        if (!rst && !ddr_busy && ddr_rd) for (int i = 0; i < int'(ddr_burstcnt); i++) begin ra.push_back(ddr_addr + 29'(i)); rt.push_back(t + 14); end
+        if (ra.size() != 0 && rt[0] <= t && $urandom_range(99) >= BUSY / 4) begin
+            ddr_dout_ready <= 1; ddr_dout <= rd(ra[0]); void'(ra.pop_front()); void'(rt.pop_front());
+        end
+    end
+    function automatic logic [28:0] at(input logic [31:0] a);
+        return {3'b001, a[28:3]};
+    endfunction
+
+    initial begin
+        int fd, n, words, frames;
+        void'($value$plusargs("busy=%d", BUSY)); void'($value$plusargs("seed=%d", seed)); void'($urandom(seed));
+        fd = $fopen("info.txt", "r"); void'($fscanf(fd, "%d %d", words, frames)); $fclose(fd);
+        for (int i = 0; i < 1 << MW; i++) begin low[i] = 0; img[i] = '1; end
+        $readmemh("mem.hex", img); $readmemh("ring.hex", ring, 0, words - 1);
+        for (int i = 0; i < 1 << MW && !(&img[i]); i++) low[img[i][64 +: MW]] = img[i][63:0];
+        want = low;
+        for (int i = 0; i < 1 << MW; i++) img[i] = '1;
+        $readmemh("want.hex", img);
+        for (int i = 0; i < 1 << MW && !(&img[i]); i++) want[img[i][64 +: MW]] = img[i][63:0];
+        for (int i = 0; i < words; i += 2) high[at(RING + 32'(4 * i))] = {ring[i + 1], ring[i]};
+        repeat (8) @(posedge clk); #1; rst = 0;
+        repeat (2000) @(posedge clk); #1;
+        if (high[at(CTRL + 32'h10)] !== {32'd1, "2SEP"}) begin $display("the identity is %h", high[at(CTRL + 32'h10)]); bad++; end
+        high[at(CTRL + 32'h20)] = {32'd262144, RING};
+        high[at(CTRL + 32'h28)] = {32'h0200_0000, HEAP};
+        repeat (1000) @(posedge clk); #1;       // a poll in between must not find the epoch with an older ring
+        high[at(CTRL + 32'h30)] = {32'd0, 12'd1, 20'(words)};
+        for (n = 0; n < 100000000 && rd(at(CTRL + 32'h1000)) != 64'h600D; n++) @(posedge clk);
+        if (n == 100000000) begin $display("no end: command processor in state %0d at word %0d of %0d, renderer in state %0d", dut.u_cp.st, dut.u_cp.head, words, dut.u_render.state); bad++; end
+        repeat (200) @(posedge clk);
+        for (int i = 0; i < 1 << MW; i++) if (low[i] !== want[i]) begin
+            if (bad < 8) $display("word %h: want %h got %h", i, want[i], low[i]);
+            bad++;
+        end
+        $display("top: %0d command words, %0d frames, %0d clocks, %0d wrong", words, frames, n, bad);
+        if (bad != 0) $fatal; $finish;
+    end
+endmodule

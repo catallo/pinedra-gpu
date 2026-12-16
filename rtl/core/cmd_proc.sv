@@ -243,12 +243,16 @@ module cmd_proc #(
 
     // ES2: the components of the varyings of a DRAW, from VARYING_SIZE and their number
     logic [15:0] r_vsize;
+    logic [4:0]  nc_half [2];
     logic [5:0]  ncomp;
     always_ff @(posedge clk) begin
-        logic [5:0] c;
-        c = 6'd0;
-        for (int i = 0; i < 8; i++) if (4'(i) < fa[3:0]) c = c + 6'd1 + 6'(r_vsize[2*i +: 2]);
-        ncomp <= ES2 ? c : 6'd0;
+        for (int h = 0; h < 2; h++) begin        // four varyings a half; a DRAW's words take longer than both steps
+            logic [4:0] c;
+            c = 5'd0;
+            for (int i = 4 * h; i < 4 * h + 4; i++) if (4'(i) < fa[3:0]) c = c + 5'd1 + 5'(r_vsize[2*i +: 2]);
+            nc_half[h] <= ES2 ? c : 5'd0;
+        end
+        ncomp <= 6'(nc_half[0]) + 6'(nc_half[1]);
     end
     // shadows the processor needs
     logic [31:0] r_smin, r_smax, r_cull, r_pof, r_pou, r_fbcfg;
