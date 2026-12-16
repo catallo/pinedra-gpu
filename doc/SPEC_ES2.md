@@ -189,7 +189,7 @@ are 0, without the sign extension of the GL core. Where a varying begins says `V
   format it was read for. A texture's base is 64-aligned (SPEC §8.1), so this only asks that nothing else follows in a
   texture's last line.
 
-## 6. After the program (model)
+## 6. After the program (built)
 
 - `BLEND` (0x09) is as in SPEC §7.3, for colour **and** alpha.
 
@@ -201,10 +201,10 @@ are 0, without the sign extension of the GL core. Where a varying begins says `V
 
 - `STENCIL_FUNC` and `STENCIL_OP` are for front faces only. The stored value is the first operand, as in SPEC
   §9.10.3. A clear uses the front faces' write mask.
-- Early depth rejection follows SPEC §9.10.8. `KILL` takes the part of the alpha test there: with it, depth and
+- Early depth rejection follows SPEC §9.10.8, with the stencil state of the triangle's own side. `KILL` takes the part of the alpha test there: with it, depth and
   stencil are written after the program.
 
-## 7. Render targets (model)
+## 7. Render targets (built)
 
 - A change of the target ends the frame with `OFFSCREEN` (SPEC §4.3, D25).
 - **New packet:**
@@ -218,6 +218,8 @@ are 0, without the sign extension of the GL core. Where a varying begins says `V
 - **New bits of `FRAME_END` field A:** bit 2 `KEEP_DEPTH` stores the tiles' depth and stencil at the end of the
   frame; bit 3 `LOAD_DEPTH` starts them with the stored values. The GL core loses both at the end of a frame,
   but GLES2 keeps them for a target that is drawn to again.
+- The colour of a tile is loaded and stored first, then its depth and stencil. A clear of the whole tile saves a load
+  if it writes everything that the load would bring.
 - Only touched tiles are stored. So the memory needs a first value from a clear of the whole target, or from
   the driver.
 - A target has at most 2,048 tiles, the length of the binner's list, and sides of at most 2,048. (1920 x 1080
@@ -239,16 +241,16 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 | `doc/SPEC_ES2.md` | this document |
 | `model/pinedra/es2/` | the model; what is the same as in the GL core is imported from `model/pinedra/` |
 | `tests/test_es2_*.py`, `tests/es2_helpers.py` | the model's tests; `test_es2_gl_core.py` compares it with the GL core's model |
-| `rtl/es2/` | the shader core: `sh_core` (scheduler), `sh_alu` (registers and arithmetic), `f24_lane`, `sh_scalar`, `sh_conv`; `varying_div`, the quotient of §4; `tex_request`, from a `TEX` to coordinates, with the faces of cube maps; `texel_coord`, `texel_lod`, `texel_level`, `texel_addr`, the coordinates, levels and addresses of §5; `texel_unit`, all of §5 with these, two pixels a clock; `setup_unit`, `setup_prog`, the planes of §4; `quad_inputs` with `plane_prep` and `plane_eval`, from planes to the shader core's input registers; `sh_banks`, what the banks of §3.3 hold; `tile_renderer`, one frame from the bin heap to the framebuffer |
+| `rtl/es2/` | the shader core: `sh_core` (scheduler), `sh_alu` (registers and arithmetic), `f24_lane`, `sh_scalar`, `sh_conv`; `varying_div`, the quotient of §4; `tex_request`, from a `TEX` to coordinates, with the faces of cube maps; `texel_coord`, `texel_lod`, `texel_level`, `texel_addr`, the coordinates, levels and addresses of §5; `texel_unit`, all of §5 with these, two pixels a clock; `setup_unit`, `setup_prog`, the planes of §4; `quad_inputs` with `plane_prep` and `plane_eval`, from planes to the shader core's input registers; `sh_banks`, what the banks of §3.3 hold; `pixel_lane`, §6; `tile_renderer`, one frame from the bin heap to the framebuffer |
 | `sim/es2_*` | benches of the above, and `sim/es2_cmd` and `sim/es2_setup` for shared modules as the profile sets them |
 
 - The profile's modules use these shared files so far: `sync_fifo`, `delay_ram`, `rec_fetch` (`rtl/core/`), `recip27`,
   `recip_table` (`rtl/interp/`), `f32_mul`, `f32_add` (`rtl/setup/`), `quad_coverage` (`rtl/raster/`),
-  `tile_pixel_lane` and `depth_copy` (`rtl/tile/`), `tex_cache`, `tex_decode`, `bilinear` and `lerp8x2` (`rtl/texture/`).
+  `depth_copy` (`rtl/tile/`), `tex_cache`, `tex_decode`, `bilinear` and `lerp8x2` (`rtl/texture/`).
 - **Shared modules** that differ for the profile have a parameter for what differs. With its default they are the GL
   core's. No shared file of the GL core's model has changed.
-  - `rtl/core/cmd_proc.sv`, `ES2` = 1: it writes the tag above and knows the length of `SET_DEPTH`, but does not use
-    the address yet. It keeps registers 0x40 to 0x47 and writes them into words 24 to 27 of the state snapshot
+  - `rtl/core/cmd_proc.sv`, `ES2` = 1: it writes the tag above, and the address of `SET_DEPTH` and the bits of §7 into
+    the frame descriptor (`CORE.md` §1). It keeps registers 0x40 to 0x47 and writes them into words 24 to 27 of the state snapshot
     (`CORE.md` §4), which are 0 in the GL core. Words 0 to 23 are the same in both. A write to any other register
     number from 0x20 has no effect. A snapshot has 64 words here: texture units 2 to 7 are words 32 to 55, the rest
     is 0. The space for snapshots is the same, so a frame has at most 2,048. For a `DRAW` it adds up the components
@@ -261,7 +263,8 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 - **Chosen by the file list:** `rtl/es2/setup_unit.sv` in place of `rtl/setup/setup_unit.sv`; the module has the same
   name. Its planes come from `setup_prog`, with a program for any number of components, in place of `setup_fp`.
   `rtl/es2/tile_renderer.sv` in place of `rtl/core/tile_renderer.sv`, likewise. Its sequencer, tile buffers, clears,
-  early depth rejection, resolve and write engine have the text of the GL core's, so that the two can be compared.
+  early depth rejection, resolve and write engine have the text of the GL core's as far as possible, so that the two can
+  be compared. `pixel_lane` stands where the GL core has `tile_pixel_lane`.
 - `sh_scalar` reads its table from `sh_scalar.hex`, which the model writes, and `setup_prog` its program from
   `setup_prog.hex`, which `rtl/es2/setup_prog.py` writes. Neither is in Git.
 
@@ -295,7 +298,7 @@ warning. The model used there is a C version that is compared with this one.
 ## 11. Not built yet
 
 In RTL the way from the command ring to the records in the bin heap exists, and the way from there to the framebuffer.
-Missing are §6, §7 and the profile's core top.
+Missing is the profile's core top.
 
 ## 12. Decisions log
 

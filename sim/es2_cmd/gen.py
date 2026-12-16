@@ -1,7 +1,8 @@
 """Command rings for tb_es2_cmd.sv: gen.py SEED
 
 For each core (gl, es2): NAME.hex, a ring of 32-bit words; NAME_draws.hex, the draws that must come out of it, with
-the index of their state snapshot and the state that setup takes; NAME_state.hex, the snapshots of the last frame,
+the index of their state snapshot and the state that setup takes; NAME_desc.hex, what each frame's descriptor must
+say of the target (words 1 and 2, the depth's address); NAME_state.hex, the snapshots of the last frame,
 of 32 words or, for es2, 64, and one of the reset state. info.txt has for each core the number of words, packets, draws and snapshots.
 The last draw and snapshot are those of a second session, which the bench writes: one draw without any state."""
 import os
@@ -60,11 +61,13 @@ class State:
 
 def ring(es2):
     w, draws, snaps, s, dirty = CommandWriter(), [], [], State(es2), True
+    descs, depth = [], 0
     w.set_fb(0x20000000, 64, 64, 256)
     for n in range(700):
         k = R.randrange(10)
         if k < 2:
-            w.words += [header(OP_SET_DEPTH, R.randrange(256), R.randrange(65536)), depth_address(es2)]
+            depth = depth_address(es2)
+            w.words += [header(OP_SET_DEPTH, R.randrange(256), R.randrange(65536)), depth]
         elif k < 5:
             r, v = register(), R.getrandbits(32)
             w.set_reg(r, v)
@@ -87,7 +90,10 @@ def ring(es2):
             w.bind_texture(unit, Words(words))
             s.words[at : at + 8], dirty = words, True
         elif R.random() < 0.3 and n < 400:
-            w.frame_end()
+            flags = R.randrange(16)
+            w.frame_end(flags)
+            flags = (flags & 3) << 1 | (flags >> 2) << 3 if es2 else (flags & 3) << 1
+            descs.append((depth if es2 else 0, flags, 256, 64 << 16 | 64, 0x20000000))
             snaps, dirty = [], True
         else:
             w.nop()
@@ -97,7 +103,7 @@ def ring(es2):
         op = w.words[i] >> 24
         i += PACKET_WORDS[op]
         n += 1 if es2 or op != OP_SET_DEPTH else 2
-    return w.words, n, draws, snaps
+    return w.words, n, draws, snaps, descs
 
 
 def write(name, lines):
@@ -107,10 +113,11 @@ def write(name, lines):
 
 with open("info.txt", "w") as info:
     for name in ("gl", "es2"):
-        words, packets, draws, snaps = ring(name == "es2")
+        words, packets, draws, snaps, descs = ring(name == "es2")
         fresh = State(name == "es2").words
         draws.append([1, 2, 3, 8 << 16 if name == "es2" else 0] + [fresh[x] for x in SETUP])
         write(name + ".hex", ([x] for x in words))
         write(name + "_draws.hex", draws)
+        write(name + "_desc.hex", descs)
         write(name + "_state.hex", ((s[i + 1], s[i]) for s in snaps + [fresh] for i in range(0, len(s), 2)))
-        info.write("%d %d %d %d\n" % (len(words), packets, len(draws), len(snaps)))
+        info.write("%d %d %d %d %d\n" % (len(words), packets, len(draws), len(snaps), len(descs)))

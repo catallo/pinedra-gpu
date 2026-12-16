@@ -306,6 +306,8 @@ module cmd_proc #(
     logic        dirty, frame_recs, msaa;
     logic        fe_discard;                 // FRAME_END A bit 0: the frame's tiles start with color 0
     logic        fe_offscreen;               // FRAME_END A bit 1: the frame is not shown (a render target)
+    logic        fe_keep, fe_load;           // ES2: FRAME_END A bits 2 and 3, depth and stencil stored and loaded
+    logic [31:0] depth_base;                 // ES2: their address, from SET_DEPTH
     logic [31:0] frame_no;
     logic [RA-1:0] sk;                       // snapshot word
     logic        snap_hi;                    // ES2: the snapshot's second half
@@ -471,6 +473,7 @@ module cmd_proc #(
                 heap_base <= pw[5][31:0]; bin_base <= pw[5][31:0]; bin_size <= pw[5][63:32]; heap <= 1'b0;
                 tail <= pw[6][19:0]; head <= 20'd0; rptr <= 20'd0; rd_settle <= 2'd3;
                 fb_base <= 32'd0; fb_w <= 12'd0; fb_h <= 12'd0; fb_stride <= 32'd0;
+                if (ES2) depth_base <= 32'd0;
                 snap_idx <= 16'd0; dirty <= 1'b1; frame_recs <= 1'b0;
                 sk <= '0;
                 session <= 1'b1;
@@ -554,9 +557,11 @@ module cmd_proc #(
                 8'h03: st <= S_CLEAR_WAIT;           // CLEAR
                 8'h04: begin                         // FRAME_END
                     fe_discard <= fa[0]; fe_offscreen <= fa[1];
+                    if (ES2) begin fe_keep <= fa[2]; fe_load <= fa[3]; end
                     st <= S_FE_WAIT;
                 end
                 8'h05: st <= S_FENCE_WAIT;           // FENCE
+                8'h08: if (ES2) depth_base <= p1;    // SET_DEPTH
                 8'h07: begin                         // SET_FB
                     fb_base <= p1; fb_w <= p2[11:0]; fb_h <= p2[27:16]; fb_stride <= p3;
                 end
@@ -641,9 +646,9 @@ module cmd_proc #(
             case (sk[2:0])
                 3'd0: w = {frame_no, 32'h4652_4D50};
                 3'd1: w = {4'd0, fb_h, 4'd0, fb_w, fb_base};
-                3'd2: w = {29'd0, fe_offscreen, fe_discard, msaa, fb_stride};
+                3'd2: w = {27'd0, ES2 && fe_load, ES2 && fe_keep, fe_offscreen, fe_discard, msaa, fb_stride};
                 3'd3: w = {9'd0, tiles_y, 9'd0, tiles_x, table_base};
-                3'd4: w = {32'd0, bin_base};
+                3'd4: w = {ES2 ? depth_base : 32'd0, bin_base};
                 default: w = 64'd0;
             endcase
             wq_wr <= 1'b1; wq_din <= {8'hFF, w};

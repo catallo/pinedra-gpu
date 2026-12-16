@@ -8,9 +8,9 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tests"))
-from es2_helpers import FB, TB, Scene, align, core, random_texture  # noqa: E402
+from es2_helpers import FB, TB, ZB, Scene, align, core, random_texture  # noqa: E402
 from pinedra.es2 import state as S  # noqa: E402
-from pinedra.es2.gpu import DISCARD, Gpu  # noqa: E402
+from pinedra.es2.gpu import DISCARD, KEEP_DEPTH, LOAD_DEPTH, Gpu  # noqa: E402
 from pinedra.es2.host import pack_program, pack_uniforms  # noqa: E402
 from pinedra.es2.hwimage import build_image  # noqa: E402
 
@@ -23,7 +23,7 @@ class Capture(Gpu):
     """Writes the binned frame into the memory before it renders it"""
 
     def frame_end(self, flags):
-        build_image(self.bins, self.fb, HEAP, DESC, FENCE, 0x600DF00D, bool(flags & DISCARD)).to_memory(self.mem)
+        build_image(self.bins, self.fb, HEAP, DESC, FENCE, 0x600DF00D, flags).to_memory(self.mem)
         self.before = bytes(self.mem.data)
         self.records = sum(len(b) for b in self.bins.values())
         Gpu.frame_end(self, flags)
@@ -118,6 +118,7 @@ def random_frame(seed):
     s.gpu = Capture(s.mem)
     for y in range(h):
         s.mem.write(FB + y * align(w * 4, 64), r.randbytes(4 * w))
+        s.mem.write(ZB + y * align(w * 4, 64), r.randbytes(4 * w))
     # none shares a line with another: the cache keeps a line in the order of its texture's format
     textures, at = [], TB
     for _ in range(12):
@@ -143,11 +144,13 @@ def random_frame(seed):
         if r.random() < 0.8:
             s.cw.set_reg(S.DEPTH, r.choice([0, 1 | 1 << 1 | 16, 1 | 3 << 1 | 16, 1 | 3 << 1, r.randrange(32)]))
             s.cw.set_reg(S.BLEND, S.blend_word(r.randrange(15), r.randrange(15), r.randrange(3)) if r.random() < 0.4 else 0)
+            s.cw.set_reg(S.BLEND_ALPHA, S.blend_word(r.randrange(15), r.randrange(15), r.randrange(3)) if r.random() < 0.4 else 0)
             s.cw.set_reg(S.BLEND_COLOR, r.getrandbits(32))
             s.cw.set_reg(S.COLOR_MASK, 15 if r.random() < 0.7 else r.randrange(16))
-            f, o = (r.getrandbits(32) | 1, r.getrandbits(9)) if r.random() < 0.3 else (0, 0)
-            for reg, v in ((S.STENCIL_FUNC, f), (S.STENCIL_FUNC_BACK, f), (S.STENCIL_OP, o), (S.STENCIL_OP_BACK, o)):
-                s.cw.set_reg(reg, v)
+            for func, op in (S.STENCIL_FUNC, S.STENCIL_OP), (S.STENCIL_FUNC_BACK, S.STENCIL_OP_BACK):
+                on = r.random() < 0.3
+                s.cw.set_reg(func, r.getrandbits(32) | 1 if on else r.getrandbits(32) & ~1 if r.random() < 0.5 else 0)
+                s.cw.set_reg(op, r.choice([0, 7, r.randrange(8)]) << 6 | r.choice([0, r.getrandbits(6)]))
             s.cw.set_reg(S.CULL, r.randrange(8) if r.random() < 0.3 else 0)
             x, y = r.randrange(w), r.randrange(h)
             box = (x, y, r.randrange(x, w + 20), r.randrange(y, h + 20)) if r.random() < 0.2 else (0, 0, w, h)
@@ -165,7 +168,7 @@ def random_frame(seed):
         sizes = [r.randrange(1, 5) for _ in range(r.randrange(low, 9) if r.random() < 0.3 else min(8, low))]
         s.cw.set_reg(S.SHADER_SIZE, sh.size | coord * COORD | face * FACE)
         s.draw(vertices(r, w, h, r.choice([1, 2, 6]), sizes), sizes)
-    s.end(DISCARD if r.random() < 0.5 else 0)
+    s.end(DISCARD * r.randrange(2) | KEEP_DEPTH * r.randrange(2) | LOAD_DEPTH * r.randrange(2))
     return s
 
 
@@ -251,8 +254,9 @@ if __name__ == "__main__":
             if word(before, a):
                 f.write("%06x%016x\n" % (a >> 3, word(before, a)))
     with open("want.hex", "w") as f:
-        for a in range(FB, FB + g.fb.stride * g.fb.height, 8):
-            f.write("%06x%016x\n" % (a >> 3, word(after, a)))
+        for base in (FB, ZB):
+            for a in range(base, base + g.fb.stride * g.fb.height, 8):
+                f.write("%06x%016x\n" % (a >> 3, word(after, a)))
         f.write("%06x%016x\n" % (FENCE >> 3, 0x600DF00D))
     with open("info.txt", "w") as f:
         f.write("%x %x %d %d %d %d %d\n" % (DESC, FB, g.fb.width, g.fb.height, g.fb.stride, g.records, g.stats["pixels"]))

@@ -11,7 +11,7 @@ module tb_es2_cmd;
     localparam logic [31:0] CTRL = 32'h3100_0000, RING = 32'h3000_0000, HEAP = 32'h3200_0000;
     logic clk = 0; always #5 clk = ~clk;
     logic rst = 1;
-    int nwords [2], npackets [2], ndraws [2], nsnaps [2], bad [2];
+    int nwords [2], npackets [2], ndraws [2], nsnaps [2], ndescs [2], bad [2];
     logic [1:0] finished;
 
     generate for (genvar g = 0; g < 2; g = g + 1) begin : c
@@ -55,7 +55,7 @@ module tb_es2_cmd;
         always @(posedge clk) begin d_ready <= $urandom_range(2) == 0; fe_done <= fe_req; frame <= {frame[4:0], r_start}; end
         cmd_proc #(.CTRL(CTRL), .VERSION(32'd7), .POLL(64), .POLL_BUSY(64), .ES2(g == 1)) u (.clk, .rst,
             .m_rd, .m_we, .m_addr, .m_bcnt, .m_din, .m_be, .m_busy, .m_dout, .m_dout_ready(m_ready),
-            .r_start, .r_desc(), .r_done(frame[5]), .r_bad(1'b0), .r_cycles(32'd0),
+            .r_start, .r_desc, .r_done(frame[5]), .r_bad(1'b0), .r_cycles(32'd0),
             .d_valid, .d_ready, .d_vbase, .d_count, .d_ibase, .d_fmt,
             .x_flags(), .x_fmt, .x_comps, .x_sx0, .x_sy0, .x_sx1, .x_sy1, .x_cull, .x_pof, .x_pou, .x_fbw(), .x_fbh(),
             .x_state, .f_idle(1'b1), .s_idle(1'b1), .b_idle(1'b1), .bin_base, .bin_lines(), .tiles_x(), .tiles_y(),
@@ -63,6 +63,19 @@ module tb_es2_cmd;
             .fe_req, .fe_done, .table_base(32'd0), .b_overflow(1'b0), .b_ovf_clear(), .st_stall(32'd0), .st_underrun(16'd0),
             .st_held(16'd0), .frame_fb(), .fb_hold(1'b0), .fb_waited(), .in_order(), .alive(), .analog_h(), .analog_v(),
             .analog_mix(), .analog_set(), .wait_max(), .osd_hide(), .hold_v(), .hold_m(), .scan_cfg(), .frame_busy());
+
+        // ---- the frames' descriptors: the target, the flags (bit 0, two samples, is not compared) and the depth's address
+        logic [31:0] r_desc; logic [159:0] descs [0:511]; int nf = 0;
+        always @(posedge clk) if (r_start) begin
+            logic [159:0] h; logic [63:0] w2;
+            w2 = rd(r_desc + 32'd16); w2[32] = 1'b0;
+            h = {32'(rd(r_desc + 32'd32) >> 32), w2, rd(r_desc + 32'd8)};
+            if (nf >= ndescs[g] || h !== descs[nf]) begin
+                if (bad[g] < 5) $display("ES2=%0d: descriptor %0d is %h, not %h", g, nf, h, descs[nf]);
+                bad[g]++;
+            end
+            nf++;
+        end
 
         // ---- the draws, against the ring's
         logic [31:0] ring [0:8191]; logic [8:0][31:0] draws [0:1023], d; int nd = 0;
@@ -128,6 +141,7 @@ module tb_es2_cmd;
             wait (!rst);
             $readmemh(g == 1 ? "es2.hex" : "gl.hex", ring, 0, nwords[g] - 1);
             $readmemh(g == 1 ? "es2_draws.hex" : "gl_draws.hex", draws, 0, ndraws[g] - 1);
+            $readmemh(g == 1 ? "es2_desc.hex" : "gl_desc.hex", descs, 0, ndescs[g] - 1);
             $readmemh(g == 1 ? "es2_state.hex" : "gl_state.hex", snaps, 0, SL * nsnaps[g] + SL - 1);
             // after the ring: an opcode that neither core knows, and a fence
             ring[nwords[g]] = 32'h0900_0000; ring[nwords[g] + 1] = 32'h0500_0000;
@@ -153,6 +167,7 @@ module tb_es2_cmd;
             run_to(2, 7, 32'h5E55);
             for (int i = 0; i < SL; i++) expect64($sformatf("word %0d of a new session's snapshot", i), HEAP + 32'(8 * i), snaps[SL * nsnaps[g] + i]);
             if (nd != ndraws[g]) begin $display("ES2=%0d: %0d draws of %0d", g, nd, ndraws[g]); bad[g]++; end
+            if (nf != ndescs[g]) begin $display("ES2=%0d: %0d frames of %0d", g, nf, ndescs[g]); bad[g]++; end
             finished[g] = 1'b1;
         end
     end endgenerate
@@ -160,8 +175,8 @@ module tb_es2_cmd;
     initial begin
         int fd, n;
         fd = $fopen("info.txt", "r"); n = 0;
-        for (int g = 0; g < 2; g++) n += $fscanf(fd, "%d %d %d %d", nwords[g], npackets[g], ndraws[g], nsnaps[g]);
-        if (n != 8) $fatal(1, "info.txt");
+        for (int g = 0; g < 2; g++) n += $fscanf(fd, "%d %d %d %d %d", nwords[g], npackets[g], ndraws[g], nsnaps[g], ndescs[g]);
+        if (n != 10) $fatal(1, "info.txt");
         repeat (10) @(posedge clk); #1; rst = 0;
         wait (&finished);
         $display("cmd: %0d and %0d packets, %0d and %0d snapshots, %0d wrong", npackets[0], npackets[1], nsnaps[0], nsnaps[1], bad[0] + bad[1]);

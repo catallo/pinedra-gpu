@@ -28,10 +28,12 @@ aligned.
 | 2 | [32] | multisample: 1 = two samples per pixel (four until SPEC D29) |
 | 2 | [33] | discard: tiles start with color 0, no load (SPEC §4.3, `FRAME_END` A bit 0) |
 | 2 | [34] | off-screen: the finished frame is not handed to the screens (SPEC §4.3, `FRAME_END` A bit 1; `core_top.sv`) |
+| 2 | [35], [36] | with the parameter `ES2`: depth and stencil are stored, are loaded (`SPEC_ES2.md` §7); else 0 |
 | 3 | [31:0] | tile table base (byte address, 64-aligned) |
 | 3 | [47:32] | tiles in x |
 | 3 | [63:48] | tiles in y |
 | 4 | [31:0] | state table base (byte address, 64-aligned) |
+| 4 | [63:32] | with the parameter `ES2`: base of depth and stencil (byte address, 64-aligned); else 0 |
 | 5 | [31:0] | fence address (byte address, 4-aligned); 0 = none |
 | 5 | [63:32] | fence value, written when the frame is complete |
 | 6–7 | | reserved, 0 |

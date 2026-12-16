@@ -3,6 +3,7 @@
 import struct
 
 from ..hwimage import MAGIC, TILE, Image, _align
+from .commands import DISCARD, KEEP_DEPTH, LOAD_DEPTH
 
 KIND_TRIANGLE, KIND_CLEAR = 0, 1
 M48 = (1 << 48) - 1
@@ -34,7 +35,7 @@ def state_words(state):
     return [a | b << 32 for a, b in zip(w[::2], w[1::2])]
 
 
-def build_image(bins, fb, heap, desc, fence=0, fence_value=0, discard=False):
+def build_image(bins, fb, heap, desc, fence=0, fence_value=0, flags=0):
     """The binned frame `bins` (Gpu.bins before the frame ends) as an Image: tables, records and lists from `heap` on,
     the frame descriptor at `desc`"""
     img = Image()
@@ -72,9 +73,9 @@ def build_image(bins, fb, heap, desc, fence=0, fence_value=0, discard=False):
         [
             MAGIC,
             fb.base | fb.width << 32 | fb.height << 48,
-            fb.stride | discard << 33,
+            fb.stride | bool(flags & DISCARD) << 33 | bool(flags & KEEP_DEPTH) << 35 | bool(flags & LOAD_DEPTH) << 36,
             table | tx << 32 | ty << 48,
-            base,
+            base | fb.depth_base << 32,
             fence | fence_value << 32,
             0,
             0,
