@@ -99,7 +99,7 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
 - A component of a register that the program reads but that nothing has written is undefined: it holds what an earlier
   quad left there. The model gives 0. The components that a varying lacks are written (§4).
 
-### 3.3 Programs and uniforms in memory (model)
+### 3.3 Programs and uniforms in memory (built)
 
 - An instruction is 16 bytes, of which the low 73 bits are used. A uniform slot is 16 bytes: four 32-bit words
   with an f24 in the low 24 bits of each.
@@ -114,7 +114,8 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
   a primitive needs and does not already have. Programs and uniforms must not change in memory before the
   frame's fence, as textures must not (SPEC §4.4).
 - Programs and uniforms have four banks each, of 256 instructions and 64 slots. A longer one takes two banks or
-  all four. The bank that was not used for the longest time is replaced first.
+  all four. The bank that was not used for the longest time is replaced first. The renderer knows what a bank holds by
+  address and length, and forgets it at a frame's start.
 
 ## 4. Vertices and varyings (built)
 
@@ -235,7 +236,7 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 | `doc/SPEC_ES2.md` | this document |
 | `model/pinedra/es2/` | the model; what is the same as in the GL core is imported from `model/pinedra/` |
 | `tests/test_es2_*.py`, `tests/es2_helpers.py` | the model's tests; `test_es2_gl_core.py` compares it with the GL core's model |
-| `rtl/es2/` | the shader core: `sh_core` (scheduler), `sh_alu` (registers and arithmetic), `f24_lane`, `sh_scalar`, `sh_conv`; `varying_div`, the quotient of §4; `tex_request`, from a `TEX` to coordinates, with the faces of cube maps; `texel_coord`, `texel_lod`, `texel_level`, `texel_addr`, the coordinates, levels and addresses of §5; `setup_unit`, `setup_prog`, the planes of §4; `quad_inputs` with `plane_prep` and `plane_eval`, from planes to the shader core's input registers; `tile_renderer`, one frame from the bin heap to the framebuffer |
+| `rtl/es2/` | the shader core: `sh_core` (scheduler), `sh_alu` (registers and arithmetic), `f24_lane`, `sh_scalar`, `sh_conv`; `varying_div`, the quotient of §4; `tex_request`, from a `TEX` to coordinates, with the faces of cube maps; `texel_coord`, `texel_lod`, `texel_level`, `texel_addr`, the coordinates, levels and addresses of §5; `setup_unit`, `setup_prog`, the planes of §4; `quad_inputs` with `plane_prep` and `plane_eval`, from planes to the shader core's input registers; `sh_banks`, what the banks of §3.3 hold; `tile_renderer`, one frame from the bin heap to the framebuffer |
 | `sim/es2_*` | benches of the above, and `sim/es2_cmd` and `sim/es2_setup` for shared modules as the profile sets them |
 
 - The profile's modules use these shared files so far: `sync_fifo`, `delay_ram`, `rec_fetch` (`rtl/core/`), `recip27`,
@@ -289,9 +290,8 @@ warning. The model used there is a C version that is compared with this one.
 ## 11. Not built yet
 
 In RTL the way from the command ring to the records in the bin heap exists, and the way from there to the framebuffer
-for programs without textures. The renderer's program and uniforms still come in through ports, not from memory. The
-texel coordinates, cube map faces, levels and addresses of §5 exist too, but nothing uses them yet. Missing are
-loading programs and uniforms from memory, the rest of §5, everything in §6 and §7, and the profile's core top.
+for programs without textures. The texel coordinates, cube map faces, levels and addresses of §5 exist too, but nothing
+uses them yet. Missing are the rest of §5, everything in §6 and §7, and the profile's core top.
 
 ## 12. Decisions log
 

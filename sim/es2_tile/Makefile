@@ -2,7 +2,7 @@ VERILATOR ?= verilator
 R    = ../../rtl
 # the packages of sh_alu.sv first
 RTL  = $(addprefix $(R)/es2/, sh_alu.sv sh_core.sv sh_conv.sv sh_scalar.sv f24_lane.sv varying_div.sv plane_prep.sv plane_eval.sv \
-         quad_inputs.sv tile_renderer.sv) \
+         quad_inputs.sv sh_banks.sv tile_renderer.sv) \
        $(addprefix $(R)/core/, rec_fetch.sv sync_fifo.sv delay_ram.sv ddr_arb.sv) $(R)/raster/quad_coverage.sv \
        $(R)/interp/recip_table.sv $(R)/interp/recip27.sv $(R)/tile/tile_pixel_lane.sv $(R)/tile/depth_copy.sv
 TB   = tb_es2_tile.sv

@@ -9,8 +9,10 @@
 // shader core gives the quads out in the order they went in, so pixels stay in submission order.
 // One sample a pixel: the descriptor's bit for two has no effect.
 //
-// Not here yet: programs and uniforms from memory (they come in through ports; a program starts at instruction 0, its
-// uniforms at slot 0), textures, and SPEC_ES2 §6 and §7.
+// Programs and uniforms (SPEC_ES2 §3.3) are loaded when the first triangle of a state comes and sh_banks.sv does not know
+// them, through the sequencer's own port to the memory. They wait until no quad uses the banks they go to.
+//
+// Not here yet: textures, and SPEC_ES2 §6 and §7.
 
 module tile_renderer #(
     parameter bit EZ = 1'b1                 // early depth rejection
@@ -35,14 +37,6 @@ module tile_renderer #(
     input  logic [63:0] sq_dout,            // frame descriptor
     input  logic [63:0] ld_dout,            // tile load
     input  logic        ddr_dout_ready,
-
-    // the shader core's program and uniforms, until they come from memory
-    input  logic        prog_we,
-    input  logic [9:0]  prog_a,
-    input  logic [72:0] prog_d,
-    input  logic        uni_we,
-    input  logic [7:0]  uni_a,
-    input  logic [95:0] uni_d,
 
     // record reader (a second master): tile table, lists and records ahead of the sequencer
     output logic        rf_rd,
@@ -188,6 +182,11 @@ module tile_renderer #(
 
     // ---- the shader core's inputs, the core, and the pixels behind it ----
     logic        room, in_v, in_rdy, in_row, in_last, m_v, m_front, sh_v, sh_row, sh_idle;
+    logic        prog_we, uni_we, cfg_we;    // a program or uniforms on their way into the core
+    logic [9:0]  ld_a;
+    logic [63:0] ld_lo;                      // the first of an instruction's or a uniform slot's two words
+    logic [72:0] prog_d;
+    logic [95:0] uni_d;
     logic [1:0]  is_px, in_slot, m_cov, sh_alive;
     logic [2:0]  is_slot, m_slot;
     logic [3:0]  in_reg, in_cov;
@@ -208,8 +207,8 @@ module tile_renderer #(
         .in_v(in_v), .in_rdy(in_rdy), .in_row(in_row), .in_last(in_last), .in_reg(in_reg), .in_cov(in_cov), .in_slot(in_slot), .in_d(in_d),
         .m_pop(sh_v), .m_v(m_v), .m_slot(m_slot), .m_at(m_at), .m_cov(m_cov), .m_front(m_front), .m_z(m_z));
     sh_core u_core (
-        .clk(clk), .rst(rst), .prog_we(prog_we), .prog_a(prog_a), .prog_d(prog_d), .uni_we(uni_we), .uni_a(uni_a), .uni_d(uni_d),
-        .cfg_we(st_wr), .cfg_slot(nsl), .cfg_pc(10'd0), .cfg_u(8'd0),
+        .clk(clk), .rst(rst), .prog_we(prog_we), .prog_a(ld_a), .prog_d(prog_d), .uni_we(uni_we), .uni_a(ld_a[7:0]), .uni_d(uni_d),
+        .cfg_we(cfg_we), .cfg_slot(cur_slot), .cfg_pc({pb_bank, 8'd0}), .cfg_u({ub_bank, 6'd0}),
         .in_v(in_v), .in_rdy(in_rdy), .in_row(in_row), .in_reg(in_reg), .in_d(in_d), .in_last(in_last), .in_cov(in_cov), .in_slot(in_slot),
         .tq_v(), .tq_rdy(1'b1), .tq_row(), .tq_slot(), .tq_samp(), .tq_bias(), .tq_c(), .tr_v(1'b0), .tr_rgba(64'd0),
         .out_v(sh_v), .out_row(sh_row), .out_alive(sh_alive), .out_rgba(sh_rgba), .idle(sh_idle));
@@ -227,6 +226,16 @@ module tile_renderer #(
     logic [7:0]  step_slots;                 // {buffer, slot} pairs quad_inputs still holds
     logic [9:0]  scnt [2][4];                // per lane, slot: pixels issued and not yet retired
     logic [3:0]  slot_free;                  // no record and no pixel of the slot left
+    // ---- what the core's memories hold ----
+    logic        bk_look, pb_take, ub_take, pb_known, pb_free, ub_known, ub_free;
+    logic [1:0]  pb_bank, ub_bank;
+    wire  [9:0]  sh_n = regs2[1][9:0];       // instructions - 1
+    wire  [6:0]  sh_u = regs2[1][16:10];     // uniform slots
+    sh_banks #(.KW(38)) u_pb (.clk(clk), .rst(rst), .flush(rf_start), .look(bk_look), .take(pb_take), .key({regs2[0][31:4], sh_n}),
+        .size(sh_n[9] ? 2'd2 : {1'b0, sh_n[8]}), .slot(cur_slot), .slot_free(slot_free), .known(pb_known), .free(pb_free), .bank(pb_bank));
+    sh_banks #(.KW(35)) u_ub (.clk(clk), .rst(rst), .flush(rf_start), .look(bk_look), .take(ub_take), .key({regs2[2][31:4], sh_u}),
+        .size({1'b0, sh_u > 7'd64}), .slot(cur_slot), .slot_free(slot_free), .known(ub_known), .free(ub_free), .bank(ub_bank));
+
     // ---- pixels from the core to the lanes ----
     localparam int PW = 69;                  // {kill, address, color, z, slot}
     logic [9:0]  cnt [2];                    // credits in use
@@ -352,7 +361,7 @@ module tile_renderer #(
     // ==================================================================
     typedef enum logic [5:0] {
         S_IDLE, S_DESC, S_TILE, S_LOAD, S_ENTRY, S_REC, S_REC_END, S_SNAP, S_SNAP_SLOT,
-        S_SNAP_WR, S_REC_LOAD, S_LDEC, S_LDRAIN, S_CLEAR_DEC, S_CLEAR_FOLD, S_CLEAR_DRAIN, S_CLEAR_SET,
+        S_SNAP_WR, S_BANK, S_PROG, S_PROG_RD, S_REC_LOAD, S_LDEC, S_LDRAIN, S_CLEAR_DEC, S_CLEAR_FOLD, S_CLEAR_DRAIN, S_CLEAR_SET,
         S_CLEAR, S_TEND,
         S_FENCE, S_DONE
     } state_t;
@@ -391,6 +400,11 @@ module tile_renderer #(
     logic [2:0]  r_cmask;                    // clear buffer mask
     logic [15:0] r_state;
     logic        state_valid;
+    logic        sh_ok;                      // the current slot's program and uniforms are in the core
+    logic [2:0]  bk_wait;                    // clocks until the banks' answer
+    logic        ld_uni;                     // uniforms are being loaded, not a program
+    logic [10:0] ld_n;                       // instructions or slots still to ask for
+    logic [27:0] ld_at;                      // where they are, in units of 16 bytes
     logic [15:0] cur_state;
     logic [5:0]  g_k;                        // groups taken of the record
     // load / resolve / clear counters
@@ -460,6 +474,9 @@ module tile_renderer #(
     always_ff @(posedge clk) begin
         done <= 1'b0; prep_start <= 1'b0; rf_start <= 1'b0; item_valid <= 1'b0; item_last <= 1'b0; rec_load <= 1'b0; st_wr <= 1'b0;
         rb_wr <= 1'b0; wo_go <= 1'b0;
+        bk_look <= 1'b0; pb_take <= 1'b0; ub_take <= 1'b0; cfg_we <= 1'b0; prog_we <= 1'b0; uni_we <= 1'b0;
+        if (bk_wait != 3'd0) bk_wait <= bk_wait - 3'd1;
+        if (prog_we || uni_we) ld_a <= ld_a + 10'd1;
         dir_we[0] <= 1'b0; dir_we[1] <= 1'b0;
         if (state != S_IDLE) stat_cycles <= stat_cycles + 32'd1;
         stat_pixels <= stat_pixels + 32'(fifo_pop[0] && !fifo_dout[0][PW-1]) + 32'(fifo_pop[1] && !fifo_dout[1][PW-1]);
@@ -667,7 +684,10 @@ module tile_renderer #(
         S_REC_END: begin
             r_nvar <= nx_wrap ? 4'd8 : {1'b0, nx_var};
             if (r_snap) state <= S_SNAP;
-            else if (!loaded) state <= S_LDEC;
+            else if (r_kind != 4'd1 && !sh_ok) begin      // the state came with a clear
+                bk_look <= 1'b1; bk_wait <= 3'd5;
+                state <= S_BANK;
+            end else if (!loaded) state <= S_LDEC;
             else if (r_kind == 4'd1) state <= S_CLEAR_DEC;
             else state <= S_REC_LOAD;
         end
@@ -683,8 +703,38 @@ module tile_renderer #(
         S_SNAP_WR: begin
             st_wr <= 1'b1;                     // into slot nsl's tables; from now on records use that slot
             cur_state <= r_state; state_valid <= 1'b1;
-            cur_slot <= nsl;
-            state <= !loaded ? S_LDEC : (r_kind == 4'd1) ? S_CLEAR_DEC : S_REC_LOAD;
+            cur_slot <= nsl; sh_ok <= 1'b0;
+            bk_look <= 1'b1; bk_wait <= 3'd5;
+            state <= (r_kind != 4'd1) ? S_BANK : !loaded ? S_LDEC : S_CLEAR_DEC;
+        end
+        // ---- the state's program and uniforms: in the core, or loaded into banks that no quad uses ----
+        S_BANK: if (bk_wait == 3'd0) begin
+            ld_n <= {1'b0, sh_n} + 11'd1; ld_at <= regs2[0][31:4]; ld_uni <= 1'b0; ld_a <= {pb_bank, 8'd0};
+            if (pb_known) begin pb_take <= 1'b1; state <= S_PROG; ld_n <= 11'd0; end
+            else if (pb_free) begin pb_take <= 1'b1; state <= S_PROG; end
+        end
+        S_PROG: begin                          // a burst of up to 32, then the uniforms, then on
+            rx_left <= (ld_n > 11'd32) ? 8'd64 : {ld_n[6:0], 1'b0}; rx_k <= 8'd0;
+            if (ld_n != 11'd0) begin
+                ddr_rd <= 1'b1; ddr_addr <= {ld_at, 1'b0}; ddr_burstcnt <= (ld_n > 11'd32) ? 8'd64 : {ld_n[6:0], 1'b0};
+                rx_busy <= 1'b1;
+                ld_at <= ld_at + 28'd32; ld_n <= (ld_n > 11'd32) ? ld_n - 11'd32 : 11'd0;
+                state <= S_PROG_RD;
+            end else if (ld_uni) begin
+                cfg_we <= 1'b1; sh_ok <= 1'b1;
+                state <= !loaded ? S_LDEC : S_REC_LOAD;
+            end else if (sh_u == 7'd0 || ub_known || ub_free) begin
+                ub_take <= sh_u != 7'd0; ld_uni <= 1'b1;
+                ld_at <= regs2[2][31:4]; ld_a <= {2'd0, ub_bank, 6'd0}; ld_n <= ub_known ? 11'd0 : {4'd0, sh_u};
+            end
+        end
+        S_PROG_RD: begin
+            if (rx_beat) begin
+                ld_lo <= sq_dout;
+                prog_d <= {sq_dout[8:0], ld_lo}; uni_d <= {sq_dout[55:32], sq_dout[23:0], ld_lo[55:32], ld_lo[23:0]};
+                prog_we <= rx_k[0] && !ld_uni; uni_we <= rx_k[0] && ld_uni;
+            end
+            if (!rx_busy) state <= S_PROG;
         end
         // ---- triangle: wait for its planes and a free walker ----
         S_REC_LOAD: begin
@@ -845,7 +895,7 @@ module tile_renderer #(
             ez_inc <= 2'b00;
             cur_buf <= 1'b1; rq <= 1'b0; res_pend <= 2'b00; rs_run <= 1'b0; rs_rd <= 1'b0; rs_take <= 1'b0; rs_p <= 3'd0; rs_age <= 2'd0;
             inv_run <= 1'b0; g_cur[0] <= 10'd0; g_cur[1] <= 10'd0;
-            cur_slot <= 2'd0; nsl <= 2'd0;
+            cur_slot <= 2'd0; nsl <= 2'd0; sh_ok <= 1'b0; bk_wait <= 3'd0;
             dir_we[0] <= 1'b0; dir_we[1] <= 1'b0; state_valid <= 1'b0; bad_desc <= 1'b0;
             fb_base <= 32'h3000_0000; fb_w <= 12'd640; fb_h <= 12'd480; fb_stride <= 32'd2560;
             stat_tiles <= 32'd0; stat_records <= 32'd0; stat_pixels <= 32'd0; stat_cycles <= 32'd0;

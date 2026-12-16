@@ -3,12 +3,10 @@ module tb_es2_tile;
     logic clk = 0, rst = 1; always #5 clk = ~clk;
     localparam int MW = 20;                     // 2^20 words of 8 bytes
     logic [63:0] mem [1 << MW]; logic [87:0] img [1 << MW]; logic [87:0] want [1 << 18];
-    logic [72:0] prog [1024]; logic [95:0] uni [256];
 
-    logic start = 0, busy, done, bad_desc, out_offscreen, prog_we = 0, uni_we = 0;
+    logic start = 0, busy, done, bad_desc, out_offscreen;
     logic [31:0] desc_addr, stat_tiles, stat_records, stat_pixels, stat_cycles, out_fb_base;
     logic [11:0] out_fb_w, out_fb_h; logic [13:0] out_fb_stride;
-    logic [9:0] prog_a = 0; logic [72:0] prog_d = 0; logic [7:0] uni_a = 0; logic [95:0] uni_d = 0;
     logic ddr_rd, ddr_we, ddr_busy, ddr_dout_ready, rf_rd, rf_busy, rf_dout_ready, wo_we, wo_busy;
     logic [28:0] ddr_addr, rf_addr, wo_addr; logic [7:0] ddr_burstcnt, ddr_be, rf_bcnt, wo_bcnt, wo_be;
     logic [63:0] ddr_din, wo_din, q;
@@ -52,15 +50,10 @@ module tb_es2_tile;
         fd = $fopen("info.txt", "r"); void'($fscanf(fd, "%h %h %d %d %d %d %d", desc_addr, fb, w, h, stride, recs, px)); $fclose(fd);
         for (int i = 0; i < 1 << MW; i++) begin mem[i] = 0; img[i] = '1; end
         for (int i = 0; i < 1 << 18; i++) want[i] = '1;
-        for (int i = 0; i < 1024; i++) prog[i] = 0;
-        for (int i = 0; i < 256; i++) uni[i] = 0;
-        $readmemh("mem.hex", img); $readmemh("want.hex", want); $readmemh("prog.hex", prog); $readmemh("uni.hex", uni);
+        $readmemh("mem.hex", img); $readmemh("want.hex", want);
         for (int i = 0; i < 1 << MW && !(&img[i]); i++) mem[img[i][64 +: MW]] = img[i][63:0];
         repeat (8) @(posedge clk); #1; rst = 0;
-        for (int i = 0; i < 1024; i++) begin
-            prog_we = 1; prog_a = 10'(i); prog_d = prog[i]; uni_we = i < 256; uni_a = 8'(i); uni_d = uni[i % 256]; @(posedge clk); #1;
-        end
-        prog_we = 0; uni_we = 0; start = 1; @(posedge clk); #1; start = 0;
+        repeat (2) @(posedge clk); #1; start = 1; @(posedge clk); #1; start = 0;
         for (n = 0; n < 4000000 && !done; n++) @(posedge clk);
         if (!done) begin $display("no end: state %0d", dut.state); bad++; end
         repeat (200) @(posedge clk);            // the fence may still be in the arbiter

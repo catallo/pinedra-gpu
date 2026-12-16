@@ -1,7 +1,7 @@
 """A frame for tb_es2_tile.sv: gen.py SEED, or gen.py picture
 
 mem.hex: {address, word} of the memory before the frame, with the binned frame in it. want.hex: the words that the frame
-may change, as they must be afterwards. prog.hex, uni.hex: the shader core's memories. info.txt: the descriptor's address."""
+may change, as they must be afterwards. info.txt: the descriptor's address."""
 import os
 import random
 import struct
@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from es2_helpers import FB, Scene, align, core  # noqa: E402
 from pinedra.es2 import state as S  # noqa: E402
 from pinedra.es2.gpu import DISCARD, Gpu  # noqa: E402
+from pinedra.es2.host import pack_program, pack_uniforms  # noqa: E402
 from pinedra.es2.hwimage import build_image  # noqa: E402
 
 HEAP, DESC, FENCE = 0x400000, 0x3FFF00, 0x3FFF80
@@ -28,7 +29,7 @@ class Capture(Gpu):
         Gpu.frame_end(self, flags)
 
 
-def program(r, inputs, length):
+def program(r, inputs, length, slots):
     """A random program that reads only what it has written, or the `inputs` first registers"""
     known, out = set(range(inputs)), []
 
@@ -41,7 +42,7 @@ def program(r, inputs, length):
         op = r.choice([4, 5]) if kind in (core.KILL, core.BRK) else r.choice([0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 7])
         dst = r.randrange(16)
         mask = r.randrange(1, 16) if dst in known else 15
-        i = ins(kind, op, dst, source(), source(), source(), u=r.randrange(16), sat=r.random() < 0.3, wmask=mask)
+        i = ins(kind, op, dst, source(), source(), source(), u=r.randrange(slots), sat=r.random() < 0.3, wmask=mask)
         if kind in (core.ALU, core.SCL):
             known.add(dst)
         return i
@@ -87,22 +88,41 @@ def vertices(r, w, h, count, sizes):
     return out
 
 
+class Shader:
+    """A random program with its uniforms, in memory; some are as long as the core's banks, or longer"""
+
+    def __init__(self, r, s, small):
+        self.inputs = r.choice([0, 1, 1, 2, 3, 5, 8, 10])
+        long = small and r.random() < 0.3
+        slots = r.choice([1, 16, 64, 65, 127]) if r.random() < 0.3 else 8
+        self.prog = program(r, self.inputs, r.choice([230, 255, 256, 400, 600]) if long else r.choice([0, 0, 1, 2, 4, 8]), slots)
+        uni = [[r.uniform(-2, 2) for _ in range(4)] for _ in range(slots)]
+        self.at = s.put("programs", pack_program(self.prog), 16), s.put("programs", pack_uniforms(uni), 16)
+        kills = any(i["kind"] == core.KILL for i in self.prog)
+        self.size = len(self.prog) - 1 | slots << 10 | kills * KILLS
+
+
 def random_frame(seed):
     r = random.Random(seed)
     w, h = r.randrange(1, 170), r.randrange(1, 130)
+    small = r.random() < 0.3
+    if small:
+        w, h = r.randrange(1, 50), r.randrange(1, 40)
     s = Scene(w, h)
     s.gpu = Capture(s.mem)
     for y in range(h):
         s.mem.write(FB + y * align(w * 4, 64), r.randbytes(4 * w))
-    inputs = r.choice([0, 1, 1, 2, 3, 5, 8, 10])
-    uni = [[r.uniform(-2, 2) for _ in range(4)] for _ in range(16)]
-    prog = program(r, inputs, r.choice([0, 0, 1, 2, 4, 8]))
-    kills = any(i["kind"] == core.KILL for i in prog) * KILLS
+    shaders = [Shader(r, s, small) for _ in range(r.choice([1, 2, 3, 6, 9]))]
+    sh = shaders[0]
     if r.random() < 0.6:
         s.cw.set_reg(S.DEPTH, 0x1F)
         s.clear([r.randrange(256) for _ in range(4)], r.choice([0xFFFFFF, r.getrandbits(24)]), r.randrange(256))
-    s.shader(prog, uni)
     for _ in range(r.choice([1, 3, 8, 20])):
+        if r.random() < 0.6:
+            sh = r.choice(shaders)
+        s.cw.set_reg(S.SHADER_PROG, sh.at[0])
+        s.cw.set_reg(S.SHADER_UNI, sh.at[1])
+        inputs = sh.inputs
         if r.random() < 0.8:
             s.cw.set_reg(S.DEPTH, r.choice([0, 1 | 1 << 1 | 16, 1 | 3 << 1 | 16, 1 | 3 << 1, r.randrange(32)]))
             s.cw.set_reg(S.BLEND, S.blend_word(r.randrange(15), r.randrange(15), r.randrange(3)) if r.random() < 0.4 else 0)
@@ -126,10 +146,10 @@ def random_frame(seed):
         coord, face = coord or inputs > 8, face or inputs > 9
         low = max(0, inputs - coord - face)
         sizes = [r.randrange(1, 5) for _ in range(r.randrange(low, 9) if r.random() < 0.3 else min(8, low))]
-        s.cw.set_reg(S.SHADER_SIZE, len(prog) - 1 | len(uni) << 10 | kills | coord * COORD | face * FACE)
+        s.cw.set_reg(S.SHADER_SIZE, sh.size | coord * COORD | face * FACE)
         s.draw(vertices(r, w, h, r.choice([1, 2, 6]), sizes), sizes)
     s.end(DISCARD if r.random() < 0.5 else 0)
-    return s, prog
+    return s
 
 
 def picture():
@@ -166,14 +186,14 @@ def picture():
         v = [(*p, uv, tint) for p, uv in zip(pts, [(0, 0), (0, 1), (1, 1), (1, 0)])]
         s.draw(v, (2, 4), [0, 1, 2, 0, 2, 3])
     s.end(DISCARD)
-    return s, prog, uni
+    return s
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "picture":
-        s, prog, uni = picture()
+        s = picture()
     else:
-        s, prog = random_frame(int(sys.argv[1]))
+        s = random_frame(int(sys.argv[1]))
     before, after, g = s.gpu.before, s.mem.data, s.gpu
     word = lambda m, a: struct.unpack_from("<Q", m, a)[0]
     with open("mem.hex", "w") as f:
@@ -184,12 +204,5 @@ if __name__ == "__main__":
         for a in range(FB, FB + g.fb.stride * g.fb.height, 8):
             f.write("%06x%016x\n" % (a >> 3, word(after, a)))
         f.write("%06x%016x\n" % (FENCE >> 3, 0x600DF00D))
-    sh = g.snapshot().shader()
-    with open("prog.hex", "w") as f:
-        for i in prog:
-            f.write("%019x\n" % core.encode(i))
-    with open("uni.hex", "w") as f:
-        for k in range(sh["slots"]):
-            f.write("".join("%06x" % g.mem.read32(sh["uni"] + 16 * k + 4 * c) for c in (3, 2, 1, 0)) + "\n")
     with open("info.txt", "w") as f:
         f.write("%x %x %d %d %d %d %d\n" % (DESC, FB, g.fb.width, g.fb.height, g.fb.stride, g.records, g.stats["pixels"]))
