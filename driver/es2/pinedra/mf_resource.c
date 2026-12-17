@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: LGPL-3.0-only. Copyright (C) 2026 Grant McNaught.
- * Part of the mfgpu2 Mesa driver, see COPYING.LESSER */
+ * Part of the Pinedra ES2 profile's Mesa driver, see COPYING.LESSER */
 /* Textures, render targets and buffers: where texels lie (SPEC 5 and 7, P 8.2),
  * and the CPU's access to them. */
 #include "mf_driver.h"
@@ -323,7 +323,7 @@ mf_layout(struct mf_context *c, struct mf_resource *r, bool rows,
           r->cpp == 2) { /* 16 bits: twice the size, only while it is needed */
          uint32_t a = mf_alloc(c->screen, size);
          if (!a) {
-            fprintf(stderr, "mfgpu2: out of memory\n");
+            fprintf(stderr, "pinedra: out of memory\n");
             r->pitch = apart;
             for (unsigned k = 0; k < n; k++)
                if (k >= 64 || !(lost >> k & 1))
@@ -415,7 +415,7 @@ create_front(struct pipe_screen *ps, const struct pipe_resource *t,
    memset(s->mem + r->addr, 0, r->bytes);
    return &r->base;
 bad:
-   fprintf(stderr, "mfgpu2: no memory for %s, %u x %u, %u levels, %u bytes\n",
+   fprintf(stderr, "pinedra: no memory for %s, %u x %u, %u levels, %u bytes\n",
            util_format_short_name(t->format), t->width0, t->height0,
            t->last_level + 1, r->bytes);
    if (r->dt)

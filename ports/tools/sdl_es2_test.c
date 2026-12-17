@@ -102,7 +102,7 @@ static void context(const char *name, int profile, int major, int minor)
         return;
     }
     printf("  %s, %s, %s\n", SDL_GetCurrentVideoDriver(), GetString(GL_RENDERER), GetString(GL_VERSION));
-    check(strstr((const char *)GetString(GL_RENDERER), "mfgpu2") != NULL, "the renderer is mfgpu2");
+    check(strstr((const char *)GetString(GL_RENDERER), "Pinedra GPU") != NULL, "the renderer is Pinedra's");
     check(cleared(w, 1, 0.5f, 0.25f), "a cleared frame reads back");
     SDL_GL_SwapWindow(w);
     t0 = frames(w, 0, 60);

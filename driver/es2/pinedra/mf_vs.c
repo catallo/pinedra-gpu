@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: LGPL-3.0-only. Copyright (C) 2026 Grant McNaught.
- * Part of the mfgpu2 Mesa driver, see COPYING.LESSER */
+ * Part of the Pinedra ES2 profile's Mesa driver, see COPYING.LESSER */
 /* Vertex shaders as NEON code, four vertices at a time, in place of the
  * interpreter of the draw module. Only straight float code, and uniforms at an
  * address worked out: a shader with anything else (loops, integers, other
- * relative addresses) stays with the interpreter. MFGPU2_VS=exec: interpreter
- * only. MFGPU2_VS=check: both, and differences are reported. */
+ * relative addresses) stays with the interpreter. PND_ES2_VS=exec: interpreter
+ * only. PND_ES2_VS=check: both, and differences are reported. */
 #include <math.h>
 #include <stdio.h>
 #include "draw/draw_private.h"
@@ -1059,7 +1059,7 @@ mode(void)
 {
    static int m = -1;
    if (m < 0) {
-      const char *e = getenv("MFGPU2_VS");
+      const char *e = getenv("PND_ES2_VS");
       m = e && !strcmp(e, "exec") ? 0 : e && !strcmp(e, "check") ? 2 : 1;
    }
    return m;
@@ -1105,13 +1105,13 @@ run(struct draw_vertex_shader *s, const float (*in)[4], float (*out)[4],
                      b = ((float *)(t + i * os))[o * 4 + c];
                if (!same(a, b) && wrong++ < 40)
                   fprintf(stderr,
-                          "mfgpu2 vs: vertex %u of %u, output %u.%c: %.9g, "
+                          "pinedra vs: vertex %u of %u, output %u.%c: %.9g, "
                           "should be %.9g\n",
                           i, n, o, "xyzw"[c], b, a);
             }
    total += n;
    if (total / 100000 != (total - n) / 100000)
-      fprintf(stderr, "mfgpu2 vs: %llu vertices, %llu values differ\n", total,
+      fprintf(stderr, "pinedra vs: %llu vertices, %llu values differ\n", total,
               wrong);
    FREE(t);
 }
@@ -1124,7 +1124,7 @@ mf_vs_hook(struct mf_vs *v, bool debug)
    const struct tgsi_shader_info *s = &v->draw->info;
    v->code = mf_vs_compile(v->tokens, s, NULL, &why);
    if (debug || mode() == 2)
-      fprintf(stderr, "mfgpu2 vs: %s%s\n",
+      fprintf(stderr, "pinedra vs: %s%s\n",
               v->code ? "compiled" : "interpreted: ", v->code ? "" : why);
    if (!v->code)
       return;
@@ -1141,7 +1141,7 @@ mf_vs_hook(struct mf_vs *v, bool debug)
       v->lean->reads = reads;
    if (debug)
       fprintf(stderr,
-              "mfgpu2 vs: %u of %u instructions are not for the position\n", k,
+              "pinedra vs: %u of %u instructions are not for the position\n", k,
               s->num_instructions);
    FREE(dead);
    exec_prepare = v->draw->prepare;

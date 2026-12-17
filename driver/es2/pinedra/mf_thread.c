@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: LGPL-3.0-only. Copyright (C) 2026 Grant McNaught.
- * Part of the mfgpu2 Mesa driver, see COPYING.LESSER */
-/* MFGPU2_THREAD=1: the program's calls are recorded (Mesa's u_threaded_context)
+ * Part of the Pinedra ES2 profile's Mesa driver, see COPYING.LESSER */
+/* PND_ES2_THREAD=1: the program's calls are recorded (Mesa's u_threaded_context)
    and our driver runs them in a thread on the second core. MiSTer's main
    program lives there too and reads the controllers: the thread has nice -10,
    with which main keeps about a tenth of the core. With -20 it got 2 %, and
@@ -31,15 +31,15 @@ start(void *data) /* the thread's first work */
    const struct mf_screen *s = data;
    if (!s->hw)
       return; /* on a PC there is no reason to choose */
-   const int cpu = debug_get_num_option("MFGPU2_THREAD_CPU", 1),
-             nice = debug_get_num_option("MFGPU2_THREAD_NICE", -10);
+   const int cpu = debug_get_num_option("PND_ES2_THREAD_CPU", 1),
+             nice = debug_get_num_option("PND_ES2_THREAD_NICE", -10);
    cpu_set_t one;
    CPU_ZERO(&one);
    CPU_SET(cpu, &one);
    if (sched_setaffinity(0, sizeof one, &one))
-      perror("mfgpu2: the driver's thread stays where it is");
+      perror("pinedra: the driver's thread stays where it is");
    if (setpriority(PRIO_PROCESS, syscall(SYS_gettid), nice))
-      perror("mfgpu2: the driver's thread keeps its priority");
+      perror("pinedra: the driver's thread keeps its priority");
 #ifdef SYS_sched_setattr
    /* short turns: main gets its tenth in smaller pieces, so a key takes half as
     * long through it (median 5 ms, 90 % below 9; with the usual 1.4 ms turns 9

@@ -3,7 +3,7 @@
 # build_in_image.sh - build.sh's part in the pinedra-arm image: WORKDIR at /w (Mesa's release checked there), the
 # repository at /repo, WHAT arm, host or all, MESA the release's name.
 set -e
-E=/w/es2; S=$E/$MESA; D=$S/src/gallium/drivers/mfgpu2
+E=/w/es2; S=$E/$MESA; D=$S/src/gallium/drivers/pinedra
 mkdir -p $E
 # the release, unpacked once and patched by hook.py (it changes each file only once)
 if [ ! -f $S/.unpacked ]; then rm -rf $S; tar xf /w/$MESA.tar.xz -C $E; touch $S/.unpacked; fi
@@ -11,8 +11,8 @@ python3 -B /repo/driver/es2/hook.py $S
 # the driver, the device layer and the C model: copied where they changed, so that ninja rebuilds only those
 python3 -B /repo/model/es2_c/gen_tables.py $E/tables.h.new
 mkdir -p $D
-for f in /repo/driver/es2/mfgpu2/* /repo/driver/src/dev.c /repo/driver/src/dev.h /repo/model/es2_c/mfgpu2.c \
-         /repo/model/es2_c/mfgpu2.h $E/tables.h.new; do
+for f in /repo/driver/es2/pinedra/* /repo/driver/src/dev.c /repo/driver/src/dev.h /repo/model/es2_c/pnd_es2.c \
+         /repo/model/es2_c/pnd_es2.h $E/tables.h.new; do
     n=${f##*/}; n=${n%.new}; cmp -s $f $D/$n || cp $f $D/$n
 done
 rm $E/tables.h.new
@@ -46,7 +46,7 @@ cmp -s $E/arm.txt.new $E/arm.txt && rm $E/arm.txt.new || mv $E/arm.txt.new $E/ar
 build() {
     T=$1; shift
     [ -f $E/build-$T/build.ninja ] || meson setup $E/build-$T $S --prefix=$E/inst-$T --libdir=lib -Dbuildtype=release \
-        -Db_ndebug=true -Dgallium-drivers=swrast,mfgpu2 -Ddri-drivers= -Dvulkan-drivers= -Dplatforms= -Dglx=disabled \
+        -Db_ndebug=true -Dgallium-drivers=swrast,pinedra -Ddri-drivers= -Dvulkan-drivers= -Dplatforms= -Dglx=disabled \
         -Degl=enabled -Degl-native-platform=surfaceless -Dgles1=enabled -Dgles2=enabled -Dllvm=disabled -Dglvnd=false \
         -Dgbm=disabled -Ddri3=disabled -Dopengl=true -Dzstd=disabled -Dvalgrind=disabled -Dlibunwind=disabled \
         -Dgallium-xa=disabled -Dgallium-vdpau=disabled -Dgallium-va=disabled -Dshared-glapi=enabled "$@" \
@@ -56,8 +56,8 @@ build() {
         exit 1
     fi
     tail -1 $E/ninja-$T.log
-    if grep -q "drivers/mfgpu2.*warning" $E/ninja-$T.log; then
-        grep -A4 "drivers/mfgpu2.*warning" $E/ninja-$T.log | head -40; echo "the driver has warnings"; exit 1
+    if grep -q "drivers/pinedra.*warning" $E/ninja-$T.log; then
+        grep -A4 "drivers/pinedra.*warning" $E/ninja-$T.log | head -40; echo "the driver has warnings"; exit 1
     fi
 }
 

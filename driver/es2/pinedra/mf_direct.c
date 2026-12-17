@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: LGPL-3.0-only. Copyright (C) 2026 Grant McNaught.
- * Part of the mfgpu2 Mesa driver, see COPYING.LESSER */
+ * Part of the Pinedra ES2 profile's Mesa driver, see COPYING.LESSER */
 /* Triangles without the draw module: four vertices at a time from the program's
  * buffers through the compiled shader to the window, in one pass. What is not
  * plain (points, lines, restarted strips, flat shading, user clip planes,
@@ -193,7 +193,7 @@ no(struct mf_context *c, const char *why)
       i++;
    if (i < 24 && !told[i]) {
       told[i] = why;
-      fprintf(stderr, "mfgpu2 direct: not for %s\n", why);
+      fprintf(stderr, "pinedra direct: not for %s\n", why);
    }
    return false;
 }

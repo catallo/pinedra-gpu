@@ -176,11 +176,11 @@ the identity "PNDR".
 - **The screen** is a pbuffer of the window's size on Mesa's surfaceless
   platform, which `SDL_GL_SwapWindow` shows. A window that changes its size gets
   a new pbuffer from the next frame on and keeps its context.
-- **Vertical sync:** SDL sets `MFGPU2_VSYNC=0` and waits itself after each
+- **Vertical sync:** SDL sets `PND_ES2_VSYNC=0` and waits itself after each
   picture until the swap interval's refreshes have passed since the one before
   (the control block's refresh count, 0x2008), as the driver would. A start
-  script that sets `MFGPU2_VSYNC` keeps the driver's own wait, and SDL's swap
-  interval then does nothing. SDL also sets `GALLIUM_DRIVER=mfgpu2` when the
+  script that sets `PND_ES2_VSYNC` keeps the driver's own wait, and SDL's swap
+  interval then does nothing. SDL also sets `GALLIUM_DRIVER=pinedra` when the
   script has not chosen a Gallium driver.
 - **SDL's 2D renderer** is its "opengl" renderer on the desktop 2.1 context.
   The runtime's SDL is still built without the OpenGL ES renderers.

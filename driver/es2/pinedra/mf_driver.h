@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: LGPL-3.0-only. Copyright (C) 2026 Grant McNaught.
- * Part of the mfgpu2 Mesa driver, see COPYING.LESSER */
-/* Gallium driver for mfgpu2 (doc/SPEC.md). The GPU is the core in the FPGA
+ * Part of the Pinedra ES2 profile's Mesa driver, see COPYING.LESSER */
+/* Gallium driver for Pinedra's ES2 profile (doc/SPEC_ES2.md). The GPU is the core in the FPGA
  * (mf_hw.c) or the C model: mf_run() is the only place that knows. */
 #ifndef MF_DRIVER_H
 #define MF_DRIVER_H
@@ -47,7 +47,7 @@ struct mf_screen {
    uint32_t size;
    struct util_vma_heap heap;
    mtx_t lock;
-   struct mfgpu2 *gpu;
+   struct pnd_es2 *gpu;
    struct mf_hw *hw;
    bool debug, stats, vsync, sync, overflow, dot, astc, minmax;
    int parts, trace, less, direct, plain, dump;
@@ -55,7 +55,7 @@ struct mf_screen {
    bool threaded;
    struct slab_parent_pool transfers;
    struct util_idalloc_mt
-      buffer_ids; /* MFGPU2_THREAD: Mesa's threaded context in front of ours */
+      buffer_ids; /* PND_ES2_THREAD: Mesa's threaded context in front of ours */
    uint32_t last, picture;
    struct mf_freed {
       uint32_t addr, bytes, number;
@@ -216,7 +216,7 @@ struct mf_context {
    enum pipe_prim_type prim;
    bool lines;
    struct mf_variant *var, *vaddr_of;
-   char note[32768]; /* MFGPU2_TRACE: a frame's draws, some hundred */
+   char note[32768]; /* PND_ES2_TRACE: a frame's draws, some hundred */
    unsigned noted;
    struct mf_batch batch;
    /* the frame, or part of one, being collected */

@@ -7,7 +7,7 @@
 # 1. The shader compiler: random fragment programs compiled by mf_compile.c (mf_compile_test) run on the ES2 profile's
 #    Python model and agree with Mesa's TGSI run on a floating-point interpreter (test_compiler.py), without and with
 #    the dot product of a core of level 3, and with varyings that are 1 all over the draw.
-# 2. The scenes: scenes.c draws each scene with the driver on the C model of the core (MFGPU2_GPU=model); each
+# 2. The scenes: scenes.c draws each scene with the driver on the C model of the core (PND_ES2_GPU=model); each
 #    picture must have its recorded SHA-256 (check_scenes.py, goldens.json). The same scenes drawn by softpipe are
 #    compared with them for information (compare.py).
 # SHADERS=N sets the number of random programs of each kind (default 300). PND_IMAGE names another image.
@@ -26,13 +26,13 @@ echo "== The same with varyings that are 1 all over the draw"
 python3 -B $T/test_compiler.py $H/mf_compile_test --random=$N --folds=$N --dot --ones || bad=1
 echo "== The scenes: the driver on the C model against their goldens"
 export LD_LIBRARY_PATH=$H/lib LIBGL_DRIVERS_PATH=$H/lib/dri EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1
-for d in mfgpu2 softpipe; do
+for d in pinedra softpipe; do
     O=/w/es2/scenes/$d; rm -rf $O; mkdir -p $O
-    GALLIUM_DRIVER=$d MFGPU2_GPU=model $H/scenes $O > $O.log 2>&1 || { tail $O.log; bad=1; }
-    head -1 $O.log | grep -q "^$d" || { echo "the scenes were not drawn by $d:"; head -3 $O.log; bad=1; }
+    GALLIUM_DRIVER=$d PND_ES2_GPU=model $H/scenes $O > $O.log 2>&1 || { tail $O.log; bad=1; }
+    head -1 $O.log | grep -qi "^$d" || { echo "the scenes were not drawn by $d:"; head -3 $O.log; bad=1; }
 done
-python3 -B $T/check_scenes.py /w/es2/scenes/mfgpu2 || bad=1
+python3 -B $T/check_scenes.py /w/es2/scenes/pinedra || bad=1
 echo "== For information: the same scenes against softpipe, whose rules differ in places (lines, 16-bit targets)"
-python3 -B $T/compare.py /w/es2/scenes/mfgpu2 /w/es2/scenes/softpipe 99 || true
+python3 -B $T/compare.py /w/es2/scenes/pinedra /w/es2/scenes/softpipe 99 || true
 exit $bad
 '

@@ -1647,7 +1647,7 @@ index 0000000..6a7e508
 +    void *(*GetProcAddress)(const char *name);
 +    Sint32 (*GetError)(void);
 +} egl;
-+static int own_vsync; /* SDL waits for the screen: MFGPU2_VSYNC was not set, SDL set it to 0 */
++static int own_vsync; /* SDL waits for the screen: PND_ES2_VSYNC was not set, SDL set it to 0 */
 +
 +static int es2_load(_THIS, const char *path)
 +{
@@ -1658,13 +1658,13 @@ index 0000000..6a7e508
 +        path = "libEGL.so.1";
 +    }
 +    /* the driver's own vertical sync off, so that SDL_GL_SetSwapInterval decides (es2_swap); a start
-+       script that sets MFGPU2_VSYNC keeps its choice and SDL then does not wait */
++       script that sets PND_ES2_VSYNC keeps its choice and SDL then does not wait */
 +    /* Mesa's Gallium driver for the core unless the start script chose another (softpipe) */
 +    if (!SDL_getenv("GALLIUM_DRIVER")) {
-+        SDL_setenv("GALLIUM_DRIVER", "mfgpu2", 1);
++        SDL_setenv("GALLIUM_DRIVER", "pinedra", 1);
 +    }
-+    if (!SDL_getenv("MFGPU2_VSYNC")) {
-+        SDL_setenv("MFGPU2_VSYNC", "0", 1);
++    if (!SDL_getenv("PND_ES2_VSYNC")) {
++        SDL_setenv("PND_ES2_VSYNC", "0", 1);
 +        own_vsync = 1;
 +    }
 +    egl.lib = SDL_LoadObject(path);

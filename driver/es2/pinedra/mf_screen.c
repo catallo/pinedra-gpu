@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: LGPL-3.0-only. Copyright (C) 2026 Grant McNaught.
- * Part of the mfgpu2 Mesa driver, see COPYING.LESSER */
+ * Part of the Pinedra ES2 profile's Mesa driver, see COPYING.LESSER */
 /* What the GPU can do, its memory, and showing a finished picture. */
 #include <stdio.h>
 #include "compiler/nir/nir.h"
@@ -18,30 +18,30 @@
 #include "mf_driver.h"
 #include "mf_public.h"
 
-#ifdef MFGPU2_MODEL /* see meson.build. The model is under the GPL 3, so a     \
+#ifdef PND_ES2_MODEL /* see meson.build. The model is under the GPL 3, so a     \
                        driver built with it is too. The MiSTer's has none of   \
                        it. */
-#include "mfgpu2.h"
+#include "pnd_es2.h"
 #else
-struct mfgpu2_stats {
+struct pnd_es2_stats {
    uint64_t triangles, quads, pixels, instructions;
 };
-static struct mfgpu2 *
-mfgpu2_new(void *m, size_t n)
+static struct pnd_es2 *
+pnd_es2_new(void *m, size_t n)
 {
    return NULL;
 }
 static void
-mfgpu2_free(struct mfgpu2 *g)
+pnd_es2_free(struct pnd_es2 *g)
 {
 }
 static int
-mfgpu2_run(struct mfgpu2 *g, const uint32_t *w, size_t n)
+pnd_es2_run(struct pnd_es2 *g, const uint32_t *w, size_t n)
 {
    return -1;
 }
-static const struct mfgpu2_stats *
-mfgpu2_get_stats(const struct mfgpu2 *g)
+static const struct pnd_es2_stats *
+pnd_es2_get_stats(const struct pnd_es2 *g)
 {
    return NULL;
 }
@@ -121,9 +121,9 @@ send(struct mf_screen *s, const uint32_t *w, unsigned n,
       return;
    }
    const uint64_t t = s->stats ? os_time_get_nano() : 0;
-   const int e = mfgpu2_run(s->gpu, w, n);
+   const int e = pnd_es2_run(s->gpu, w, n);
    if (e)
-      fprintf(stderr, "mfgpu2: the GPU stopped with error %d\n", e);
+      fprintf(stderr, "pinedra: the GPU stopped with error %d\n", e);
    if (s->stats)
       s->ns += os_time_get_nano() - t;
    s->last += last;
@@ -224,7 +224,12 @@ mf_give(struct mf_context *c, bool last)
 static const char *
 name(struct pipe_screen *s)
 {
-   return "mfgpu2";
+   return "Pinedra GPU ES2";
+}
+static const char *
+vendor(struct pipe_screen *s)
+{
+   return "Pinedra";
 }
 static const nir_shader_compiler_options options = {
    .fuse_ffma32 = true,
@@ -434,7 +439,7 @@ format_ok(struct pipe_screen *s, enum pipe_format f, enum pipe_texture_target t,
    bool ok = format_check(s, f, t, samples, storage, bind);
    if (!ok && mf_screen(s)->debug &&
        bind & (PIPE_BIND_RENDER_TARGET | PIPE_BIND_DEPTH_STENCIL))
-      fprintf(stderr, "mfgpu2: refused %s, target %d, %u samples, use %x\n",
+      fprintf(stderr, "pinedra: refused %s, target %d, %u samples, use %x\n",
               util_format_short_name(f), t, samples, bind);
    return ok;
 }
@@ -461,7 +466,7 @@ screen(struct mf_screen *s, struct mf_resource *t, uint32_t sent)
    if (!s->overflow && mf_hw_overflow(s->hw)) {
       s->overflow = true;
       fprintf(stderr,
-              "mfgpu2: the bin heap was too small, triangles are missing\n");
+              "pinedra: the bin heap was too small, triangles are missing\n");
    }
    for (int k = 0; k < 2; k++)
       if (!t->other[k] && !(t->other[k] = mf_alloc(s, t->bytes)))
@@ -492,11 +497,11 @@ finish_picture(struct mf_screen *s, struct mf_context *c,
       c->show = false;
    }
    if (s->stats && shown) { /* one line a picture: what it cost */
-      static struct mfgpu2_stats o, none;
-      const struct mfgpu2_stats *g = s->hw ? &none : mfgpu2_get_stats(s->gpu);
+      static struct pnd_es2_stats o, none;
+      const struct pnd_es2_stats *g = s->hw ? &none : pnd_es2_get_stats(s->gpu);
       uint64_t now = os_time_get_nano();
       fprintf(stderr,
-              "mfgpu2 picture %llu: %.1f ms, waited %.1f ms, %llu parts, %llu "
+              "pinedra picture %llu: %.1f ms, waited %.1f ms, %llu parts, %llu "
               "triangles, %llu quads, %llu pixels, %llu instructions\n",
               (unsigned long long)++s->shown, (now - s->last_show) / 1e6,
               s->ns / 1e6, (unsigned long long)s->runs,
@@ -582,10 +587,10 @@ destroy(struct pipe_screen *ps)
    if (s->hw) {
       if (!s->overflow && mf_hw_overflow(s->hw))
          fprintf(stderr,
-                 "mfgpu2: the bin heap was too small, triangles are missing\n");
+                 "pinedra: the bin heap was too small, triangles are missing\n");
       mf_hw_close(s->hw);
    } else {
-      mfgpu2_free(s->gpu);
+      pnd_es2_free(s->gpu);
       os_free_aligned(s->mem);
    }
    if (s->winsys->destroy)
@@ -611,7 +616,7 @@ finalize(struct pipe_screen *s, void *nir)
          key.swz[i][k] = k;
    if (mf_compile(t, &key, &p))
       mf_prog_free(&p);
-   else if (asprintf(&error, "mfgpu2 cannot run this fragment shader: %s\n",
+   else if (asprintf(&error, "pinedra cannot run this fragment shader: %s\n",
                      p.error) < 0)
       error = NULL;
    if (error && mf_screen(s)->debug) {
@@ -622,7 +627,7 @@ finalize(struct pipe_screen *s, void *nir)
    return error;
 }
 
-#ifndef MFGPU2_MODEL
+#ifndef PND_ES2_MODEL
 #define HOME "hw"
 #else
 #define HOME "model"
@@ -633,28 +638,28 @@ mf_create_screen(struct sw_winsys *w)
    struct mf_screen *s = CALLOC_STRUCT(mf_screen);
    if (!s)
       return NULL;
-   s->size = debug_get_num_option("MFGPU2_MB", 256) << 20;
-   s->debug = debug_get_bool_option("MFGPU2_DEBUG", false);
-   s->stats = debug_get_bool_option("MFGPU2_STATS", false);
-   s->vsync = debug_get_bool_option("MFGPU2_VSYNC", true);
-   s->sync = debug_get_bool_option("MFGPU2_SYNC", false);
-   s->trace = debug_get_num_option("MFGPU2_TRACE", 0);
-   s->dump = debug_get_num_option("MFGPU2_DUMP", -1);
-   s->plain = debug_get_num_option("MFGPU2_PLAIN", 1);
-   s->direct = strcmp(debug_get_option("MFGPU2_VS", ""), "check")
-                  ? debug_get_num_option("MFGPU2_DIRECT", 1)
+   s->size = debug_get_num_option("PND_ES2_MB", 256) << 20;
+   s->debug = debug_get_bool_option("PND_ES2_DEBUG", false);
+   s->stats = debug_get_bool_option("PND_ES2_STATS", false);
+   s->vsync = debug_get_bool_option("PND_ES2_VSYNC", true);
+   s->sync = debug_get_bool_option("PND_ES2_SYNC", false);
+   s->trace = debug_get_num_option("PND_ES2_TRACE", 0);
+   s->dump = debug_get_num_option("PND_ES2_DUMP", -1);
+   s->plain = debug_get_num_option("PND_ES2_PLAIN", 1);
+   s->direct = strcmp(debug_get_option("PND_ES2_VS", ""), "check")
+                  ? debug_get_num_option("PND_ES2_DIRECT", 1)
                   : 0;
-   s->less = debug_get_num_option("MFGPU2_LESS", 0);
+   s->less = debug_get_num_option("PND_ES2_LESS", 0);
    s->winsys = w;
-   /* MFGPU2_GPU: hw, the core in the FPGA or nothing; model, the C model. Else
+   /* PND_ES2_GPU: hw, the core in the FPGA or nothing; model, the C model. Else
     * the core on a MiSTer, and the model elsewhere */
-   const char *which = debug_get_option("MFGPU2_GPU", HOME), *why = "";
+   const char *which = debug_get_option("PND_ES2_GPU", HOME), *why = "";
    uint32_t base = 4096;
    struct mf_hw_info i;
    if (strcmp(which, "model")) {
       s->hw = mf_hw_open(&i, &why);
       if (!s->hw) {
-         fprintf(stderr, "mfgpu2: no GPU: %s\n", why);
+         fprintf(stderr, "pinedra: no GPU: %s\n", why);
          FREE(s);
          return NULL;
       }
@@ -665,7 +670,7 @@ mf_create_screen(struct sw_winsys *w)
       s->mem = os_malloc_aligned(s->size, 4096);
       if (s->mem)
          memset(s->mem, 0, s->size);
-      s->gpu = s->mem ? mfgpu2_new(s->mem, s->size) : NULL;
+      s->gpu = s->mem ? pnd_es2_new(s->mem, s->size) : NULL;
       if (!s->gpu) {
          os_free_aligned(s->mem);
          FREE(s);
@@ -673,24 +678,24 @@ mf_create_screen(struct sw_winsys *w)
       }
    }
    s->astc = debug_get_bool_option(
-      "MFGPU2_ASTC",
+      "PND_ES2_ASTC",
       true); /* Mesa offers ASTC once R8G8B8A8_SRGB is there, and decodes it on
                 the CPU: 0.6 to 0.9 s for 1024 x 1024 on the Cortex-A9 */
    s->minmax =
       !s->hw ||
       i.level >=
          4; /* GL_MIN and GL_MAX blending: equation 3, from level 4 on */
-   s->dot = debug_get_bool_option("MFGPU2_DOT", true) &&
+   s->dot = debug_get_bool_option("PND_ES2_DOT", true) &&
             (!s->hw || i.level >= 3); /* use the core's dot product */
    s->parts = debug_get_num_option(
-      "MFGPU2_PARTS",
+      "PND_ES2_PARTS",
       !s->hw || i.level >= 3
          ? 200
          : 0); /* give the GPU a frame in parts of at least so many triangles.
                   0: whole frames; below 0, a test: cut the frame at every part.
                   Cores of level 2 may write status words over a state in the
                   middle of a frame */
-   s->threaded = debug_get_bool_option("MFGPU2_THREAD", false);
+   s->threaded = debug_get_bool_option("PND_ES2_THREAD", false);
    slab_create_parent(&s->transfers, sizeof(struct threaded_transfer), 16);
    util_idalloc_mt_init_tc(&s->buffer_ids);
    mtx_init(&s->lock, mtx_plain);
@@ -699,8 +704,8 @@ mf_create_screen(struct sw_winsys *w)
    struct pipe_screen *b = &s->base;
    b->destroy = destroy;
    b->get_name = name;
-   b->get_vendor = name;
-   b->get_device_vendor = name;
+   b->get_vendor = vendor;
+   b->get_device_vendor = vendor;
    b->get_param = get_param;
    b->get_shader_param = get_shader_param;
    b->get_paramf = get_paramf;

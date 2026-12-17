@@ -1,6 +1,6 @@
 /* Runs recorded rings. A file is: memory size, number of words, the words, the memory. replay [-n TIMES] [-fuzz SEEDS] FILE...
    -fuzz also runs each file with a few words and bytes changed, to look for crashes. */
-#include "mfgpu2.h"
+#include "pnd_es2.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,19 +46,19 @@ int main(int c, char **v)
                     m2[q & 1 ? a : a & 0x2FFFF] = rnd(&s);
                     m2[0x200000 + rnd(&s) % 0x800] ^= 1 << rnd(&s) % 8;
                 }
-            struct mfgpu2 *g = mfgpu2_new(m2, h[0]);
+            struct pnd_es2 *g = pnd_es2_new(m2, h[0]);
             struct timespec a, b;
             clock_gettime(CLOCK_MONOTONIC, &a);
-            errors += !!mfgpu2_run(g, w2, h[1]);
+            errors += !!pnd_es2_run(g, w2, h[1]);
             clock_gettime(CLOCK_MONOTONIC, &b);
             if (k < times) {
-                const struct mfgpu2_stats *t = mfgpu2_get_stats(g);
+                const struct pnd_es2_stats *t = pnd_es2_get_stats(g);
                 sec += b.tv_sec - a.tv_sec + (b.tv_nsec - a.tv_nsec) / 1e9;
                 quads += t->quads;
                 ins += t->instructions;
                 frames += t->frames;
             }
-            mfgpu2_free(g);
+            pnd_es2_free(g);
         }
         free(w);
         free(w2);

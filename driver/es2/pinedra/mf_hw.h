@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: LGPL-3.0-only. Copyright (C) 2026 Grant McNaught.
- * Part of the mfgpu2 Mesa driver, see COPYING.LESSER */
+ * Part of the Pinedra ES2 profile's Mesa driver, see COPYING.LESSER */
 /* The GPU in the FPGA. */
 #ifndef MF_HW_H
 #define MF_HW_H

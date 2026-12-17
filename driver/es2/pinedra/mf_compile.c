@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: LGPL-3.0-only. Copyright (C) 2026 Grant McNaught.
- * Part of the mfgpu2 Mesa driver, see COPYING.LESSER */
+ * Part of the Pinedra ES2 profile's Mesa driver, see COPYING.LESSER */
 /* See mf_compile.h. Steps: TGSI to simple instructions with branches as
  * selects; copies and dead code; uniform slots; registers. */
 #include "mf_compile.h"

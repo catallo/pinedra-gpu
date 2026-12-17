@@ -1,14 +1,14 @@
 # The ES2 profile's driver
 
 OpenGL ES 2.0, ES 1.1 and desktop OpenGL 2.1 for the ES2 profile's core (`doc/SPEC_ES2.md`): a Gallium driver,
-mfgpu2, inside Mesa 21.3.9. Programs get a context through EGL; a pbuffer of the surfaceless platform is the screen,
+pinedra, inside Mesa 21.3.9. Programs get a context through EGL; a pbuffer of the surfaceless platform is the screen,
 and `eglSwapBuffers` shows it. The core's session claim, lost-core watch, command ring, fences and display go through
 the device layer that the GL driver uses too (`driver/src/dev.c`, `dev_open_es2`). The GL driver (`libGL.so.1`) stays
 the GL core's; each program's start script chooses its library by the path it sets.
 
 | Path | What it holds |
 |---|---|
-| `mfgpu2/` | The Gallium driver, in Mesa's style. `mf_screen.c` the screen and its capabilities, `mf_context.c` the state and the frames, `mf_compile.c` the fragment-program compiler, `mf_vs.c` the vertex shaders on the CPU, `mf_direct.c` the triangles' fast path, `mf_resource.c` textures and buffers, `mf_thread.c` the driver thread, `mf_hw.c` the core through `dev.c` |
+| `pinedra/` | The Gallium driver, in Mesa's style. `mf_screen.c` the screen and its capabilities, `mf_context.c` the state and the frames, `mf_compile.c` the fragment-program compiler, `mf_vs.c` the vertex shaders on the CPU, `mf_direct.c` the triangles' fast path, `mf_resource.c` textures and buffers, `mf_thread.c` the driver thread, `mf_hw.c` the core through `dev.c` |
 | `hook.py` | Adds the driver to Mesa's tree, and the changes it needs in Mesa itself: array indices without integers, a pbuffer as the screen, faster vertex fetching, the draw module's guard band with GL's depth range |
 | `build.sh` | Downloads Mesa 21.3.9 (checked against its SHA-256) and builds it with the driver in the `pinedra-arm` image, for the MiSTer and for the PC |
 | `tests/` | The checks on the PC build: `run.sh`, the compiler against the model (`test_compiler.py`, `shaders.py`, `tgsi.py`, `mf_compile_test.c`) and the scenes (`scenes.c`, `compare.py`) |
@@ -26,7 +26,7 @@ The first build takes a quarter of an hour; afterwards only what changed is buil
 go into one folder, which the program's start script puts first in its library path:
 
 ```sh
-export LD_LIBRARY_PATH=$DIR LIBGL_DRIVERS_PATH=$DIR EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=mfgpu2
+export LD_LIBRARY_PATH=$DIR LIBGL_DRIVERS_PATH=$DIR EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=pinedra
 ```
 
 On a core that is not of the ES2 profile the driver is not there, and Mesa draws with softpipe on the CPU. Programs
@@ -41,7 +41,7 @@ In CI on `main` and on pull requests that change the driver, `dev.c`, the ES2 pr
    model (`pinedra.es2.core`) and agree with the TGSI that Mesa gave, run on a floating-point interpreter. Once
    without the dot product, once with it (a core of level 3), and once with varyings that are 1 all over the draw.
 2. **The scenes**: `scenes.c` draws 59 small scenes, one or more for each part of the driver, with the driver on the
-   C model of the core (`model/es2_c`, `MFGPU2_GPU=model`) and with softpipe. No scene may differ in more than 1 % of
+   C model of the core (`model/es2_c`, `PND_ES2_GPU=model`) and with softpipe. No scene may differ in more than 1 % of
    its pixels by more than 16 of 255.
 
 On a MiSTer the same scenes, drawn by the core, equal the C model's in every byte; each pull request gives those
@@ -51,21 +51,21 @@ results.
 
 | Variable | Meaning |
 |---|---|
-| `MFGPU2_THREAD=1` | The driver in a thread of its own on the second CPU, for games with many vertices. `MFGPU2_THREAD_CPU`, `MFGPU2_THREAD_NICE`: its CPU and priority (1, -10) |
-| `MFGPU2_VSYNC=0` | Do not wait for the screen's refresh |
-| `MFGPU2_PARTS=n` | Give the core a frame in parts of at least n triangles, so that it starts drawing sooner (200 from level 3 on; 0: whole frames) |
-| `MFGPU2_DOT=0` | No dot product, also on a core of level 3 |
-| `MFGPU2_ASTC=0` | Do not offer ASTC textures, which Mesa decodes on the CPU (0.6 to 0.9 s for 1024 x 1024) |
-| `MFGPU2_DIRECT=0`, `2` | Triangles through Mesa's draw module instead of `mf_direct.c`; or say once why a draw takes that way |
-| `MFGPU2_PLAIN=0` | Read textures also where they are of one colour |
-| `MFGPU2_MB=n` | The C model's memory, in MB (256); on a MiSTer the core's window sets it |
-| `MFGPU2_GPU=hw`, `model` | The core, or the C model (PC build only) |
-| `MFGPU2_STATS=1`, `MFGPU2_TRACE=1`, `2` | A line for each picture; for each frame of the core, with its draws; each draw in a frame of its own |
-| `MFGPU2_DEBUG=1`, `MFGPU2_SYNC=1`, `MFGPU2_VS=exec`, `check` | Print shaders and refused formats; wait for the core after each frame; vertex shaders interpreted, or both ways and compared |
-| `MFGPU2_LESS=n`, `MFGPU2_DUMP=n` | Leave out parts of the core's work to see what they cost (bits in `mf_context.c`; wrong pictures); write the commands of a frame after picture n and the memory they read to `/tmp/mfgpu2.dump` |
+| `PND_ES2_THREAD=1` | The driver in a thread of its own on the second CPU, for games with many vertices. `PND_ES2_THREAD_CPU`, `PND_ES2_THREAD_NICE`: its CPU and priority (1, -10) |
+| `PND_ES2_VSYNC=0` | Do not wait for the screen's refresh |
+| `PND_ES2_PARTS=n` | Give the core a frame in parts of at least n triangles, so that it starts drawing sooner (200 from level 3 on; 0: whole frames) |
+| `PND_ES2_DOT=0` | No dot product, also on a core of level 3 |
+| `PND_ES2_ASTC=0` | Do not offer ASTC textures, which Mesa decodes on the CPU (0.6 to 0.9 s for 1024 x 1024) |
+| `PND_ES2_DIRECT=0`, `2` | Triangles through Mesa's draw module instead of `mf_direct.c`; or say once why a draw takes that way |
+| `PND_ES2_PLAIN=0` | Read textures also where they are of one colour |
+| `PND_ES2_MB=n` | The C model's memory, in MB (256); on a MiSTer the core's window sets it |
+| `PND_ES2_GPU=hw`, `model` | The core, or the C model (PC build only) |
+| `PND_ES2_STATS=1`, `PND_ES2_TRACE=1`, `2` | A line for each picture; for each frame of the core, with its draws; each draw in a frame of its own |
+| `PND_ES2_DEBUG=1`, `PND_ES2_SYNC=1`, `PND_ES2_VS=exec`, `check` | Print shaders and refused formats; wait for the core after each frame; vertex shaders interpreted, or both ways and compared |
+| `PND_ES2_LESS=n`, `PND_ES2_DUMP=n` | Leave out parts of the core's work to see what they cost (bits in `mf_context.c`; wrong pictures); write the commands of a frame after picture n and the memory they read to `/tmp/pinedra.dump` |
 
 ## Licences
 
-The driver (`mfgpu2/`, `hook.py`) is under the GNU Lesser General Public License, version 3, as the GL driver is. Mesa
+The driver (`pinedra/`, `hook.py`) is under the GNU Lesser General Public License, version 3, as the GL driver is. Mesa
 keeps its own licences (mostly MIT). The PC build links the C model (`model/es2_c`, GPL 3), so that build is under the
 GPL 3; the MiSTer's has none of it. The tests are under the GPL 3.

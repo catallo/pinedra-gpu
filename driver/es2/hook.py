@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LGPL-3.0-only
 # Copyright (C) 2026 Grant McNaught. Part of the ES2 profile's Mesa driver (driver/es2).
-"""Adds the driver to a Mesa 21.3.9 tree, next to softpipe (meson option gallium-drivers=mfgpu2; at run time
-GALLIUM_DRIVER=mfgpu2), with the changes it needs in Mesa itself. hook.py MESA_DIR. Each change is made once."""
+"""Adds the driver to a Mesa 21.3.9 tree, next to softpipe (meson option gallium-drivers=pinedra; at run time
+GALLIUM_DRIVER=pinedra), with the changes it needs in Mesa itself. hook.py MESA_DIR. Each change is made once."""
 
 import sys
 
@@ -17,28 +17,28 @@ def put(f, after, text):
     open(R + f, "w").write(s.replace(after, after + text))
 
 
-put("meson_options.txt", "'lima', 'zink', 'd3d12', 'asahi', 'crocus'", ", 'mfgpu2'")
+put("meson_options.txt", "'lima', 'zink', 'd3d12', 'asahi', 'crocus'", ", 'pinedra'")
 put(
     "meson.build",
     "with_gallium_softpipe = gallium_drivers.contains('swrast')\n",
-    "with_gallium_mfgpu2 = gallium_drivers.contains('mfgpu2')\n",
+    "with_gallium_pinedra = gallium_drivers.contains('pinedra')\n",
 )
 put(
     "src/gallium/meson.build",
     "else\n  driver_swrast = declare_dependency()\nendif\n",
-    "if with_gallium_mfgpu2\n  subdir('drivers/mfgpu2')\nelse\n  driver_mfgpu2 = declare_dependency()\nendif\n",
+    "if with_gallium_pinedra\n  subdir('drivers/pinedra')\nelse\n  driver_pinedra = declare_dependency()\nendif\n",
 )
-put("src/gallium/targets/dri/meson.build", "    driver_swrast, driver_r300,", " driver_mfgpu2,")
+put("src/gallium/targets/dri/meson.build", "    driver_swrast, driver_r300,", " driver_pinedra,")
 H = "src/gallium/auxiliary/target-helpers/sw_helper.h"
 put(
     H,
     '#ifdef GALLIUM_SOFTPIPE\n#include "softpipe/sp_public.h"\n#endif\n',
-    '\n#ifdef GALLIUM_MFGPU2\n#include "mfgpu2/mf_public.h"\n#endif\n',
+    '\n#ifdef GALLIUM_PINEDRA\n#include "pinedra/mf_public.h"\n#endif\n',
 )
 put(
     H,
     "screen = softpipe_create_screen(winsys);\n#endif\n",
-    '\n#if defined(GALLIUM_MFGPU2)\n   if (screen == NULL && strcmp(driver, "mfgpu2") == 0)\n      screen = mf_create_screen(winsys);\n#endif\n',
+    '\n#if defined(GALLIUM_PINEDRA)\n   if (screen == NULL && strcmp(driver, "pinedra") == 0)\n      screen = mf_create_screen(winsys);\n#endif\n',
 )
 
 # Array indices on drivers without integers. Mesa 21.3.9 turns integer constants into floats before it takes array
@@ -150,7 +150,7 @@ change(
 change(
     "src/mesa/state_tracker/st_extensions.c",
     "      { o(ARB_occlusion_query2),             PIPE_CAP_OCCLUSION_QUERY                  },\n",
-    "      /* mfgpu2: no ARB_occlusion_query2 */\n",
+    "      /* pinedra: no ARB_occlusion_query2 */\n",
 )
 change(
     "src/mesa/state_tracker/st_extensions.c",
@@ -163,7 +163,7 @@ change(
 change(
     "src/gallium/auxiliary/draw/draw_pt_post_vs.c",
     "   /* This combination not currently tested/in use:\n    */\n   if (!clip_halfz)\n      guard_band = FALSE;\n",
-    "   /* mfgpu2: the guard band also with the full depth range */\n",
+    "   /* pinedra: the guard band also with the full depth range */\n",
 )
 
 # Vertex data, copied one attribute at a time for all vertices. The generic code goes through two function pointers for

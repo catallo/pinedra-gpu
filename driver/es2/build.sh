@@ -1,16 +1,16 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-only
-# build.sh - The ES2 profile's driver: Mesa 21.3.9 with the mfgpu2 Gallium driver (driver/es2/mfgpu2), built in the
+# build.sh - The ES2 profile's driver: Mesa 21.3.9 with the pinedra Gallium driver (driver/es2/pinedra), built in the
 # pinedra-arm docker image (driver/docker/Dockerfile):
 #
 #     driver/es2/build.sh WORKDIR [arm|host|all]
 #
 # arm, the default: the MiSTer's libraries in WORKDIR/es2/arm/lib/: libEGL.so.1, libGLESv2.so.2, libGLESv1_CM.so.1,
-# libglapi.so.0 and swrast_dri.so (Gallium's softpipe and mfgpu2; GALLIUM_DRIVER=mfgpu2 chooses this driver), with
+# libglapi.so.0 and swrast_dri.so (Gallium's softpipe and pinedra; GALLIUM_DRIVER=pinedra chooses this driver), with
 # the image's libdrm.so.2, which the MiSTer lacks. The driver finds the core through driver/src/dev.c.
 #
 # host: the PC build, in which the ES2 profile's model in C (model/es2_c, GPL 3) takes the core's place
-# (MFGPU2_GPU=model), and the checks' programs: WORKDIR/es2/host/ (lib/, mf_compile_test, scenes). tests/run.sh runs
+# (PND_ES2_GPU=model), and the checks' programs: WORKDIR/es2/host/ (lib/, mf_compile_test, scenes). tests/run.sh runs
 # the checks on it.
 #
 # Mesa's release is downloaded once into WORKDIR and checked against its SHA-256; hook.py adds the driver to an

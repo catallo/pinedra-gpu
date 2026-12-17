@@ -1,6 +1,6 @@
 /* The C model's inner functions, for tests/test_es2_c.py */
 #ifndef SRC
-#define SRC "../model/es2_c/mfgpu2.c"
+#define SRC "../model/es2_c/pnd_es2.c"
 #endif
 #include SRC
 uint32_t t_lane(int op, int sat, f24 a, f24 b, f24 c) { return lane(op, sat, a, b, c); }

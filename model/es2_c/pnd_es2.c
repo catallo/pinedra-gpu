@@ -1,5 +1,5 @@
-/* See mfgpu2.h. Each section names the files of model/pinedra/es2 it follows. */
-#include "mfgpu2.h"
+/* See pnd_es2.h. Each section names the files of model/pinedra/es2 it follows. */
+#include "pnd_es2.h"
 #include <math.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -97,11 +97,11 @@ struct block {
     _Alignas(16) char d[];
 };
 
-struct mfgpu2 {
+struct pnd_es2 {
     uint8_t *mem;
     size_t size;
     int err;
-    struct mfgpu2_stats stats;
+    struct pnd_es2_stats stats;
     struct state now;
     const struct state *snap; /* snap: the stored copy of `now`, 0 after a change */
     struct rec **rec;
@@ -112,21 +112,21 @@ struct mfgpu2 {
     struct tile t;
 };
 
-static int fail(struct mfgpu2 *g, int e)
+static int fail(struct pnd_es2 *g, int e)
 {
     if (!g->err)
         g->err = e;
     return e;
 }
 
-static void *alloc(struct mfgpu2 *g, size_t n)
+static void *alloc(struct pnd_es2 *g, size_t n)
 {
     n = (n + 15) & ~(size_t)15;
     if (!g->arena || g->arena->used + n > g->arena->size) {
         size_t s = n > 1 << 20 ? n : 1 << 20;
         struct block *b = malloc(sizeof *b + s);
         if (!b) {
-            fail(g, MFGPU2_NO_MEMORY);
+            fail(g, PND_ES2_NO_MEMORY);
             return NULL;
         }
         b->next = g->arena;
@@ -139,32 +139,32 @@ static void *alloc(struct mfgpu2 *g, size_t n)
     return p;
 }
 
-static bool ok(struct mfgpu2 *g, uint64_t a, size_t n)
+static bool ok(struct pnd_es2 *g, uint64_t a, size_t n)
 {
     if (a + n <= g->size)
         return true;
-    fail(g, MFGPU2_BAD_ADDRESS);
+    fail(g, PND_ES2_BAD_ADDRESS);
     return false;
 }
-static uint32_t rd32(struct mfgpu2 *g, uint64_t a)
+static uint32_t rd32(struct pnd_es2 *g, uint64_t a)
 {
     uint32_t v = 0;
     if (ok(g, a, 4))
         memcpy(&v, g->mem + a, 4);
     return v;
 }
-static uint32_t rd16(struct mfgpu2 *g, uint64_t a)
+static uint32_t rd16(struct pnd_es2 *g, uint64_t a)
 {
     uint16_t v = 0;
     if (ok(g, a, 2))
         memcpy(&v, g->mem + a, 2);
     return v;
 }
-static uint32_t rd8(struct mfgpu2 *g, uint64_t a)
+static uint32_t rd8(struct pnd_es2 *g, uint64_t a)
 {
     return ok(g, a, 1) ? g->mem[a] : 0;
 }
-static void wr32(struct mfgpu2 *g, uint64_t a, uint32_t v)
+static void wr32(struct pnd_es2 *g, uint64_t a, uint32_t v)
 {
     if (ok(g, a, 4))
         memcpy(g->mem + a, &v, 4);
@@ -454,7 +454,7 @@ static int64_t eval(const struct plane *p, int dx, int dy)
     return v < INT64_MIN ? INT64_MIN : v > INT64_MAX ? INT64_MAX : (int64_t)v;
 }
 
-static struct rec *setup(struct mfgpu2 *g, const struct vert *v[3], const struct state *s, int nvar,
+static struct rec *setup(struct pnd_es2 *g, const struct vert *v[3], const struct state *s, int nvar,
                          const uint8_t *size)
 {
     int64_t a2 = (int64_t)(v[1]->x - (int64_t)v[0]->x) * (v[2]->y - (int64_t)v[0]->y) -
@@ -597,7 +597,7 @@ static void block(int fmt, int *w, int *h)
     *h = fmt == ROWS ? 1 : bpp[fmt] == 8 ? 8 : 4;
 }
 
-static void texture_words(struct mfgpu2 *g, struct tex *t, const uint32_t *w)
+static void texture_words(struct pnd_es2 *g, struct tex *t, const uint32_t *w)
 {
     uint32_t a = w[1], e = w[4];
     int bw, bh;
@@ -615,7 +615,7 @@ static void texture_words(struct mfgpu2 *g, struct tex *t, const uint32_t *w)
     t->w = e >> 31 ? (int)(e & 0xFFF) + 1 : 1 << (a & 15);
     t->h = e >> 31 ? (int)(e >> 16 & 0xFFF) + 1 : 1 << (a >> 4 & 15);
     if (!bpp[t->fmt] || t->levels > 13 || t->w > 4096 || t->h > 4096) {
-        fail(g, MFGPU2_BAD_PACKET);
+        fail(g, PND_ES2_BAD_PACKET);
         return;
     }
     block(t->fmt, &bw, &bh);
@@ -647,7 +647,7 @@ static uint32_t rgba(uint32_t r, uint32_t g, uint32_t b, uint32_t a)
     return r | g << 8 | b << 16 | a << 24;
 }
 
-static uint32_t fetch(struct mfgpu2 *g, const struct tex *t, int l, int i, int j, int face)
+static uint32_t fetch(struct pnd_es2 *g, const struct tex *t, int l, int i, int j, int face)
 {
     int w = imax(1, t->w >> l), h = imax(1, t->h >> l), bw, bh;
     uint32_t v;
@@ -680,7 +680,7 @@ static uint32_t mix4(uint32_t a, uint32_t b, int f)
     return r;
 }
 
-static uint32_t sample_level(struct mfgpu2 *g, const struct tex *t, int l, int64_t u, int64_t v, bool linear, int face)
+static uint32_t sample_level(struct pnd_es2 *g, const struct tex *t, int l, int64_t u, int64_t v, bool linear, int face)
 {
     if (!linear)
         return fetch(g, t, l, (int)((u + (t->w >> 1)) >> (16 + l)), (int)((v + (t->h >> 1)) >> (16 + l)),
@@ -695,7 +695,7 @@ static uint32_t sample_level(struct mfgpu2 *g, const struct tex *t, int l, int64
     return mix4(a, b, v >> 8 & 255);
 }
 
-static uint32_t sample(struct mfgpu2 *g, const struct tex *t, int64_t u, int64_t v, int lam, int face)
+static uint32_t sample(struct pnd_es2 *g, const struct tex *t, int64_t u, int64_t v, int lam, int face)
 {
     int top = t->levels - 1;
     if (lam <= 0)
@@ -785,12 +785,12 @@ static int64_t texel(int32_t s, int size)
     return (int64_t)s * size >> 2;
 } /* S14.18 to texels with 16 fraction bits */
 
-static void sample_quad(struct mfgpu2 *g, const struct tex *t, f24 res[4][4], bool bias)
+static void sample_quad(struct pnd_es2 *g, const struct tex *t, f24 res[4][4], bool bias)
 {
     int64_t uv[4][2];
     int face[4] = {0}, lam;
     if (!t->bound) {
-        fail(g, MFGPU2_BAD_PROGRAM);
+        fail(g, PND_ES2_BAD_PROGRAM);
         memset(res, 0, 16 * sizeof(f24));
         return;
     }
@@ -816,7 +816,7 @@ static void sample_quad(struct mfgpu2 *g, const struct tex *t, f24 res[4][4], bo
 }
 
 /* ---- programs (core.py) ---- */
-static const struct program *program(struct mfgpu2 *g, const struct state *s)
+static const struct program *program(struct pnd_es2 *g, const struct state *s)
 {
     uint32_t a = s->r[SHADER_PROG], z = s->r[SHADER_SIZE], n = (z & 1023) + 1, u = s->r[SHADER_UNI],
              slots = z >> 10 & 127;
@@ -871,7 +871,7 @@ static const struct program *program(struct mfgpu2 *g, const struct state *s)
 }
 
 /* A quad through its program: kept pixels, and their colours */
-static int quad(struct mfgpu2 *g, const struct program *p, const struct state *s, f24 reg[4][16][4], int alive,
+static int quad(struct pnd_es2 *g, const struct program *p, const struct state *s, f24 reg[4][16][4], int alive,
                 uint8_t color[4][4])
 {
     int run = 15;
@@ -880,7 +880,7 @@ static int quad(struct mfgpu2 *g, const struct program *p, const struct state *s
     f24 res[4][4];
     for (;;) {
         if (pc >= p->n || ++steps > 1024 * 256) {
-            fail(g, MFGPU2_BAD_PROGRAM);
+            fail(g, PND_ES2_BAD_PROGRAM);
             return 0;
         }
         const struct ins *i = &p->i[pc++];
@@ -1062,7 +1062,7 @@ static void clear_tile(struct tile *t, const struct rec *r, int tx, int ty)
         }
 }
 
-static void draw_tile(struct mfgpu2 *g, const struct rec *r, int tx, int ty)
+static void draw_tile(struct pnd_es2 *g, const struct rec *r, int tx, int ty)
 {
     const struct state *s = r->st;
     const struct program *p = NULL;
@@ -1092,7 +1092,7 @@ static void draw_tile(struct mfgpu2 *g, const struct rec *r, int tx, int ty)
             if (!p && !(p = program(g, s)))
                 return;
             if (flags >> 24 & 1 && (p->high || n > 8)) {
-                fail(g, MFGPU2_BAD_PROGRAM);
+                fail(g, PND_ES2_BAD_PROGRAM);
                 return;
             } /* it says that it uses registers 0 to 7 only */
             g->stats.quads++;
@@ -1111,7 +1111,7 @@ static void draw_tile(struct mfgpu2 *g, const struct rec *r, int tx, int ty)
 }
 
 /* ---- commands (gpu.py) ---- */
-static void frame_end(struct mfgpu2 *g, int flags)
+static void frame_end(struct pnd_es2 *g, int flags)
 {
     const struct fb *f = &g->now.fb;
     struct tile *t = &g->t;
@@ -1175,7 +1175,7 @@ static void frame_end(struct mfgpu2 *g, int flags)
     g->snap = NULL;
 }
 
-static const struct state *snapshot(struct mfgpu2 *g)
+static const struct state *snapshot(struct pnd_es2 *g)
 {
     if (!g->snap) {
         struct state *s = alloc(g, sizeof *s);
@@ -1186,13 +1186,13 @@ static const struct state *snapshot(struct mfgpu2 *g)
     return g->snap;
 }
 
-static void bin(struct mfgpu2 *g, struct rec *r)
+static void bin(struct pnd_es2 *g, struct rec *r)
 {
     if (g->nrec == g->crec) {
         uint32_t n = g->crec ? 2 * g->crec : 4096;
         void *p = realloc(g->rec, n * sizeof *g->rec);
         if (!p) {
-            fail(g, MFGPU2_NO_MEMORY);
+            fail(g, PND_ES2_NO_MEMORY);
             return;
         }
         g->rec = p;
@@ -1205,7 +1205,7 @@ static void bin(struct mfgpu2 *g, struct rec *r)
                 uint32_t n = b->cap ? 2 * b->cap : 64;
                 void *p = realloc(b->rec, n * sizeof *b->rec);
                 if (!p) {
-                    fail(g, MFGPU2_NO_MEMORY);
+                    fail(g, PND_ES2_NO_MEMORY);
                     return;
                 }
                 b->rec = p;
@@ -1216,7 +1216,7 @@ static void bin(struct mfgpu2 *g, struct rec *r)
     g->rec[g->nrec++] = r;
 }
 
-static void clear(struct mfgpu2 *g, int mask)
+static void clear(struct pnd_es2 *g, int mask)
 {
     const struct state *s = snapshot(g);
     struct rec *r;
@@ -1236,7 +1236,7 @@ static void clear(struct mfgpu2 *g, int mask)
     bin(g, r);
 }
 
-static void draw(struct mfgpu2 *g, int nvar, uint32_t vb, uint32_t count, uint32_t ib)
+static void draw(struct pnd_es2 *g, int nvar, uint32_t vb, uint32_t count, uint32_t ib)
 {
     const struct state *s = snapshot(g);
     uint8_t size[8] = {0};
@@ -1245,7 +1245,7 @@ static void draw(struct mfgpu2 *g, int nvar, uint32_t vb, uint32_t count, uint32
     if (!s)
         return;
     if (nvar < 0 || nvar > 8) {
-        fail(g, MFGPU2_BAD_PACKET);
+        fail(g, PND_ES2_BAD_PACKET);
         return;
     }
     for (int i = 0; i < nvar; i++)
@@ -1268,7 +1268,7 @@ static void draw(struct mfgpu2 *g, int nvar, uint32_t vb, uint32_t count, uint32
         for (int i = 0; i < 3; i++)
             far |= v[i].x >= LIM || v[i].x < -LIM || v[i].y >= LIM || v[i].y < -LIM;
         if (far) {
-            fail(g, MFGPU2_BAD_PACKET);
+            fail(g, PND_ES2_BAD_PACKET);
             return;
         } /* past the guard band (P, D2): the driver has to clip */
         struct rec *r = setup(g, p, s, nvar, size);
@@ -1279,9 +1279,9 @@ static void draw(struct mfgpu2 *g, int nvar, uint32_t vb, uint32_t count, uint32
     }
 }
 
-struct mfgpu2 *mfgpu2_new(void *mem, size_t size)
+struct pnd_es2 *pnd_es2_new(void *mem, size_t size)
 {
-    struct mfgpu2 *g = calloc(1, sizeof *g);
+    struct pnd_es2 *g = calloc(1, sizeof *g);
     if (!g)
         return NULL;
     uint32_t *r = g->now.r;
@@ -1296,7 +1296,7 @@ struct mfgpu2 *mfgpu2_new(void *mem, size_t size)
     return g;
 }
 
-void mfgpu2_free(struct mfgpu2 *g)
+void pnd_es2_free(struct pnd_es2 *g)
 {
     if (!g)
         return;
@@ -1310,23 +1310,23 @@ void mfgpu2_free(struct mfgpu2 *g)
     free(g);
 }
 
-const struct mfgpu2_stats *mfgpu2_get_stats(const struct mfgpu2 *g)
+const struct pnd_es2_stats *pnd_es2_get_stats(const struct pnd_es2 *g)
 {
     return &g->stats;
 }
 
-int mfgpu2_run(struct mfgpu2 *g, const uint32_t *w, size_t n)
+int pnd_es2_run(struct pnd_es2 *g, const uint32_t *w, size_t n)
 {
     static const uint8_t len[9] = {1, 2, 4, 1, 1, 3, 9, 4, 2};
     for (size_t i = 0; i < n;) {
         uint32_t op = w[i] >> 24, a = w[i] >> 16 & 255, b = w[i] & 0xFFFF;
         const uint32_t *p = w + i;
         if (op > 8 || i + len[op] > n)
-            return fail(g, MFGPU2_BAD_PACKET);
+            return fail(g, PND_ES2_BAD_PACKET);
         switch (op) {
         case OP_SET_REG:
             if (b >= NREG || (b >= 0x20 && b < 0x40))
-                return fail(g, MFGPU2_BAD_PACKET);
+                return fail(g, PND_ES2_BAD_PACKET);
             if (g->now.r[b] != p[1]) {
                 g->now.r[b] = p[1];
                 g->snap = NULL;
@@ -1338,7 +1338,7 @@ int mfgpu2_run(struct mfgpu2 *g, const uint32_t *w, size_t n)
         case OP_FENCE: wr32(g, p[1], p[2]); break;
         case OP_BIND_TEXTURE:
             if (a > 7)
-                return fail(g, MFGPU2_BAD_PACKET);
+                return fail(g, PND_ES2_BAD_PACKET);
             texture_words(g, &g->now.tex[a], p + 1);
             g->snap = NULL;
             break;
@@ -1348,7 +1348,7 @@ int mfgpu2_run(struct mfgpu2 *g, const uint32_t *w, size_t n)
             g->snap = NULL;
             if (g->now.fb.w > 2048 || g->now.fb.h > 2048 ||
                 (g->now.fb.w + TILE - 1) / TILE * ((g->now.fb.h + TILE - 1) / TILE) > 2048)
-                return fail(g, MFGPU2_BAD_PACKET);
+                return fail(g, PND_ES2_BAD_PACKET);
             break;
         case OP_SET_DEPTH:
             g->now.fb.depth = p[1];

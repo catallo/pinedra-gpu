@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: LGPL-3.0-only. Copyright (C) 2026 Grant McNaught.
- * Part of the mfgpu2 Mesa driver, see COPYING.LESSER */
-/* TGSI fragment shaders to mfgpu2 programs (doc/SPEC.md 3). Follows
+ * Part of the Pinedra ES2 profile's Mesa driver, see COPYING.LESSER */
+/* TGSI fragment shaders to the core's programs (doc/SPEC_ES2.md 3). Follows
  * model/compile.py. */
 #ifndef MF_COMPILE_H
 #define MF_COMPILE_H

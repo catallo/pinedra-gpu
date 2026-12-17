@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: LGPL-3.0-only. Copyright (C) 2026 Grant McNaught.
- * Part of the mfgpu2 Mesa driver, see COPYING.LESSER */
+ * Part of the Pinedra ES2 profile's Mesa driver, see COPYING.LESSER */
 /* State, and frames: what is drawn to one target is collected as packets and
  * run at the end (SPEC 7, P 7). */
 #include <math.h>
@@ -204,7 +204,7 @@ pieces(struct mf_context *c, unsigned pw, unsigned ph)
    return k;
 }
 
-/* MFGPU2_TRACE=1: a line for each frame the GPU draws, timed alone, with its
+/* PND_ES2_TRACE=1: a line for each frame the GPU draws, timed alone, with its
  * draws: instructions of the shader, pixels and groups of 2 x 2 that the
  * triangles cover (before the depth test), triangles, blending, texture. 2:
  * each draw in a frame of its own */
@@ -295,15 +295,15 @@ traced(struct mf_context *c)
    const uint64_t t = os_time_get_nano();
    const uint32_t k = mf_run(c->screen, c->cmd, c->ncmd);
    mf_wait(c->screen, k);
-   fprintf(stderr, "mfgpu2 pass %ux%u%s: %.2f ms%.*s\n", c->fb.width,
+   fprintf(stderr, "pinedra pass %ux%u%s: %.2f ms%.*s\n", c->fb.width,
            c->fb.height, c->full_color ? "" : " loaded",
            (os_time_get_nano() - t) / 1e6, (int)c->noted, c->note);
    c->noted = 0;
    return k;
 }
 
-/* MFGPU2_DUMP=n: the commands of the first frame with at least ten draws after
-   picture n, and all memory they read, to /tmp/mfgpu2.dump for model/c/cost.c
+/* PND_ES2_DUMP=n: the commands of the first frame with at least ten draws after
+   picture n, and all memory they read, to /tmp/pinedra.dump for model/c/cost.c
    and the core's simulation. Words: "MFG2", the number of command words, they;
    then address, bytes, data, as often as needed; the target comes first */
 static void
@@ -322,7 +322,7 @@ dump(struct mf_context *c)
    for (unsigned i = 0; i < c->ncmd; i += len[c->cmd[i] >> 24])
       draws += c->cmd[i] >> 24 == P_DRAW;
    FILE *f;
-   if (draws < 10 || !(f = fopen("/tmp/mfgpu2.dump", "wb")))
+   if (draws < 10 || !(f = fopen("/tmp/pinedra.dump", "wb")))
       return;
    const uint32_t h[2] = {0x3247464D, c->ncmd};
    c->screen->dump = -1;
@@ -343,10 +343,10 @@ dump(struct mf_context *c)
             part(c, f, prog, 4096);
       }
    fclose(f);
-   fprintf(stderr, "mfgpu2: dumped a frame of %u draws\n", draws);
+   fprintf(stderr, "pinedra: dumped a frame of %u draws\n", draws);
 }
 
-/* MFGPU2_LESS: leaves work out, for measuring what a frame's time goes to. The
+/* PND_ES2_LESS: leaves work out, for measuring what a frame's time goes to. The
  * pictures are wrong. Bits: */
 enum {
    LESS_TEXELS = 1,
@@ -509,7 +509,7 @@ begin(struct mf_context *c)
       z->written = c->seq;
       zaddr = mf_level(z, zs->u.tex.level, zs->u.tex.first_layer, &zst);
       if (zst != st)
-         fprintf(stderr, "mfgpu2: depth and colour differ in size\n");
+         fprintf(stderr, "pinedra: depth and colour differ in size\n");
    }
    word(c, P_SET_FB << 24);
    word(c, a);
@@ -593,7 +593,7 @@ keyed(struct mf_context *c, const struct mf_key *key)
    v->ok = mf_compile(c->fs->tokens, key, &v->p);
    if (c->screen->stats)
       fprintf(stderr,
-              "mfgpu2 shader: %.1f ms, %u instructions, after picture %llu\n",
+              "pinedra shader: %.1f ms, %u instructions, after picture %llu\n",
               (os_time_get_nano() - t) / 1e6, v->p.n,
               (unsigned long long)c->screen->shown);
    if (v->ok) {
@@ -604,7 +604,7 @@ keyed(struct mf_context *c, const struct mf_key *key)
    }
    if (!v->ok || c->screen->debug) {
       fprintf(stderr,
-              "mfgpu2: shader %s%s: %u instructions, %u slots, %u registers, "
+              "pinedra: shader %s%s: %u instructions, %u slots, %u registers, "
               "%u varyings\n",
               v->ok ? "compiled" : "cannot run, it draws nothing: ", v->p.error,
               v->p.n, v->p.slots, v->p.regs, v->p.varyings);
@@ -721,7 +721,7 @@ blend(const struct pipe_blend_state *b, bool no_alpha, bool alpha, bool minmax)
       return alpha ? 0 : 0x22;
    if ((t->rgb_func > 2 || t->alpha_func > 2) && !minmax && !told) {
       told = true;
-      fprintf(stderr, "mfgpu2: GL_MIN_EXT and GL_MAX_EXT blending needs a core "
+      fprintf(stderr, "pinedra: GL_MIN_EXT and GL_MAX_EXT blending needs a core "
                       "of level 4, adding instead\n");
    }
    const unsigned src = alpha ? t->alpha_src_factor : t->rgb_src_factor,
@@ -1565,7 +1565,7 @@ direct(struct mf_context *c, const struct pipe_draw_info *info,
    }
    if (c->screen->direct == 2 && b->seen >= 1000000) {
       fprintf(stderr,
-              "mfgpu2 direct: of %llu triangles %llu face away, %llu lie "
+              "pinedra direct: of %llu triangles %llu face away, %llu lie "
               "between the pixels, %llu miss the only one; of %llu vertices "
               "%llu lit, %llu sent; %llu pixels without a plain texture\n",
               b->seen, b->away, b->tiny, b->missed, b->had, b->lit, b->sent,
@@ -2020,7 +2020,7 @@ blit(struct pipe_context *p, const struct pipe_blit_info *i)
    if (util_try_blit_via_copy_region(p, i))
       return;
    if (!util_blitter_is_blit_supported(b, i)) {
-      fprintf(stderr, "mfgpu2: blit from %s to %s\n",
+      fprintf(stderr, "pinedra: blit from %s to %s\n",
               util_format_short_name(i->src.format),
               util_format_short_name(i->dst.format));
       return;

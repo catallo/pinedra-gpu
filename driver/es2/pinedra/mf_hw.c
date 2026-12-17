@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: LGPL-3.0-only. Copyright (C) 2026 Grant McNaught.
- * Part of the mfgpu2 Mesa driver, see COPYING.LESSER */
+ * Part of the Pinedra ES2 profile's Mesa driver, see COPYING.LESSER */
 /* The GPU in the FPGA, through Pinedra's device layer (dev.c, dev_open_es2):
    the session and its claim, the ring, the fences, the screen's refreshes, and
    what happens when the core goes away or another program opens it, all as for
