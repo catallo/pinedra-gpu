@@ -1,9 +1,12 @@
-"""A small scene builder on the ES2 profile's model (doc/SPEC_ES2.md)."""
+"""A small scene builder on the ES2 profile's model (doc/SPEC_ES2.md). With MODEL=c in the environment the scenes run
+on the model in C (model/es2_c) instead of the Python one."""
 
 import os
 import sys
+import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "model"))
+ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+sys.path.insert(0, os.path.join(ROOT, "model"))
 
 from pinedra.es2 import CommandWriter, Gpu, Memory  # noqa: E402
 from pinedra.es2 import core  # noqa: E402
@@ -21,6 +24,22 @@ TEXTURE = [
 ]
 
 
+def python_model_only():
+    """for a test of the Python model's own functions, which has nothing to check with MODEL=c"""
+    if os.environ.get("MODEL") == "c":
+        raise unittest.SkipTest("tests the Python model's functions")
+
+
+def gpu_class():
+    """the Python model, or with MODEL=c the C model"""
+    if os.environ.get("MODEL") != "c":
+        return Gpu
+    sys.path.insert(0, os.path.join(ROOT, "model", "es2_c"))
+    import cmodel
+
+    return cmodel.Gpu
+
+
 def align(n, to):
     return (n + to - 1) & -to
 
@@ -28,7 +47,7 @@ def align(n, to):
 class Scene:
     def __init__(self, w, h, mem=8 << 20):
         self.mem = Memory(mem)
-        self.gpu = Gpu(self.mem)
+        self.gpu = gpu_class()(self.mem)
         self.w, self.h = w, h
         self.next = {"vertices": VB, "programs": PB, "textures": TB}
         self.cw = CommandWriter()

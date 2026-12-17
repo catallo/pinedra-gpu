@@ -38,6 +38,8 @@ sim/*/errors.txt
 sim/*/*.log
 # the model's tests
 tests/scenes/out/
+# the ES2 profile's model in C (model/es2_c/Makefile)
+model/es2_c/build/
 # the driver's builds (driver/Makefile)
 driver/build/
 # ports/runtime/build.sh's work directory, wherever it is put inside the checkout

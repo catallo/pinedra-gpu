@@ -4,7 +4,7 @@ import math
 import random
 from fractions import Fraction
 
-from es2_helpers import COPY, TEXTURE, VB, ZB, Scene, core, pack_vertex
+from es2_helpers import COPY, TEXTURE, VB, ZB, Scene, core, pack_vertex, python_model_only
 from pinedra.es2 import f24
 from pinedra.es2 import state as S
 from pinedra.es2.commands import DISCARD, KEEP_DEPTH
@@ -27,6 +27,7 @@ def barycentric(pos, x, y):
 
 def test_varyings():
     """Against doubles: one to eight varyings of one to four components, strong perspective"""
+    python_model_only()
     R = random.Random(5)
     worst = 0
     for _ in range(40):
