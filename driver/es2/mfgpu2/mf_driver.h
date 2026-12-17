@@ -216,7 +216,7 @@ struct mf_context {
    enum pipe_prim_type prim;
    bool lines;
    struct mf_variant *var, *vaddr_of;
-   char note[2048];
+   char note[32768]; /* MFGPU2_TRACE: a frame's draws, some hundred */
    unsigned noted;
    struct mf_batch batch;
    /* the frame, or part of one, being collected */
