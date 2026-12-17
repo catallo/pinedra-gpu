@@ -1,0 +1,812 @@
+/* SPDX-License-Identifier: LGPL-3.0-only. Copyright (C) 2026 Grant McNaught.
+ * Part of the mfgpu2 Mesa driver, see COPYING.LESSER */
+/* Triangles without the draw module: four vertices at a time from the program's
+ * buffers through the compiled shader to the window, in one pass. What is not
+ * plain (points, lines, restarted strips, flat shading, user clip planes,
+ * shaders with loops) returns false and goes the long way through Mesa.
+ * Triangles that cross a clip plane go to Mesa's clipper, in their place
+ * between the others. The results equal the draw module's in every bit, but for
+ * numbers below 1.2e-38. */
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "draw/draw_private.h"
+#include "draw/draw_vs.h"
+#include "util/format/u_format.h"
+#include "util/u_draw.h"
+#include "util/u_memory.h"
+#include "mf_driver.h"
+
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#ifdef __arm__
+#include "mf_math.h"
+#else
+static inline int32_t
+mf_roundd(double x)
+{
+   return lrint(x);
+}
+#endif
+
+enum { MAX_ATTR = 16 };
+
+static void
+turn(float32x4_t v[4]) /* four vertices <-> four components */
+{
+   const float32x4x2_t a = vtrnq_f32(v[0], v[1]), b = vtrnq_f32(v[2], v[3]);
+   v[0] = vcombine_f32(vget_low_f32(a.val[0]), vget_low_f32(b.val[0]));
+   v[1] = vcombine_f32(vget_low_f32(a.val[1]), vget_low_f32(b.val[1]));
+   v[2] = vcombine_f32(vget_high_f32(a.val[0]), vget_high_f32(b.val[0]));
+   v[3] = vcombine_f32(vget_high_f32(a.val[1]), vget_high_f32(b.val[1]));
+}
+
+static inline void
+fetch(float *in, const struct mf_attr *a, const uint8_t *const s[4])
+{
+   const float32x4_t zero = vdupq_n_f32(0), one = vdupq_n_f32(1);
+#define LANES(N)                                                               \
+   v = vld##N##q_lane_f32((const float *)s[0], v, 0);                          \
+   v = vld##N##q_lane_f32((const float *)s[1], v, 1);                          \
+   v = vld##N##q_lane_f32((const float *)s[2], v, 2);                          \
+   v = vld##N##q_lane_f32((const float *)s[3], v, 3)
+   const int16x4_t none = vdup_n_s16(0);
+#define SHORTS(N)                                                              \
+   v = vld##N##_lane_s16((const int16_t *)s[0], v, 0);                         \
+   v = vld##N##_lane_s16((const int16_t *)s[1], v, 1);                         \
+   v = vld##N##_lane_s16((const int16_t *)s[2], v, 2);                         \
+   v = vld##N##_lane_s16((const int16_t *)s[3], v, 3)
+   switch (a->f) {
+   case PIPE_FORMAT_R32G32B32_FLOAT: {
+      float32x4x3_t v = {{zero, zero, zero}};
+      LANES(3);
+      vst1q_f32(in, v.val[0]);
+      vst1q_f32(in + 4, v.val[1]);
+      vst1q_f32(in + 8, v.val[2]);
+      vst1q_f32(in + 12, one);
+      return;
+   }
+   case PIPE_FORMAT_R32G32_FLOAT: {
+      float32x4x2_t v = {{zero, zero}};
+      LANES(2);
+      vst1q_f32(in, v.val[0]);
+      vst1q_f32(in + 4, v.val[1]);
+      vst1q_f32(in + 8, zero);
+      vst1q_f32(in + 12, one);
+      return;
+   }
+   case PIPE_FORMAT_R32G32B32A32_FLOAT: {
+      float32x4x4_t v = {{zero, zero, zero, zero}};
+      LANES(4);
+      vst1q_f32(in, v.val[0]);
+      vst1q_f32(in + 4, v.val[1]);
+      vst1q_f32(in + 8, v.val[2]);
+      vst1q_f32(in + 12, v.val[3]);
+      return;
+   }
+   case PIPE_FORMAT_R8G8B8A8_UNORM: {
+      uint32x4_t v = vdupq_n_u32(0);
+      v = vld1q_lane_u32((const uint32_t *)s[0], v, 0);
+      v = vld1q_lane_u32((const uint32_t *)s[1], v, 1);
+      v = vld1q_lane_u32((const uint32_t *)s[2], v, 2);
+      v = vld1q_lane_u32((const uint32_t *)s[3], v, 3);
+      const uint32x4_t m = vdupq_n_u32(255);
+      const float32x4_t k = vdupq_n_f32(1.0f / 255.0f);
+      vst1q_f32(in, vmulq_f32(vcvtq_f32_u32(vandq_u32(v, m)), k));
+      vst1q_f32(in + 4,
+                vmulq_f32(vcvtq_f32_u32(vandq_u32(vshrq_n_u32(v, 8), m)), k));
+      vst1q_f32(in + 8,
+                vmulq_f32(vcvtq_f32_u32(vandq_u32(vshrq_n_u32(v, 16), m)), k));
+      vst1q_f32(in + 12, vmulq_f32(vcvtq_f32_u32(vshrq_n_u32(v, 24)), k));
+      return;
+   }
+   case PIPE_FORMAT_R16G16B16A16_SNORM: {
+      int16x4x4_t v = {{none, none, none, none}};
+      SHORTS(4);
+      for (int k = 0; k < 4; k++)
+         vst1q_f32(in + 4 * k, vmulq_n_f32(vcvtq_f32_s32(vmovl_s16(v.val[k])),
+                                           1.0f / 0x7fff));
+      return;
+   }
+   case PIPE_FORMAT_R16G16B16A16_SSCALED: {
+      int16x4x4_t v = {{none, none, none, none}};
+      SHORTS(4);
+      for (int k = 0; k < 4; k++)
+         vst1q_f32(in + 4 * k, vcvtq_f32_s32(vmovl_s16(v.val[k])));
+      return;
+   }
+   case PIPE_FORMAT_R16G16_SNORM: {
+      int16x4x2_t v = {{none, none}};
+      SHORTS(2);
+      for (int k = 0; k < 2; k++)
+         vst1q_f32(in + 4 * k, vmulq_n_f32(vcvtq_f32_s32(vmovl_s16(v.val[k])),
+                                           1.0f / 0x7fff));
+      vst1q_f32(in + 8, zero);
+      vst1q_f32(in + 12, one);
+      return;
+   }
+   case PIPE_FORMAT_R16G16_SSCALED: {
+      int16x4x2_t v = {{none, none}};
+      SHORTS(2);
+      for (int k = 0; k < 2; k++)
+         vst1q_f32(in + 4 * k, vcvtq_f32_s32(vmovl_s16(v.val[k])));
+      vst1q_f32(in + 8, zero);
+      vst1q_f32(in + 12, one);
+      return;
+   }
+   default: {
+      float32x4_t v[4];
+      for (int l = 0; l < 4; l++) {
+         float t[4];
+         a->fetch(t, s[l], 0, 0);
+         v[l] = vld1q_f32(t);
+      }
+      turn(v);
+      for (int k = 0; k < 4; k++)
+         vst1q_f32(in + 4 * k, v[k]);
+   }
+   }
+#undef LANES
+#undef SHORTS
+}
+
+static inline float32x4_t
+inverse(float32x4_t w) /* rounded exactly, as the draw module's */
+{
+#ifdef __arm__
+   const float32x2_t a = vget_low_f32(w), b = vget_high_f32(w);
+   const float r[4] = {1.0f / vget_lane_f32(a, 0), 1.0f / vget_lane_f32(a, 1),
+                       1.0f / vget_lane_f32(b, 0), 1.0f / vget_lane_f32(b, 1)};
+   return vld1q_f32(r);
+#else
+   return vdivq_f32(vdupq_n_f32(1), w);
+#endif
+}
+static inline bool
+all(uint32x4_t m)
+{
+   const uint32x2_t t = vand_u32(vget_low_u32(m), vget_high_u32(m));
+   return vget_lane_u32(t, 0) & vget_lane_u32(t, 1);
+} /* of comparisons: all ones or 0 */
+
+/* a vertex for plain() in mf_context.c: x and y in pixels, 1/w, then at 4 an
+ * output of the shader */
+void
+mf_direct_corner(const struct mf_batch *b, unsigned v, int output, float o[8])
+{
+   const float *s = b->soa + (v / 4) * b->step + v % 4;
+   o[0] = b->xy[v][0] / 256.f;
+   o[1] = b->xy[v][1] / 256.f;
+   o[3] = s[12];
+   for (int k = 0; k < 4; k++)
+      o[4 + k] = s[16 * (output + 1) + 4 * k];
+}
+
+static bool
+no(struct mf_context *c, const char *why)
+{
+   static const char *told[24];
+   unsigned i = 0;
+   if (c->screen->direct < 2)
+      return false;
+   while (i < 24 && told[i] && told[i] != why)
+      i++;
+   if (i < 24 && !told[i]) {
+      told[i] = why;
+      fprintf(stderr, "mfgpu2 direct: not for %s\n", why);
+   }
+   return false;
+}
+
+static inline unsigned
+element(const void *e, unsigned size, unsigned i)
+{
+   return size == 2   ? ((const uint16_t *)e)[i]
+          : size == 1 ? ((const uint8_t *)e)[i]
+                      : ((const uint32_t *)e)[i];
+}
+
+static void
+room(struct mf_batch *b, unsigned floats, unsigned n, unsigned count)
+{
+   if (b->soa_room < floats) {
+      align_free(b->soa);
+      b->soa_room = floats + floats / 2;
+      b->soa = align_malloc(b->soa_room * 4, 64);
+   }
+   if (b->mask_room < n + 4) {
+      FREE(b->mask);
+      b->mask_room = n + n / 2 + 4;
+      b->mask = MALLOC(b->mask_room);
+      FREE(b->xy);
+      b->xy = MALLOC(b->mask_room * sizeof *b->xy);
+      FREE(b->renamed);
+      b->renamed = MALLOC(b->mask_room * 2);
+      FREE(b->need);
+      b->need = MALLOC(b->mask_room);
+   }
+   if (b->elts_room < count) {
+      FREE(b->elts);
+      FREE(b->list);
+      b->elts_room = count + count / 2;
+      b->elts = MALLOC(b->elts_room * 2);
+      b->list = MALLOC(b->elts_room * 4);
+   }
+}
+
+/* four vertices from the program's buffers through the shader */
+static inline void
+four(struct mf_context *c, unsigned v, bool lean, uint32_t inputs, float *in)
+{
+   const struct mf_batch *b = &c->batch;
+   uint32_t e[4];
+   for (unsigned l = 0; l < 4; l++) {
+      const unsigned k = MIN2(v + l, b->n - 1);
+      e[l] = b->listed ? b->list[k] : b->first + k;
+   }
+   for (unsigned i = 0; i < b->nin; i++)
+      if (b->at[i].stride && inputs >> i & 1) {
+         const uint8_t *s[4];
+         for (int l = 0; l < 4; l++)
+            s[l] = b->at[i].p + (size_t)e[l] * b->at[i].stride;
+         fetch(in + 16 * i, &b->at[i], s);
+      }
+   mf_vs_four(c->vs, lean, c->cb[0].data, c->cb[0].size);
+}
+static void
+same(const struct mf_batch *b, float *in)
+{
+   for (unsigned i = 0; i < b->nin; i++)
+      if (!b->at[i].stride) {
+         const uint8_t *p = b->at[i].p, *s[4] = {p, p, p, p};
+         fetch(in + 16 * i, &b->at[i], s);
+      }
+}
+static inline void
+keep(float *o, const float *out)
+{
+   const float32x4x4_t q = {{vld1q_f32(out), vld1q_f32(out + 4),
+                             vld1q_f32(out + 8), vld1q_f32(out + 12)}};
+   for (int j = 0; j < 4; j++)
+      vst1q_f32(o + 4 * j, q.val[j]);
+}
+
+/* The shader for the vertices that triangles use, where mf_direct_shade() gave
+   only the positions: of a closed model half the triangles face away, and
+   lighting costs far more than the position. Triangles beyond a clip plane are
+   not counted */
+void
+mf_direct_light(struct mf_context *c, const uint16_t *t, unsigned tris)
+{
+   struct mf_batch *b = &c->batch;
+   float *in, *out;
+   if (!b->late)
+      return;
+   for (const uint16_t *const end = t + 3 * tris; t < end; t += 3) {
+      if (b->mask[t[0]] & b->mask[t[1]] & b->mask[t[2]])
+         continue;
+      for (int k = 0; k < 3; k++)
+         b->need[t[k] / 4] |= 1;
+   }
+   mf_vs_places(c->vs, false, &in, &out);
+   same(b, in);
+   for (unsigned v = 0; v < b->n; v += 4)
+      if (b->need[v / 4] == 1) {
+         four(c, v, false, ~0u, in);
+         b->need[v / 4] = 2;
+         b->lit += 4;
+         for (unsigned k = 0; k < b->nout; k++)
+            keep(b->soa + v / 4 * b->step + 16 * (k + 1), out + 16 * k);
+      }
+}
+
+/* Fills c->batch. False: the draw module's turn, nothing has been done */
+bool
+mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
+                const struct pipe_draw_start_count_bias *d)
+{
+   struct mf_batch *b = &c->batch;
+   const struct pipe_rasterizer_state *r = &c->rast->draw;
+   const struct draw_context *draw = c->draw;
+   const struct tgsi_shader_info *s = &c->vs->draw->info;
+   struct mf_attr *const at = b->at;
+   const unsigned size = info->index_size;
+   unsigned count = d->count;
+   const void *elts = NULL;
+   if (!c->screen->direct)
+      return false;
+   if (!mf_triangles(info->mode, 12))
+      return no(c, "points and lines");
+   if (!mf_triangles(info->mode, count)) {
+      b->tris = 0;
+      return true;
+   }
+   if (info->instance_count != 1 || info->view_mask ||
+       (size && info->primitive_restart))
+      return no(c, "instances and restarted strips");
+   if (r->fill_front != PIPE_POLYGON_MODE_FILL ||
+       r->fill_back != PIPE_POLYGON_MODE_FILL || r->flatshade ||
+       r->flatshade_first || r->poly_stipple_enable || r->clamp_vertex_color)
+      return no(c, "unfilled or flat polygons");
+   if (r->clip_plane_enable || !r->depth_clip_near || !r->depth_clip_far ||
+       s->num_written_clipdistance || s->num_written_culldistance ||
+       s->writes_clipvertex || s->writes_edgeflag || s->writes_viewport_index)
+      return no(c, "special clipping");
+   if (draw->identity_viewport ||
+       s->properties[TGSI_PROPERTY_VS_WINDOW_SPACE_POSITION])
+      return no(c, "window coordinates");
+   const float *sc = c->viewport.scale, *tr = c->viewport.translate;
+   if (!(fabsf(sc[0]) + fabsf(tr[0]) < 16000 &&
+         fabsf(sc[1]) + fabsf(tr[1]) < 16000))
+      return no(c, "a huge viewport");
+   if (!mf_vs_ready(c->vs, c->cb[0].size))
+      return no(c, "an interpreted shader");
+   const unsigned nin = s->num_inputs, nout = s->num_outputs;
+   const int pos = draw_find_shader_output(draw, TGSI_SEMANTIC_POSITION, 0);
+   if (nin > MAX_ATTR || nin > c->velems->count || pos < 0 || pos >= (int)nout)
+      return no(c, "missing attributes");
+
+   uint32_t limit = ~0u; /* the number of vertices the buffers hold */
+   for (unsigned i = 0; i < c->velems->count; i++) {
+      const struct pipe_vertex_element *e = &c->velems->v[i];
+      const struct pipe_vertex_buffer *v = &c->vb[e->vertex_buffer_index];
+      const uint8_t *p = v->is_user_buffer ? v->buffer.user : NULL;
+      if (e->vertex_buffer_index >= c->vbs || e->instance_divisor ||
+          (!v->is_user_buffer && !v->buffer.resource))
+         return no(c, "missing buffers");
+      const unsigned from = v->buffer_offset + e->src_offset,
+                     bytes = util_format_get_blocksize(e->src_format);
+      if (!v->is_user_buffer) {
+         const unsigned have = v->buffer.resource->width0;
+         if (from > have || bytes > have - from)
+            return no(c, "buffers too small");
+         p = mf_resource(v->buffer.resource)->data;
+         if (v->stride)
+            limit = MIN2(limit, (have - from - bytes) / v->stride + 1);
+      }
+      if (!p)
+         return no(c, "missing buffers");
+      if (i < nin)
+         at[i] = (struct mf_attr){p + from, v->stride, e->src_format,
+                                  util_format_fetch_rgba_func(e->src_format)};
+      if (i < nin && !at[i].fetch)
+         return no(c, "a format");
+   }
+
+   /* the vertices: a range of them, or a list if few of a range are used */
+   unsigned first = d->start, n = count;
+   bool listed = false;
+   if (size) {
+      elts = info->has_user_indices ? info->index.user
+                                    : mf_resource(info->index.resource)->data;
+      if (!info->has_user_indices &&
+          (uint64_t)(d->start + (uint64_t)count) * size >
+             info->index.resource->width0)
+         return no(c, "indices beyond the buffer");
+      elts = (const uint8_t *)elts + d->start * size;
+      unsigned lo = ~0u, hi = 0, i = 0;
+      if (size == 2) {
+         const uint16_t *e = elts;
+         uint16x8_t l = vdupq_n_u16(0xFFFF), h = vdupq_n_u16(0);
+         for (; i + 8 <= count; i += 8) {
+            const uint16x8_t v = vld1q_u16(e + i);
+            l = vminq_u16(l, v);
+            h = vmaxq_u16(h, v);
+         }
+         uint16_t t[16];
+         vst1q_u16(t, l);
+         vst1q_u16(t + 8, h);
+         for (int k = 0; k < 8; k++) {
+            lo = MIN2(lo, t[k]);
+            hi = MAX2(hi, t[k + 8]);
+         }
+      }
+      for (; i < count; i++) {
+         const unsigned e = element(elts, size, i);
+         lo = MIN2(lo, e);
+         hi = MAX2(hi, e);
+      }
+      const int64_t top = (int64_t)hi + d->index_bias;
+      if ((int64_t)lo + d->index_bias < 0 || top >= limit || hi - lo >= 1 << 20)
+         return no(c, "indices out of range");
+      n = hi - lo + 1;
+      first = lo + d->index_bias;
+      listed = n > 2 * count + 16 || n > 65535;
+      if (listed) {
+         room(b, 0, 0, count);
+         if (b->map_room < n) {
+            FREE(b->map);
+            b->map_room = n + n / 2;
+            b->map = CALLOC(b->map_room, 4);
+            b->turn = 0;
+         }
+         if (++b->turn == 1 << 16) {
+            memset(b->map, 0, b->map_room * 4);
+            b->turn = 1;
+         }
+         n = 0;
+         for (unsigned k = 0; k < count; k++) {
+            const unsigned e = element(elts, size, k) - lo;
+            uint32_t m = b->map[e];
+            if (m >> 16 != b->turn) {
+               if (n == 65535)
+                  return no(c, "too many vertices");
+               m = b->map[e] = b->turn << 16 | n;
+               b->list[n++] = e + first;
+            }
+            b->elts[k] = m;
+         }
+         b->from = b->elts;
+         b->from_size = 2;
+         b->base = 0;
+      } else {
+         b->from = elts;
+         b->from_size = size;
+         b->base = lo;
+      }
+   } else {
+      if (n > 65535)
+         return no(c, "too many vertices");
+      if ((uint64_t)first + n > limit)
+         return no(c, "vertices beyond the buffer");
+      b->from = NULL;
+      b->from_size = 0;
+      b->base = 0;
+   }
+   b->mode = info->mode;
+   b->tris = mf_triangles(info->mode, count);
+   b->n = n;
+   b->nout = nout;
+   b->pos = pos;
+   b->step = 16 * (nout + 1);
+   b->first = first;
+   b->listed = listed;
+   b->nin = nin;
+   room(b, DIV_ROUND_UP(n, 4) * b->step, n, 0);
+   if (!b->soa || !b->mask || !b->xy || !b->renamed || !b->need)
+      return no(c, "memory");
+
+   float *in, *out;
+   uint32_t reads = ~0u;
+   const bool late = b->late = n >= 16 && mf_vs_lean(c->vs, &reads);
+   mf_vs_places(c->vs, late, &in, &out);
+   same(b, in);
+   if (late)
+      memset(b->need, 0, DIV_ROUND_UP(n, 4));
+   const float32x4_t zero = vdupq_n_f32(0), sx = vdupq_n_f32(sc[0]),
+                     sy = vdupq_n_f32(sc[1]), sz = vdupq_n_f32(sc[2]),
+                     tx = vdupq_n_f32(tr[0]), ty = vdupq_n_f32(tr[1]),
+                     tz = vdupq_n_f32(tr[2]), by = vdupq_n_f32(256),
+                     magic = vdupq_n_f32(12582912);
+   const int32x4_t mbits = vdupq_n_s32(0x4B400000);
+   const bool half = r->clip_halfz;
+   float *o = b->soa;
+   uint8_t any = 0, every = 63;
+   for (unsigned v = 0; v < n; v += 4, o += b->step) {
+      four(c, v, late, reads, in);
+      if (!late)
+         for (unsigned k = 0; k < nout; k++)
+            keep(o + 16 * (k + 1), out + 16 * k);
+      const float *p = out + 16 * pos;
+      const float32x4_t x = vld1q_f32(p), y = vld1q_f32(p + 4),
+                        z = vld1q_f32(p + 8), w = vld1q_f32(p + 12);
+      /* not a number: outside, so the comparisons are for inside */
+      const uint32x4_t i0 = vcgeq_f32(vsubq_f32(w, x), zero),
+                       i1 = vcgeq_f32(vaddq_f32(x, w), zero),
+                       i2 = vcgeq_f32(vsubq_f32(w, y), zero),
+                       i3 = vcgeq_f32(vaddq_f32(y, w), zero),
+                       i4 = vcgeq_f32(half ? z : vaddq_f32(z, w), zero),
+                       i5 = vcgeq_f32(vsubq_f32(w, z), zero);
+      const uint32x4_t in6 = vandq_u32(
+         vandq_u32(vandq_u32(i0, i1), vandq_u32(i2, i3)), vandq_u32(i4, i5));
+      if (all(in6)) {
+         memset(b->mask + v, 0, 4);
+         every = 0;
+      } else {
+#define BIT(m, k) vbicq_u32(vdupq_n_u32(1 << k), m)
+         uint32_t t[4];
+         vst1q_u32(t, vorrq_u32(vorrq_u32(vorrq_u32(BIT(i0, 0), BIT(i1, 1)),
+                                          vorrq_u32(BIT(i2, 2), BIT(i3, 3))),
+                                vorrq_u32(BIT(i4, 4), BIT(i5, 5))));
+#undef BIT
+         for (int l = 0; l < 4; l++) {
+            b->mask[v + l] = t[l];
+            any |= t[l];
+            every &= t[l];
+         }
+      }
+      const float32x4_t i = inverse(w),
+                        wx = vaddq_f32(vmulq_f32(vmulq_f32(x, i), sx), tx),
+                        wy = vaddq_f32(vmulq_f32(vmulq_f32(y, i), sy), ty),
+                        wz = vaddq_f32(vmulq_f32(vmulq_f32(z, i), sz), tz);
+      /* 24.8, to the nearest, halves to even: the last bits of a number
+       * around 1.5 * 2^23. Right up to 16384, so for all within the viewport */
+      const int32x4x2_t xy = {
+         {vsubq_s32(vreinterpretq_s32_f32(vaddq_f32(vmulq_f32(wx, by), magic)),
+                    mbits),
+          vsubq_s32(vreinterpretq_s32_f32(vaddq_f32(vmulq_f32(wy, by), magic)),
+                    mbits)}};
+      vst1q_s32((int32_t *)o, xy.val[0]);
+      vst1q_s32((int32_t *)o + 4, xy.val[1]);
+      vst2q_s32(b->xy[v], xy);
+      vst1q_f32(o + 12, i);
+      float t[4];
+      int32_t *oz = (int32_t *)o + 8;
+      vst1q_f32(t, wz);
+      for (int l = 0; l < 4; l++)
+         oz[l] = t[l] > 0
+                    ? t[l] < 1 ? mf_roundd((double)t[l] * 16777215) : 0xFFFFFF
+                    : 0;
+   }
+   b->clipped = any != 0;
+   if (every)
+      b->tris = 0; /* all beyond the same plane */
+   return true;
+}
+
+/* the triangles' vertices as the GPU takes them */
+void
+mf_direct_indices(const struct mf_batch *b, uint16_t *o)
+{
+#define TRIS(E) MF_TRIANGLES(o, b->mode, b->tris, E)
+#define E0(k)   (k)
+#define E1(k)   (((const uint8_t *)b->from)[k] - b->base)
+#define E2(k)   (((const uint16_t *)b->from)[k] - b->base)
+#define E4(k)   (((const uint32_t *)b->from)[k] - b->base)
+   if (b->from_size == 2) {
+      TRIS(E2)
+   } else if (!b->from_size) {
+      TRIS(E0)
+   } else if (b->from_size == 4) {
+      TRIS(E4)
+   } else {
+      TRIS(E1)
+   }
+}
+
+/* Does a triangle within the viewport reach a pixel? The GPU finds out too, but
+   only after it has fetched the vertices, and for a small one that lies between
+   the pixels' centres after the whole setup. cull: as in the register CULL. The
+   same integers as the GPU's, so nothing is left out that it would draw */
+bool
+mf_direct_seen(struct mf_batch *b, const uint16_t *t, unsigned cull)
+{
+   const int32_t *p = b->xy[t[0]], *q = b->xy[t[1]], *r = b->xy[t[2]];
+   b->seen++;
+   const int64_t area = (int64_t)(q[0] - p[0]) * (r[1] - p[1]) -
+                        (int64_t)(r[0] - p[0]) * (q[1] - p[1]);
+   const bool ccw = area < 0, front = ccw != !!(cull & 4);
+   if (!area || (cull & 1 && !front) || (cull & 2 && front)) {
+      b->away++;
+      return false;
+   }
+   /* the centres are at 128 in 256: the first at or after the least x, the last
+    * at or before the greatest */
+   const int x0 = (MIN3(p[0], q[0], r[0]) + 127) >> 8,
+             x1 = (MAX3(p[0], q[0], r[0]) - 128) >> 8,
+             y0 = (MIN3(p[1], q[1], r[1]) + 127) >> 8,
+             y1 = (MAX3(p[1], q[1], r[1]) - 128) >> 8;
+   if (x1 < x0 || y1 < y0) {
+      b->tiny++;
+      return false;
+   }
+   if (x1 == x0 && y1 == y0) { /* one: strictly outside an edge? On an edge
+                                  counts as inside here, the GPU decides */
+      const int x = x0 * 256 + 128, y = y0 * 256 + 128;
+      const int64_t s = ccw ? -1 : 1;
+      const int32_t *const v[4] = {p, q, r, p};
+      for (int e = 0; e < 3; e++)
+         if (s * ((int64_t)(v[e + 1][0] - v[e][0]) * (y - v[e][1]) -
+                  (int64_t)(v[e + 1][1] - v[e][1]) * (x - v[e][0])) <
+             0) {
+            b->missed++;
+            return false;
+         }
+   }
+   return true;
+}
+
+/* For a draw without clipping: the number of vertices that n indices use. They
+ * get new numbers without gaps, and the mask, all 0 so far, then marks the
+ * vertices */
+unsigned
+mf_direct_used(struct mf_batch *b, uint16_t *t, unsigned n)
+{
+   unsigned k = 0;
+   for (unsigned i = 0; i < n; i++)
+      b->mask[t[i]] = 1;
+   for (unsigned v = 0; v < b->n; v++) {
+      b->renamed[v] = k;
+      k += b->mask[v];
+   }
+   if (k < b->n)
+      for (unsigned i = 0; i < n; i++)
+         t[i] = b->renamed[t[i]];
+   return k;
+}
+
+/* its vertices for a program, all or those used. src: the shader's output for
+ * each varying, or -1. May write up to 12 bytes past the last */
+void
+mf_direct_vertices(const struct mf_batch *b, const struct mf_prog *p,
+                   const int *src, uint8_t *o, unsigned bytes, bool used)
+{
+   const float *s = b->soa;
+   for (unsigned v = 0; v < b->n; v += 4, s += b->step) {
+      if (used) {
+         uint32_t m;
+         memcpy(&m, b->mask + v, 4);
+         if (v + 4 <= b->n && !m)
+            continue;
+      }
+      float t[4][4 + 4 * 8 + 4];
+      float32x4_t q[4] = {vld1q_f32(s), vld1q_f32(s + 4), vld1q_f32(s + 8),
+                          vld1q_f32(s + 12)};
+      unsigned at = 4;
+      turn(q);
+      for (int l = 0; l < 4; l++)
+         vst1q_f32(t[l], q[l]);
+      for (unsigned k = 0; k < p->varyings; k++) {
+         const int r = src[p->from[k]];
+         const float *f = s + 16 * (r + 1);
+         if (r < 0)
+            q[0] = q[1] = q[2] = q[3] = vdupq_n_f32(0);
+         else {
+            for (int j = 0; j < 4; j++)
+               q[j] = vld1q_f32(f + 4 * j);
+            turn(q);
+         }
+         for (int l = 0; l < 4; l++)
+            vst1q_f32(t[l] + at, q[l]);
+         at += p->var[k].comps;
+      }
+      for (unsigned l = 0; l < MIN2(4, b->n - v); l++) {
+         if (used && !b->mask[v + l])
+            continue;
+         for (unsigned k = 0; k < at; k += 4)
+            vst1q_f32((float *)o + k, vld1q_f32(t[l] + k));
+         o += bytes;
+      }
+   }
+}
+
+/* does the component keep within lo and hi in all vertices that are used? */
+bool
+mf_direct_within(const struct mf_batch *b, int output, unsigned comp, float lo,
+                 float hi)
+{
+   const float *s = b->soa + 16 * (output + 1) + 4 * comp;
+   const float32x4_t l = vdupq_n_f32(lo), h = vdupq_n_f32(hi);
+   if (output < 0)
+      return lo <= 0 && hi >= 0;
+   for (unsigned v = 0; v < b->n; v += 4, s += b->step) {
+      if (b->late && b->need[v / 4] != 2)
+         continue;
+      const float32x4_t f = vld1q_f32(s);
+      if (!all(vandq_u32(vcgeq_f32(f, l), vcleq_f32(f, h))))
+         return false;
+   }
+   return true;
+}
+
+/* n triangles that cross clip planes, through Mesa's clipper; its results come
+ * back by way of emit() */
+void
+mf_direct_clip(struct mf_context *c, const uint16_t *tri, unsigned n)
+{
+   const struct mf_batch *b = &c->batch;
+   struct draw_context *draw = c->draw;
+   const bool half = c->rast->draw.clip_halfz;
+   const float *sc = c->viewport.scale, *tr = c->viewport.translate;
+   static const float plane[6][4] = {{-1, 0, 0, 1}, {1, 0, 0, 1},
+                                     {0, -1, 0, 1}, {0, 1, 0, 1},
+                                     {0, 0, 1, 1},  {0, 0, -1, 1}};
+   memcpy(draw->plane, plane, sizeof plane);
+   if (half)
+      draw->plane[4][3] = 0;
+   draw_prepare_shader_outputs(draw);
+   const unsigned stride =
+      sizeof(struct vertex_header) + 16 * draw_total_vs_outputs(draw);
+   for (unsigned from = 0; from < n; from += 256) {
+      const unsigned k = MIN2(n - from, 256);
+      char *m = CALLOC(3 * k, stride);
+      ushort e[768];
+      unsigned length = 3 * k;
+      if (!m)
+         return;
+      for (unsigned i = 0; i < 3 * k; i++) {
+         struct vertex_header *h = (struct vertex_header *)(m + i * stride);
+         const unsigned v = tri[3 * from + i];
+         const float *s = b->soa + (v / 4) * b->step + 16 + v % 4;
+         e[i] = i;
+         for (unsigned o = 0; o < b->nout; o++, s += 16)
+            for (int j = 0; j < 4; j++)
+               h->data[o][j] = s[4 * j];
+         float *p = h->data[b->pos];
+         memcpy(h->clip_pos, p, 16);
+         h->clipmask = b->mask[v];
+         h->edgeflag = 1;
+         h->pad = 0;
+         h->vertex_id = UNDEFINED_VERTEX_ID;
+         if (!b->mask[v]) {
+            const float w = 1.0f / p[3];
+            p[0] = p[0] * w * sc[0] + tr[0];
+            p[1] = p[1] * w * sc[1] + tr[1];
+            p[2] = p[2] * w * sc[2] + tr[2];
+            p[3] = w;
+         }
+      }
+      const struct draw_vertex_info vi = {.verts = (struct vertex_header *)m,
+                                          .vertex_size = stride,
+                                          .stride = stride,
+                                          .count = 3 * k};
+      const struct draw_prim_info pi = {.linear = false,
+                                        .elts = e,
+                                        .count = 3 * k,
+                                        .prim = PIPE_PRIM_TRIANGLES,
+                                        .primitive_lengths = &length,
+                                        .primitive_count = 1};
+      draw_pipeline_run(draw, &vi, &pi);
+      draw_flush(draw);
+      FREE(m);
+   }
+}
+#else
+bool
+mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
+                const struct pipe_draw_start_count_bias *d)
+{
+   return false;
+}
+void
+mf_direct_indices(const struct mf_batch *b, uint16_t *o)
+{
+}
+void
+mf_direct_corner(const struct mf_batch *b, unsigned v, int output, float o[8])
+{
+}
+void
+mf_direct_light(struct mf_context *c, const uint16_t *t, unsigned tris)
+{
+}
+bool
+mf_direct_seen(struct mf_batch *b, const uint16_t *t, unsigned cull)
+{
+   return true;
+}
+unsigned
+mf_direct_used(struct mf_batch *b, uint16_t *t, unsigned n)
+{
+   return b->n;
+}
+void
+mf_direct_vertices(const struct mf_batch *b, const struct mf_prog *p,
+                   const int *src, uint8_t *o, unsigned bytes, bool used)
+{
+}
+bool
+mf_direct_within(const struct mf_batch *b, int output, unsigned comp, float lo,
+                 float hi)
+{
+   return false;
+}
+void
+mf_direct_clip(struct mf_context *c, const uint16_t *tri, unsigned n)
+{
+}
+#endif
+void
+mf_direct_free(struct mf_batch *b)
+{
+   align_free(b->soa);
+   FREE(b->mask);
+   FREE(b->xy);
+   FREE(b->renamed);
+   FREE(b->need);
+   FREE(b->tri);
+   FREE(b->bare);
+   FREE(b->elts);
+   FREE(b->list);
+   FREE(b->map);
+}

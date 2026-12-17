@@ -1,0 +1,403 @@
+/* SPDX-License-Identifier: LGPL-3.0-only. Copyright (C) 2026 Grant McNaught.
+ * Part of the mfgpu2 Mesa driver, see COPYING.LESSER */
+/* Gallium driver for mfgpu2 (doc/SPEC.md). The GPU is the core in the FPGA
+ * (mf_hw.c) or the C model: mf_run() is the only place that knows. */
+#ifndef MF_DRIVER_H
+#define MF_DRIVER_H
+#include "c11/threads.h"
+#include "draw/draw_context.h"
+#include "draw/draw_vbuf.h"
+#include "draw/draw_vertex.h"
+#include "pipe/p_context.h"
+#include "pipe/p_screen.h"
+#include "pipe/p_state.h"
+#include "util/format/u_format.h"
+#include "util/u_idalloc.h"
+#include "util/u_threaded_context.h"
+#include "util/vma.h"
+#include "mf_compile.h"
+#include "mf_hw.h"
+
+enum {
+   MF_UNITS = 8,
+   MF_MAX_SIZE = 4096,
+   MF_LEVELS = 13,
+   MF_MAX_SIDE = 2048,
+   MF_MAX_TILES = 2048,
+   MF_MAX_STATES = 2048,
+   MF_ARENAS = 3
+}; /* the last two: of one target (SPEC 7). mf_flush() draws larger ones in
+      pieces */
+enum {
+   FMT_8888,
+   FMT_565,
+   FMT_5551,
+   FMT_4444,
+   FMT_L8,
+   FMT_A8,
+   FMT_LA88,
+   FMT_ROWS = 8
+};
+
+struct mf_screen {
+   struct pipe_screen base;
+   struct mf_context *partial;
+   struct sw_winsys *winsys;
+   uint8_t *mem;
+   uint32_t size;
+   struct util_vma_heap heap;
+   mtx_t lock;
+   struct mfgpu2 *gpu;
+   struct mf_hw *hw;
+   bool debug, stats, vsync, sync, overflow, dot, astc, minmax;
+   int parts, trace, less, direct, plain, dump;
+   uint64_t seq, runs, ns, shown, last_show;
+   bool threaded;
+   struct slab_parent_pool transfers;
+   struct util_idalloc_mt
+      buffer_ids; /* MFGPU2_THREAD: Mesa's threaded context in front of ours */
+   uint32_t last, picture;
+   struct mf_freed {
+      uint32_t addr, bytes, number;
+   } *freed;
+   unsigned nfreed,
+      freed_room; /* the last submission, the one that showed the last picture;
+                     memory the GPU may still read */
+};
+/* Where a texture clamped at its edges is one colour: beyond box[l], as s0, t0,
+ * s1, t1, with all levels up to l and linear filters. comps: the components for
+ * which that holds, ones: those that are 1 there, not 0 */
+struct mf_plain {
+   bool asked;
+   uint8_t comps, ones, levels;
+   unsigned draws;
+   float box[MF_LEVELS][4];
+};
+struct mf_resource {
+   union {
+      struct pipe_resource base;
+      struct threaded_resource tc;
+   };
+   uint8_t *data;
+   struct mf_store *store; /* buffers live in ordinary memory, at data, which is
+                              part of store */
+   uint32_t addr, bytes, pitch;
+   bool rows;
+   uint8_t fmt,
+      cpp; /* textures in the GPU's. rows: as a render target, else in blocks.
+              pitch: 0, or rows are at least so many bytes apart */
+   uint64_t used, written;
+   uint32_t busy, drawn; /* the batches that last read and drew it, and their
+                            submissions once they are on their way */
+   struct sw_displaytarget *dt;
+   unsigned dt_stride;
+   uint32_t other[2];
+   bool blank; /* the screen: two more places, taken in turn; blank: what is in
+                  it does not matter */
+   struct mf_plain plain;
+   uint8_t *packed; /* S3TC: the blocks as GL gave them, since the GPU's memory
+                       holds them decoded */
+};
+void mf_plain(struct mf_screen *, struct mf_resource *);
+struct mf_store {
+   struct pipe_reference ref;
+}; /* two buffers can have one for a while: replace_storage() */
+struct mf_variant {
+   struct mf_variant *next;
+   struct mf_key key;
+   struct mf_prog p;
+   uint32_t addr;
+   bool ok;
+};
+struct mf_fs {
+   struct tgsi_token *tokens;
+   struct draw_fragment_shader *draw;
+   struct mf_variant *variants;
+   unsigned samplers, flags;
+   uint16_t flag[MF_FLAGS];
+   struct mf_coord coord[8];
+};
+struct mf_vs_code; /* a vertex shader as ARM code, mf_vs.c */
+struct mf_vs {
+   struct tgsi_token *tokens;
+   struct draw_vertex_shader *draw;
+   struct mf_vs_code *code, *lean;
+}; /* lean: gives the position only. NULL if that saves little */
+bool mf_vs_ready(struct mf_vs *, unsigned const_bytes);
+void mf_vs_places(struct mf_vs *, bool lean, float **in, float **out);
+void mf_vs_four(struct mf_vs *, bool lean, const float *constants,
+                unsigned bytes);
+bool mf_vs_lean(
+   struct mf_vs *,
+   uint32_t *inputs); /* is there a lean one, and which inputs does it read */
+void mf_vs_hook(struct mf_vs *v, bool debug);
+void mf_vs_unhook(struct mf_vs *v);
+void mf_vs_free(struct mf_vs_code *v);
+struct mf_rast {
+   struct pipe_rasterizer_state gl, draw;
+}; /* draw: without what the GPU does itself */
+struct mf_velems {
+   unsigned count;
+   struct pipe_vertex_element v[PIPE_MAX_ATTRIBS];
+};
+
+/* a draw without the draw module, mf_direct.c. soa: for every four vertices the
+ * window position (x, y as 24.8, z, 1/w), then the shader's outputs, each
+ * [component][vertex]; step floats in all */
+struct mf_attr {
+   const uint8_t *p;
+   unsigned stride;
+   enum pipe_format f;
+   util_format_fetch_rgba_func_ptr fetch;
+}; /* an attribute of the program's vertices */
+struct mf_batch {
+   float *soa;
+   uint8_t *mask;
+   uint16_t *elts;
+   uint32_t *list, *map;
+   int32_t (*xy)[2];
+   uint16_t *tri, *renamed;
+   uint8_t *bare;
+   unsigned tri_room, soa_room, mask_room, elts_room, map_room,
+      turn; /* mask: the clip planes a vertex is beyond */
+   unsigned n, tris, nout, pos, step, mode, from_size, base;
+   const void *from;
+   bool clipped;
+   bool late, listed;
+   uint8_t *need;
+   unsigned first, nin;
+   struct mf_attr at[16];
+   unsigned long long
+      lit; /* late: the outputs besides the position are there only for groups
+              of four whose need is 2, see mf_direct_light() */
+   unsigned long long seen, away, tiny, missed, had, sent,
+      bared; /* triangles: all, facing away or without area, without a pixel's
+                centre in their box, beside the only one in it. vertices: all,
+                written for the GPU. bared: pixels of triangles drawn without a
+                texture that is one colour there */
+};
+
+struct mf_context {
+   struct pipe_context base;
+   struct mf_frames *frames;
+   struct mf_screen *screen;
+   struct draw_context *draw;
+   struct vbuf_render render;
+   struct blitter_context *blitter;
+   /* state */
+   struct mf_fs *fs;
+   struct mf_vs *vs;
+   struct mf_velems *velems;
+   struct pipe_blend_state *blend;
+   struct mf_rast *rast;
+   struct pipe_depth_stencil_alpha_state *zsa;
+   struct pipe_blend_color blend_color;
+   struct pipe_stencil_ref ref;
+   struct pipe_scissor_state scissor;
+   struct pipe_viewport_state viewport;
+   struct pipe_clip_state clip;
+   struct pipe_framebuffer_state fb;
+   struct pipe_sampler_view *view[PIPE_MAX_SHADER_SAMPLER_VIEWS];
+   struct pipe_sampler_state *samp[PIPE_MAX_SAMPLERS];
+   unsigned views, samps;
+   struct pipe_vertex_buffer vb[PIPE_MAX_ATTRIBS];
+   unsigned vbs;
+   struct {
+      float *data;
+      unsigned size, room;
+   } cb[2]; /* vertex, fragment */
+   /* vertices from the draw module */
+   struct vertex_info vinfo;
+   uint8_t *verts;
+   unsigned verts_room, vsize, nverts;
+   uint32_t vaddr;
+   enum pipe_prim_type prim;
+   bool lines;
+   struct mf_variant *var, *vaddr_of;
+   char note[2048];
+   unsigned noted;
+   struct mf_batch batch;
+   /* the frame, or part of one, being collected */
+   uint32_t *cmd;
+   unsigned ncmd, cmd_room;
+   uint64_t seq;
+   bool open, show, full_color, full_depth, wipe, deep, drawn, changed,
+      arena_next;
+   uint32_t depth_at;
+   unsigned states;
+   unsigned given, fresh;
+   bool parts, cut, again;
+   uint32_t ending[3]; /* commands that the GPU has already, triangles since
+                          then; may it be given parts; another context's frame
+                          came between the parts; the state must be repeated.
+                          ending: what ends the frame as it is */
+   struct pipe_resource **refs;
+   unsigned nrefs, refs_room;
+   struct mf_verts {
+      uint32_t addr, n, bytes;
+   } *runs;
+   unsigned nruns, runs_room; /* vertices in the arena */
+   uint32_t arenas[MF_ARENAS], arena_busy[MF_ARENAS];
+   unsigned turn;
+   uint32_t arena, arena_size, arena_used, regs[0x28];
+   uint64_t known;
+   uint32_t tex[MF_UNITS][8];
+   bool tex_known[MF_UNITS];
+   uint32_t uni_addr;
+   bool uni_ok;
+   struct mf_resource *no_color, *no_tex;
+};
+static inline struct mf_screen *
+mf_screen(struct pipe_screen *s)
+{
+   return (struct mf_screen *)s;
+}
+static inline struct mf_resource *
+mf_resource(struct pipe_resource *r)
+{
+   return (struct mf_resource *)r;
+}
+static inline struct mf_context *
+mf_context(struct pipe_context *c)
+{
+   return (struct mf_context *)c;
+}
+
+enum {
+   MF_DISCARD = 1,
+   MF_OFFSCREEN = 2,
+   MF_KEEP_DEPTH = 4,
+   MF_LOAD_DEPTH = 8
+}; /* FRAME_END, field A */
+static inline void
+mf_split(uint32_t w[3])
+{
+   w[2] &= ~(MF_DISCARD << 16);
+   if (w[0])
+      w[2] |= MF_LOAD_DEPTH << 16;
+} /* the end of a frame whose beginning was cut off: it goes on with that one's
+     picture */
+
+/* mf_screen.c */
+uint32_t mf_alloc(struct mf_screen *, uint32_t bytes); /* 0: no room */
+void mf_free(struct mf_screen *, uint32_t addr, uint32_t bytes);
+uint32_t mf_give(struct mf_context *,
+                 bool last); /* the frame's commands so far. last: and its end;
+                                then as mf_run() */
+uint32_t mf_run(struct mf_screen *, const uint32_t *words,
+                unsigned n); /* the submission's number. The GPU works on it
+                                from now on, after those before it */
+void mf_wait(struct mf_screen *,
+             uint32_t number); /* until it is done: before the CPU reads what it
+                                  draws, or changes what it reads */
+/* mf_resource.c */
+void mf_replace_storage(struct pipe_context *, struct pipe_resource *to,
+                        struct pipe_resource *from, unsigned rebinds,
+                        uint32_t mask, uint32_t id);
+void mf_init_screen_resources(struct pipe_screen *);
+void mf_init_context_resources(struct pipe_context *);
+bool mf_gpu_format(enum pipe_format, uint8_t *fmt, uint8_t *cpp);
+uint32_t mf_level(const struct mf_resource *, unsigned level, unsigned layer,
+                  unsigned *stride);
+static inline bool
+mf_is_depth(enum pipe_format f)
+{
+   return f == PIPE_FORMAT_Z24_UNORM_S8_UINT || f == PIPE_FORMAT_Z24X8_UNORM;
+}
+#define MF_PIECE                                                               \
+   65532 /* vertices of a draw at most, as a list of 16-bit numbers allows;    \
+            whole triangles and quads */
+/* How many triangles n vertices are, 0 for points and lines. Desktop OpenGL has
+ * quads, strips of them and polygons, which are fans */
+static inline unsigned
+mf_triangles(enum pipe_prim_type m, unsigned n)
+{
+   return m == PIPE_PRIM_TRIANGLES ? n / 3
+          : m == PIPE_PRIM_TRIANGLE_STRIP || m == PIPE_PRIM_TRIANGLE_FAN ||
+                m == PIPE_PRIM_POLYGON
+             ? MAX2(n, 2) - 2
+          : m == PIPE_PRIM_QUADS      ? n / 4 * 2
+          : m == PIPE_PRIM_QUAD_STRIP ? MAX2(n / 2, 1) * 2 - 2
+                                      : 0;
+}
+/* Their vertices, E(k) being the number of the k-th. A quad's last vertex is in
+ * both of its triangles, as in softpipe */
+#define MF_TRIANGLES(o, m, tris, E)                                            \
+   switch (m) {                                                                \
+   case PIPE_PRIM_TRIANGLES:                                                   \
+      for (unsigned k_ = 0; k_ < 3 * (tris); k_++)                             \
+         *o++ = E(k_);                                                         \
+      break;                                                                   \
+   case PIPE_PRIM_TRIANGLE_FAN:                                                \
+   case PIPE_PRIM_POLYGON:                                                     \
+      for (unsigned t_ = 0; t_ < (tris); t_++) {                               \
+         *o++ = E(0);                                                          \
+         *o++ = E(t_ + 1);                                                     \
+         *o++ = E(t_ + 2);                                                     \
+      }                                                                        \
+      break;                                                                   \
+   case PIPE_PRIM_QUADS:                                                       \
+      for (unsigned q_ = 0; q_ < 2 * (tris); q_ += 4) {                        \
+         *o++ = E(q_);                                                         \
+         *o++ = E(q_ + 1);                                                     \
+         *o++ = E(q_ + 3);                                                     \
+         *o++ = E(q_ + 1);                                                     \
+         *o++ = E(q_ + 2);                                                     \
+         *o++ = E(q_ + 3);                                                     \
+      }                                                                        \
+      break;                                                                   \
+   case PIPE_PRIM_QUAD_STRIP:                                                  \
+      for (unsigned q_ = 0; q_ < (tris); q_ += 2) {                            \
+         *o++ = E(q_);                                                         \
+         *o++ = E(q_ + 1);                                                     \
+         *o++ = E(q_ + 3);                                                     \
+         *o++ = E(q_ + 2);                                                     \
+         *o++ = E(q_);                                                         \
+         *o++ = E(q_ + 3);                                                     \
+      }                                                                        \
+      break;                                                                   \
+   default:                                                                    \
+      for (unsigned t_ = 0; t_ < (tris); t_++) {                               \
+         *o++ = E(t_ + (t_ & 1));                                              \
+         *o++ = E(t_ + !(t_ & 1));                                             \
+         *o++ = E(t_ + 2);                                                     \
+      }                                                                        \
+   }
+static inline bool
+mf_no_alpha(enum pipe_format f)
+{
+   return f == PIPE_FORMAT_B8G8R8X8_UNORM || f == PIPE_FORMAT_B8G8R8X8_SRGB ||
+          f == PIPE_FORMAT_B5G6R5_UNORM;
+}
+void mf_layout(struct mf_context *, struct mf_resource *, bool rows,
+               unsigned pitch, uint64_t lost);
+/* mf_context.c */
+struct pipe_context *mf_create_context(struct pipe_screen *, void *priv,
+                                       unsigned flags);
+void mf_flush(struct mf_context *);
+/* mf_direct.c */
+bool mf_direct_shade(struct mf_context *, const struct pipe_draw_info *,
+                     const struct pipe_draw_start_count_bias *);
+void mf_direct_indices(const struct mf_batch *, uint16_t *);
+void mf_direct_corner(const struct mf_batch *, unsigned v, int output,
+                      float o[8]);
+void mf_direct_light(struct mf_context *, const uint16_t *t, unsigned tris);
+bool mf_direct_seen(struct mf_batch *, const uint16_t *t, unsigned cull);
+unsigned mf_direct_used(struct mf_batch *, uint16_t *t, unsigned n);
+void mf_direct_vertices(const struct mf_batch *, const struct mf_prog *,
+                        const int *src, uint8_t *, unsigned bytes, bool used);
+bool mf_direct_within(const struct mf_batch *, int output, unsigned comp,
+                      float lo, float hi);
+void mf_direct_clip(struct mf_context *, const uint16_t *tri, unsigned n);
+void mf_direct_free(struct mf_batch *);
+/* mf_thread.c */
+struct pipe_context *mf_thread(
+   struct mf_context *); /* the context that records for ours, whose calls then
+                            run in a thread on the second core; or ours */
+bool mf_thread_later(
+   struct pipe_context *, struct pipe_resource *,
+   void (*show)(
+      struct mf_screen *, struct mf_context *,
+      struct pipe_resource *)); /* false: not threaded, call it yourself */
+void mf_frames_free(struct mf_frames *);
+#endif

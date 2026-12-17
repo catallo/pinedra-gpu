@@ -1,0 +1,147 @@
+/* SPDX-License-Identifier: LGPL-3.0-only. Copyright (C) 2026 Grant McNaught.
+ * Part of the mfgpu2 Mesa driver, see COPYING.LESSER */
+/* The GPU in the FPGA, through Pinedra's device layer (dev.c, dev_open_es2):
+   the session and its claim, the ring, the fences, the screen's refreshes, and
+   what happens when the core goes away or another program opens it, all as for
+   the GL core's driver. The driver's own memory is the window after the ring,
+   write-combined (dev_window_wc). */
+#include "mf_hw.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+#include "dev.h"
+
+enum {
+   HEAP = PND_RING + 4 * PND_RING_WORDS,
+   HEAP_END = PND_WINDOW + PND_WINDOW_SIZE,
+   P_FENCE = 5
+};
+/* Where the picture on the screen lies is in the core's word 0x200C, but its
+   size only in the descriptor of the last frame (0x180), and that is mostly a
+   frame that is not shown. So it is noted in the driver's page, after the GL
+   driver's words (fence, claim, reads' fence): "SHOW", width and height, bytes
+   a row, pictures so far. The tag is 0 while the size changes and before the
+   first picture. While the count stays the same, the picture on the screen is
+   not drawn over. */
+enum { SHOWN = PND_FENCE + 0x20, SHOW = 0x574F4853 };
+
+struct mf_hw {
+   pnd_dev *d;
+   uint32_t seq;
+   uint16_t blank;
+};
+
+static uint64_t
+now(void)
+{
+   struct timespec t;
+   clock_gettime(CLOCK_MONOTONIC, &t);
+   return t.tv_sec * 1000000000ull + t.tv_nsec;
+}
+static volatile uint32_t *
+word(struct mf_hw *h, uint32_t at)
+{
+   return dev_ptr(h->d, at);
+}
+
+void
+mf_hw_part(struct mf_hw *h, const uint32_t *w, unsigned n)
+{
+   dev_direct_done(h->d);
+   dev_submit(h->d, w, n);
+}
+uint32_t
+mf_hw_submit(struct mf_hw *h, const uint32_t *w, unsigned n)
+{
+   const uint32_t f[3] = {P_FENCE << 24, PND_FENCE, ++h->seq};
+   mf_hw_part(h, w, n);
+   dev_submit(h->d, f, 3);
+   return h->seq;
+}
+bool
+mf_hw_done(struct mf_hw *h, uint32_t k)
+{
+   return (int32_t)(dev_fence_read(h->d) - k) >= 0;
+}
+bool
+mf_hw_wait(struct mf_hw *h, uint32_t k)
+{
+   dev_fence_wait(h->d, k);
+   return !dev_core_gone();
+}
+void
+mf_hw_vsync(struct mf_hw *h)
+{
+   uint32_t r = 0;
+   const uint64_t t = now();
+   if (!dev_display(h->d, &r))
+      return;
+   while ((uint16_t)r == h->blank && now() - t < 100000000 &&
+          dev_display(h->d, &r))
+      nanosleep(&(struct timespec){0, 100000},
+                NULL); /* no screen, no refreshes */
+   h->blank = r;
+}
+void
+mf_hw_shown(struct mf_hw *h, unsigned width, unsigned height, unsigned stride)
+{
+   volatile uint32_t *s = word(h, SHOWN);
+   const uint32_t size = width | height << 16;
+   s[3]++;
+   if (s[0] == SHOW && s[1] == size && s[2] == stride)
+      return;
+   s[0] = 0;
+   s[1] = size;
+   s[2] = stride;
+   __sync_synchronize();
+   s[0] = SHOW;
+}
+uint32_t
+mf_hw_cycles(struct mf_hw *h)
+{
+   uint32_t frames, cycles;
+   dev_status(h->d, &frames, &cycles);
+   return cycles;
+}
+bool
+mf_hw_overflow(struct mf_hw *h)
+{
+   return dev_bin_overflow(h->d);
+}
+
+struct mf_hw *
+mf_hw_open(struct mf_hw_info *i, const char **why)
+{
+   struct mf_hw *h = calloc(1, sizeof *h);
+   if (!h)
+      return NULL;
+   *why = "no core of the OpenGL ES 2.0 profile, or no session with it (the "
+          "reason is above)";
+   if (!(h->d = dev_open_es2(0)))
+      goto bad;
+   *why = "the core is too old: it has no derivatives (level 2)";
+   if (dev_es2_level(h->d) < 2)
+      goto bad;
+   *why = "no write-combined mapping of the core's memory (/dev/fb0)";
+   uint8_t *w = dev_window_wc(h->d);
+   if (!w)
+      goto bad;
+   *(volatile uint32_t *)dev_ptr(h->d, SHOWN) = 0;
+   i->mem = w - PND_WINDOW;
+   i->base = HEAP;
+   i->size = HEAP_END - HEAP;
+   i->level = dev_es2_level(h->d);
+   return h;
+bad:
+   mf_hw_close(h);
+   return NULL;
+}
+void
+mf_hw_close(struct mf_hw *h)
+{
+   if (!h)
+      return;
+   if (h->d)
+      dev_close(h->d);
+   free(h);
+}

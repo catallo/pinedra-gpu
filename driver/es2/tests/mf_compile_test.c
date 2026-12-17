@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+/* Reads TGSI programs between lines "FRAG" and "END" from stdin; a line "KEY
+ * abcd n" sets the swizzle of sampler n, and "DOT 1" lets it use the core's dot
+ * product. Prints each compiled program for test_compiler.py. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "tgsi/tgsi_parse.h"
+#include "tgsi/tgsi_text.h"
+#include "mf_compile.h"
+int main(void)
+{
+    static char line[4096], text[1 << 20];
+    static struct tgsi_token tok[1 << 16];
+    size_t n = 0;
+    bool on = false;
+    struct mf_key key = {0};
+    for (int i = 0; i < 8; i++)
+        for (int k = 0; k < 4; k++)
+            key.swz[i][k] = k;
+    while (fgets(line, sizeof line, stdin)) {
+        if (!strncmp(line, "KEY", 3)) {
+            const int u = strlen(line) > 9 ? line[9] - '0' : 0;
+            for (int k = 0; k < 4; k++)
+                key.swz[u & 7][k] = line[4 + k] - '0';
+            continue;
+        }
+        if (!strncmp(line, "DOT", 3)) {
+            key.dot = line[4] == '1';
+            continue;
+        }
+        if (!strcmp(line, "FRAG\n")) {
+            on = true;
+            n = 0;
+        }
+        if (!on)
+            continue;
+        n += snprintf(text + n, sizeof text - n, "%s", line);
+        char *e = strstr(line, ": END");
+        if (!e || (e[5] != '\n' && e[5] != 0))
+            continue;
+        on = false;
+        struct mf_prog p;
+        if (!tgsi_text_translate(text, tok, 1 << 16)) {
+            printf("bad text\n");
+            continue;
+        }
+        if (!mf_compile(tok, &key, &p)) {
+            printf("error %s\n", p.error);
+            continue;
+        }
+        printf("ok %u %u %u %u %d %d %d", p.n, p.slots, p.regs, p.varyings, p.kill, p.coord, p.face);
+        for (unsigned i = 0; i < p.n; i++)
+            printf(" %08x%08x%08x", p.code[i][2], p.code[i][1], p.code[i][0]);
+        for (unsigned i = 0; i < p.slots; i++)
+            for (int k = 0; k < 4; k++) {
+                struct mf_scalar *s = &p.slot[i][k];
+                if (s->imm)
+                    printf(" i%.9g", s->value);
+                else
+                    printf(" c%u.%u", s->index, s->comp);
+            }
+        printf(" from");
+        for (unsigned k = 0; k < p.varyings; k++)
+            printf(" %u", p.from[k]);
+        if (p.coord)
+            printf(" %u", p.inputs);
+        if (p.face)
+            printf(" F");
+        printf("\n");
+        mf_prog_free(&p);
+    }
+    return 0;
+}

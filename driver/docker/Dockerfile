@@ -4,7 +4,8 @@
 # PhysicsFS and PNG headers, scons and CMake (3.25 from bullseye-backports, as
 # ioquake3 asks) are for the game ports, and so is the rest for Warzone 2100: a native
 # compiler and autotools, bison, flex, zip, the X11 headers GL/glx.h includes, and the
-# armhf libraries it links. Bullseye lives on archive.debian.org now.
+# armhf libraries it links. Meson, ninja, Mako and libdrm and expat for both machines build Mesa 21.3.9 for the ES2
+# profile's driver (driver/es2/build.sh). Bullseye lives on archive.debian.org now.
 FROM debian:bullseye-slim
 RUN printf 'deb http://archive.debian.org/debian bullseye main\ndeb http://archive.debian.org/debian-security bullseye-security main\ndeb http://archive.debian.org/debian bullseye-backports main\n' > /etc/apt/sources.list \
     && dpkg --add-architecture armhf \
@@ -15,6 +16,7 @@ RUN printf 'deb http://archive.debian.org/debian bullseye main\ndeb http://archi
         build-essential autoconf automake libtool gettext autopoint bison flex zip unzip libx11-dev \
         libtheora-dev:armhf libvorbis-dev:armhf libogg-dev:armhf libpopt-dev:armhf libfreetype6-dev:armhf \
         libfontconfig1-dev:armhf zlib1g-dev:armhf \
+        meson ninja-build python3-mako libdrm-dev libdrm-dev:armhf libexpat1-dev libexpat1-dev:armhf zlib1g-dev \
     && apt-get install -y --no-install-recommends -t bullseye-backports cmake \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /work

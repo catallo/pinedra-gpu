@@ -24,6 +24,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       code: ${{ steps.p.outputs.code }}
+      es2: ${{ steps.p.outputs.es2 }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -44,8 +45,15 @@ jobs:
           if [ -n "$range" ] && files=$(git diff --name-only $range 2>/dev/null) && [ -n "$files" ]; then
             echo "$files" | grep -qvE '(\.md$|^doc/[^/]*\.svg$|^assets/|^COPYING|^\.gitignore$)' || code=false
           fi
-          echo "$(echo "$files" | grep -c .) files changed, code=$code"
+          # the ES2 driver's Mesa build: on main, and where its driver, the device layer, the model it is checked
+          # against or the build image changed
+          es2=false
+          if [ "$EVENT" != pull_request ] || [ -z "$range" ]; then es2=$code
+          elif echo "$files" | grep -qE '^(driver/es2/|driver/src/dev\.[ch]$|driver/docker/|model/es2_c/|model/pinedra/es2/)'; then es2=true
+          fi
+          echo "$(echo "$files" | grep -c .) files changed, code=$code, es2=$es2"
           echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "es2=$es2" >> "$GITHUB_OUTPUT"
 
   model:
     needs: plan
@@ -138,6 +146,36 @@ jobs:
           name: libgl-armhf
           path: work/runtime/lib/
 
+  # the ES2 profile's driver (driver/es2): Mesa 21.3.9 built with it for the MiSTer and for the PC, and its checks on
+  # the PC: the shader compiler against the model, the scenes on the C model against softpipe. The download and both
+  # builds come from the cache, which main's runs keep up to date, so a run builds only what changed.
+  es2-driver:
+    needs: plan
+    if: needs.plan.outputs.es2 == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache/restore@v4
+        with:
+          path: work
+          key: es2-mesa-${{ hashFiles('driver/es2/hook.py', 'driver/es2/build*.sh', 'driver/docker/Dockerfile') }}-${{ github.run_id }}
+          restore-keys: es2-mesa-${{ hashFiles('driver/es2/hook.py', 'driver/es2/build*.sh', 'driver/docker/Dockerfile') }}-
+      - name: The build container
+        run: docker build -t pinedra-arm driver/docker
+      - name: Mesa with the driver, for the MiSTer and for the PC
+        run: driver/es2/build.sh work all
+      - name: The checks
+        run: driver/es2/tests/run.sh work
+      - if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: work
+          key: es2-mesa-${{ hashFiles('driver/es2/hook.py', 'driver/es2/build*.sh', 'driver/docker/Dockerfile') }}-${{ github.run_id }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: es2-armhf
+          path: work/es2/arm/lib/
+
   secret-scan:
     runs-on: ubuntu-24.04
     steps:
@@ -150,14 +188,16 @@ jobs:
   result:
     name: CI result
     if: always()
-    needs: [plan, model, benches, host, arm, secret-scan]
+    needs: [plan, model, benches, host, arm, es2-driver, secret-scan]
     runs-on: ubuntu-24.04
     steps:
       - name: Everything passed
         run: |
           code="${{ needs.plan.outputs.code }}"
-          echo "code $code: model ${{ needs.model.result }}, benches ${{ needs.benches.result }}, host ${{ needs.host.result }}, arm ${{ needs.arm.result }}, secret scan ${{ needs.secret-scan.result }}"
+          echo "code $code: model ${{ needs.model.result }}, benches ${{ needs.benches.result }}, host ${{ needs.host.result }}, arm ${{ needs.arm.result }}, es2 driver ${{ needs.es2-driver.result }}, secret scan ${{ needs.secret-scan.result }}"
           [ "${{ needs.plan.result }}" = success ] && [ "${{ needs.secret-scan.result }}" = success ] || exit 1
           for r in "${{ needs.model.result }}" "${{ needs.benches.result }}" "${{ needs.host.result }}" "${{ needs.arm.result }}"; do
             [ "$r" = success ] || { [ "$r" = skipped ] && [ "$code" = false ]; } || exit 1
           done
+          r="${{ needs.es2-driver.result }}"
+          [ "$r" = success ] || { [ "$r" = skipped ] && [ "${{ needs.plan.outputs.es2 }}" = false ]; } || exit 1

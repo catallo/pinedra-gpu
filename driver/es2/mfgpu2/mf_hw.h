@@ -1,0 +1,35 @@
+/* SPDX-License-Identifier: LGPL-3.0-only. Copyright (C) 2026 Grant McNaught.
+ * Part of the mfgpu2 Mesa driver, see COPYING.LESSER */
+/* The GPU in the FPGA. */
+#ifndef MF_HW_H
+#define MF_HW_H
+#include <stdbool.h>
+#include <stdint.h>
+struct mf_hw;
+struct mf_hw_info {
+   uint8_t *mem;
+   uint32_t base, size, level;
+}; /* mem + a is what the GPU has at a, for a from base to base + size: the
+      driver's memory. level: the core's, 3 or more has the dot product */
+struct mf_hw *mf_hw_open(
+   struct mf_hw_info *,
+   const char **why); /* NULL: no such core, or another program has it */
+void mf_hw_close(struct mf_hw *);
+void
+mf_hw_part(struct mf_hw *, const uint32_t *words,
+           unsigned n); /* without a fence: the rest of the frame follows */
+uint32_t
+mf_hw_submit(struct mf_hw *, const uint32_t *words,
+             unsigned n); /* whole packets. Returns the number to wait for */
+bool mf_hw_wait(struct mf_hw *,
+                uint32_t number); /* false: the GPU does not answer */
+bool mf_hw_done(struct mf_hw *, uint32_t number);
+void mf_hw_vsync(struct mf_hw *); /* waits for a refresh of the screen, if none
+                                     came since the last call */
+void mf_hw_shown(struct mf_hw *h, unsigned width, unsigned height,
+                 unsigned stride);     /* notes the size of the pictures for
+                                          programs that read the screen */
+uint32_t mf_hw_cycles(struct mf_hw *); /* of the last frame, at 100 MHz */
+bool
+mf_hw_overflow(struct mf_hw *); /* the bin heap was too small since the start */
+#endif

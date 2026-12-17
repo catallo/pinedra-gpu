@@ -1,0 +1,717 @@
+/* SPDX-License-Identifier: LGPL-3.0-only. Copyright (C) 2026 Grant McNaught.
+ * Part of the mfgpu2 Mesa driver, see COPYING.LESSER */
+/* What the GPU can do, its memory, and showing a finished picture. */
+#include <stdio.h>
+#include "compiler/nir/nir.h"
+#include "frontend/sw_winsys.h"
+#include "nir/nir_to_tgsi.h"
+#include "tgsi/tgsi_dump.h"
+#include "tgsi/tgsi_parse.h"
+#include "tgsi/tgsi_scan.h"
+#include "util/format/u_format.h"
+#include "util/os_time.h"
+#include "util/u_debug.h"
+#include "util/u_math.h"
+#include "util/u_memory.h"
+#include "util/u_screen.h"
+#include "mf_compile.h"
+#include "mf_driver.h"
+#include "mf_public.h"
+
+#ifdef MFGPU2_MODEL /* see meson.build. The model is under the GPL 3, so a     \
+                       driver built with it is too. The MiSTer's has none of   \
+                       it. */
+#include "mfgpu2.h"
+#else
+struct mfgpu2_stats {
+   uint64_t triangles, quads, pixels, instructions;
+};
+static struct mfgpu2 *
+mfgpu2_new(void *m, size_t n)
+{
+   return NULL;
+}
+static void
+mfgpu2_free(struct mfgpu2 *g)
+{
+}
+static int
+mfgpu2_run(struct mfgpu2 *g, const uint32_t *w, size_t n)
+{
+   return -1;
+}
+static const struct mfgpu2_stats *
+mfgpu2_get_stats(const struct mfgpu2 *g)
+{
+   return NULL;
+}
+#endif
+
+static bool
+done(struct mf_screen *s, uint32_t number)
+{
+   return !s->hw || mf_hw_done(s->hw, number);
+}
+void
+mf_wait(struct mf_screen *s, uint32_t number)
+{
+   if (done(s, number))
+      return;
+   const uint64_t t = s->stats ? os_time_get_nano() : 0;
+   mf_hw_wait(s->hw, number);
+   if (s->stats)
+      s->ns += os_time_get_nano() - t;
+}
+
+/* Memory that is freed stays as it is until the GPU is done with everything it
+ * has so far. */
+static void
+reclaim(struct mf_screen *s)
+{
+   unsigned k = 0;
+   while (k < s->nfreed && done(s, s->freed[k].number)) {
+      util_vma_heap_free(&s->heap, s->freed[k].addr, s->freed[k].bytes);
+      k++;
+   }
+   if (k)
+      memmove(s->freed, s->freed + k, (s->nfreed -= k) * sizeof *s->freed);
+}
+uint32_t
+mf_alloc(struct mf_screen *s, uint32_t bytes)
+{
+   mtx_lock(&s->lock);
+   reclaim(s);
+   uint32_t a = util_vma_heap_alloc(&s->heap, align(bytes, 64), 64);
+   if (!a && s->nfreed) {
+      mf_wait(s, s->last);
+      reclaim(s);
+      a = util_vma_heap_alloc(&s->heap, align(bytes, 64), 64);
+   }
+   mtx_unlock(&s->lock);
+   return a;
+}
+void
+mf_free(struct mf_screen *s, uint32_t addr, uint32_t bytes)
+{
+   if (!addr)
+      return;
+   mtx_lock(&s->lock);
+   bytes = align(bytes, 64);
+   reclaim(s);
+   if (done(s, s->last))
+      util_vma_heap_free(&s->heap, addr, bytes);
+   else {
+      if (s->nfreed == s->freed_room) {
+         s->freed_room = s->freed_room ? 2 * s->freed_room : 256;
+         s->freed = realloc(s->freed, s->freed_room * sizeof *s->freed);
+      }
+      s->freed[s->nfreed++] = (struct mf_freed){addr, bytes, s->last};
+   }
+   mtx_unlock(&s->lock);
+}
+static void
+send(struct mf_screen *s, const uint32_t *w, unsigned n,
+     bool last) /* with the lock */
+{
+   if (s->hw) {
+      if (last)
+         s->last = mf_hw_submit(s->hw, w, n);
+      else
+         mf_hw_part(s->hw, w, n);
+      return;
+   }
+   const uint64_t t = s->stats ? os_time_get_nano() : 0;
+   const int e = mfgpu2_run(s->gpu, w, n);
+   if (e)
+      fprintf(stderr, "mfgpu2: the GPU stopped with error %d\n", e);
+   if (s->stats)
+      s->ns += os_time_get_nano() - t;
+   s->last += last;
+}
+/* The GPU has part of a context's frame, and another context comes with
+ * commands. So that part becomes a frame by itself, and the rest one that
+ * begins with its picture */
+static void
+cut(struct mf_screen *s)
+{
+   struct mf_context *c = s->partial;
+   uint32_t w[3];
+   if (!c)
+      return;
+   memcpy(w, c->ending, sizeof w);
+   w[2] |= MF_OFFSCREEN << 16;
+   if (c->cut)
+      mf_split(w);
+   send(s, w, 3, true);
+   c->cut = c->again = true;
+   s->partial = NULL;
+}
+uint32_t
+mf_run(struct mf_screen *s, const uint32_t *w, unsigned n)
+{
+   mtx_lock(&s->lock);
+   s->runs++;
+   cut(s);
+   send(s, w, n, true);
+   const uint32_t k = s->last;
+   mtx_unlock(&s->lock);
+   if (s->sync)
+      mf_wait(s, k);
+   return k;
+}
+static void
+spoil(struct mf_screen
+         *s) /* for the test: what another context may leave behind. Not 0x44,
+                the offset of the window: all leave that at 0 */
+{
+   uint32_t w[9] = {0};
+   for (unsigned r = 0; r < 0x48; r++)
+      if (r != 0x44 && (r < 0x20 || r >= 0x40)) {
+         w[0] = 1u << 24 | r;
+         w[1] = 0x00010001;
+         send(s, w, 2, false);
+      }
+   for (unsigned t = 0; t < 8; t++) {
+      memset(w, 0, sizeof w);
+      w[0] = 6u << 24 | t << 16;
+      send(s, w, 9, false);
+   }
+}
+uint32_t
+mf_give(struct mf_context *c, bool last)
+{
+   static const uint8_t len[9] = {1, 2, 4, 1, 1, 3, 9, 4, 2};
+   struct mf_screen *s = c->screen;
+   mtx_lock(&s->lock);
+   if (s->partial != c)
+      cut(s);
+   if (c->again) { /* the other context has changed the GPU's state: all that
+                      was set so far, but not drawn again */
+      for (unsigned i = 0, n; i < c->given; i += n) {
+         const unsigned op = c->cmd[i] >> 24;
+         n = len[op];
+         if (op == 1 || op == 6 || op == 7)
+            send(s, c->cmd + i, n, false);
+      } /* SET_REG, BIND_TEXTURE, SET_FB */
+      c->again = false;
+   }
+   if (last) {
+      uint32_t w[3];
+      memcpy(w, c->ending, sizeof w);
+      if (c->cut)
+         mf_split(w);
+      s->runs++;
+      send(s, c->cmd + c->given, c->ncmd - c->given, false);
+      send(s, w, 3, true);
+      s->partial = NULL;
+   } else {
+      send(s, c->cmd + c->given, c->ncmd - c->given, false);
+      s->partial = c;
+      if (s->parts < 0) {
+         cut(s);
+         spoil(s);
+      }
+   }
+   c->given = c->ncmd;
+   c->fresh = 0;
+   const uint32_t k = s->last;
+   mtx_unlock(&s->lock);
+   if (last && s->sync)
+      mf_wait(s, k);
+   return k;
+}
+
+static const char *
+name(struct pipe_screen *s)
+{
+   return "mfgpu2";
+}
+static const nir_shader_compiler_options options = {
+   .fuse_ffma32 = true,
+   .lower_bitops = true,
+   .lower_fdiv = true,
+   .lower_flrp32 = true,
+   .force_indirect_unrolling = ~0,
+   .lower_extract_byte = true,
+   .lower_extract_word = true,
+   .lower_insert_byte = true,
+   .lower_insert_word = true,
+   .lower_fdph = true,
+   .lower_flrp64 = true,
+   .lower_fmod = true,
+   .lower_rotate = true,
+   .lower_uniforms_to_ubo = true,
+   .lower_vector_cmp = true,
+   .use_interpolated_input_intrinsics = true,
+};
+static const void *
+compiler_options(struct pipe_screen *s, enum pipe_shader_ir ir,
+                 enum pipe_shader_type t)
+{
+   return &options;
+}
+
+static int
+get_param(struct pipe_screen *s, enum pipe_cap c)
+{
+   switch (c) {
+   case PIPE_CAP_NPOT_TEXTURES:
+   case PIPE_CAP_BLEND_EQUATION_SEPARATE:
+   case PIPE_CAP_POINT_SPRITE:
+   case PIPE_CAP_TEXTURE_SWIZZLE:
+   case PIPE_CAP_TGSI_TEXCOORD:
+   case PIPE_CAP_TGSI_FS_COORD_ORIGIN_UPPER_LEFT:
+   case PIPE_CAP_TGSI_FS_COORD_PIXEL_CENTER_HALF_INTEGER:
+   case PIPE_CAP_VERTEX_COLOR_UNCLAMPED:
+   case PIPE_CAP_FRAGMENT_COLOR_CLAMPED:
+   case PIPE_CAP_GENERATE_MIPMAP:
+   case PIPE_CAP_CLEAR_SCISSORED:
+   case PIPE_CAP_MAX_RENDER_TARGETS:
+   case PIPE_CAP_UMA:
+   case PIPE_CAP_ACCELERATED:
+   case PIPE_CAP_MAX_VIEWPORTS:
+   case PIPE_CAP_OCCLUSION_QUERY:
+   case PIPE_CAP_MIXED_FRAMEBUFFER_SIZES:
+      return 1;
+   case PIPE_CAP_GLSL_FEATURE_LEVEL:
+   case PIPE_CAP_GLSL_FEATURE_LEVEL_COMPATIBILITY:
+      return 120; /* SPEC 8 */
+   case PIPE_CAP_USER_VERTEX_BUFFERS:
+      return !mf_screen(s)
+                 ->threaded; /* else Mesa copies them when the program calls */
+   case PIPE_CAP_BUFFER_MAP_PERSISTENT_COHERENT:
+      return mf_screen(s)->threaded;
+   case PIPE_CAP_MAX_TEXTURE_2D_SIZE:
+      return MF_MAX_SIZE;
+   case PIPE_CAP_MAX_TEXTURE_CUBE_LEVELS:
+      return MF_LEVELS;
+   case PIPE_CAP_MAX_VARYINGS:
+      return 8;
+   case PIPE_CAP_MAX_VERTEX_ATTRIB_STRIDE:
+      return 2048;
+   case PIPE_CAP_CONSTANT_BUFFER_OFFSET_ALIGNMENT:
+      return 16;
+   case PIPE_CAP_MIN_MAP_BUFFER_ALIGNMENT:
+      return 64;
+   case PIPE_CAP_VENDOR_ID:
+   case PIPE_CAP_DEVICE_ID:
+      return 0xFFFFFFFF;
+   case PIPE_CAP_FRAGMENT_SHADER_DERIVATIVES:
+      return 1;
+   case PIPE_CAP_VIDEO_MEMORY:
+      return mf_screen(s)->size >> 20;
+   case PIPE_CAP_PCI_GROUP:
+   case PIPE_CAP_PCI_BUS:
+   case PIPE_CAP_PCI_DEVICE:
+   case PIPE_CAP_PCI_FUNCTION:
+   case PIPE_CAP_SHAREABLE_SHADERS:
+   case PIPE_CAP_FRAGMENT_SHADER_TEXTURE_LOD:
+   case PIPE_CAP_MAX_TEXTURE_3D_LEVELS:
+   case PIPE_CAP_PREFER_BLIT_BASED_TEXTURE_TRANSFER:
+      return 0;
+   default:
+      return u_pipe_screen_get_param_defaults(s, c);
+   }
+}
+
+static int
+get_shader_param(struct pipe_screen *s, enum pipe_shader_type t,
+                 enum pipe_shader_cap c)
+{
+   if (t != PIPE_SHADER_VERTEX && t != PIPE_SHADER_FRAGMENT)
+      return 0;
+   switch (c) {
+   case PIPE_SHADER_CAP_PREFERRED_IR:
+      return PIPE_SHADER_IR_NIR;
+   case PIPE_SHADER_CAP_SUPPORTED_IRS:
+      return 1 << PIPE_SHADER_IR_NIR | 1 << PIPE_SHADER_IR_TGSI;
+   case PIPE_SHADER_CAP_INTEGERS:
+   case PIPE_SHADER_CAP_FP16:
+   case PIPE_SHADER_CAP_INT16:
+      return 0;
+   default:
+      break;
+   }
+   if (t == PIPE_SHADER_VERTEX)
+      switch (c) { /* run by the draw module */
+      case PIPE_SHADER_CAP_MAX_INPUTS:
+         return 16;
+      case PIPE_SHADER_CAP_MAX_CONST_BUFFER_SIZE:
+         return 256 * 16;
+      case PIPE_SHADER_CAP_MAX_CONST_BUFFERS:
+         return 1;
+      case PIPE_SHADER_CAP_MAX_TEXTURE_SAMPLERS:
+      case PIPE_SHADER_CAP_MAX_SAMPLER_VIEWS:
+      case PIPE_SHADER_CAP_MAX_SHADER_BUFFERS:
+      case PIPE_SHADER_CAP_MAX_SHADER_IMAGES:
+         return 0;
+      default:
+         return draw_get_shader_param_no_llvm(t, c);
+      }
+   switch (c) {
+   case PIPE_SHADER_CAP_MAX_INSTRUCTIONS:
+   case PIPE_SHADER_CAP_MAX_ALU_INSTRUCTIONS:
+   case PIPE_SHADER_CAP_MAX_TEX_INSTRUCTIONS:
+   case PIPE_SHADER_CAP_MAX_TEX_INDIRECTIONS:
+      return 1024;
+   case PIPE_SHADER_CAP_MAX_INPUTS:
+      return 10; /* 8 varyings, gl_FragCoord, gl_FrontFacing */
+   case PIPE_SHADER_CAP_MAX_OUTPUTS:
+      return 1;
+   case PIPE_SHADER_CAP_MAX_CONST_BUFFER_SIZE:
+      return 64 * 16;
+   case PIPE_SHADER_CAP_MAX_CONST_BUFFERS:
+      return 1;
+   case PIPE_SHADER_CAP_MAX_TEMPS:
+      return 256; /* before registers are assigned */
+   case PIPE_SHADER_CAP_MAX_TEXTURE_SAMPLERS:
+   case PIPE_SHADER_CAP_MAX_SAMPLER_VIEWS:
+      return MF_UNITS;
+   case PIPE_SHADER_CAP_MAX_UNROLL_ITERATIONS_HINT:
+      return 64;
+   default:
+      return 0;
+   }
+}
+
+static float
+get_paramf(struct pipe_screen *s, enum pipe_capf c)
+{
+   switch (c) {
+   case PIPE_CAPF_MAX_LINE_WIDTH:
+   case PIPE_CAPF_MAX_LINE_WIDTH_AA:
+   case PIPE_CAPF_MAX_POINT_WIDTH:
+   case PIPE_CAPF_MAX_POINT_WIDTH_AA:
+      return 255;
+   case PIPE_CAPF_MAX_TEXTURE_LOD_BIAS:
+      return 16;
+   default:
+      return 0;
+   }
+}
+
+static bool
+format_check(struct pipe_screen *s, enum pipe_format f,
+             enum pipe_texture_target t, unsigned samples, unsigned storage,
+             unsigned bind)
+{
+   uint8_t fmt, cpp;
+   const struct util_format_description *d = util_format_description(f);
+   if (samples > 1 || storage > 1 || !d)
+      return false;
+   if (t == PIPE_BUFFER)
+      return d->layout == UTIL_FORMAT_LAYOUT_PLAIN &&
+             !(bind & (PIPE_BIND_RENDER_TARGET | PIPE_BIND_SAMPLER_VIEW));
+   if (t != PIPE_TEXTURE_2D && t != PIPE_TEXTURE_CUBE && t != PIPE_TEXTURE_RECT)
+      return false;
+   if (bind &
+       (PIPE_BIND_VERTEX_BUFFER | PIPE_BIND_INDEX_BUFFER | PIPE_BIND_LINEAR))
+      return false;
+   if (mf_is_depth(f))
+      return !(bind & (PIPE_BIND_RENDER_TARGET | PIPE_BIND_DISPLAY_TARGET)) &&
+             t != PIPE_TEXTURE_CUBE;
+   if (bind & PIPE_BIND_DEPTH_STENCIL || !mf_gpu_format(f, &fmt, &cpp))
+      return false;
+   if (f == PIPE_FORMAT_R8G8B8A8_SRGB && !mf_screen(s)->astc)
+      return false;
+   if (util_format_is_compressed(f))
+      return !(bind & (PIPE_BIND_RENDER_TARGET | PIPE_BIND_DISPLAY_TARGET |
+                       PIPE_BIND_SCANOUT | PIPE_BIND_BLENDABLE));
+   if (bind & (PIPE_BIND_DISPLAY_TARGET | PIPE_BIND_SCANOUT) &&
+       (cpp != 4 || f == PIPE_FORMAT_R8G8B8A8_UNORM ||
+        f == PIPE_FORMAT_R8G8B8A8_SRGB))
+      return false; /* the screen reads BGRA */
+   return (fmt <= FMT_4444 && !util_format_is_srgb(f)) ||
+          !(bind & (PIPE_BIND_RENDER_TARGET |
+                    PIPE_BIND_BLENDABLE)); /* Mesa draws to sRGB textures as to
+                                              plain ones */
+}
+
+static bool
+format_ok(struct pipe_screen *s, enum pipe_format f, enum pipe_texture_target t,
+          unsigned samples, unsigned storage, unsigned bind)
+{
+   bool ok = format_check(s, f, t, samples, storage, bind);
+   if (!ok && mf_screen(s)->debug &&
+       bind & (PIPE_BIND_RENDER_TARGET | PIPE_BIND_DEPTH_STENCIL))
+      fprintf(stderr, "mfgpu2: refused %s, target %d, %u samples, use %x\n",
+              util_format_short_name(f), t, samples, bind);
+   return ok;
+}
+
+/* The core shows a picture where it lies: that of a frame that is not
+   OFFSCREEN. This is the picture's last frame (sent), or else one that draws
+   nothing. Such a one costs time: its end waits for the frame before, and only
+   then the core begins with the next picture's triangles. The next picture is
+   drawn elsewhere, since the screen goes on reading this one. */
+static void
+screen(struct mf_screen *s, struct mf_resource *t, uint32_t sent)
+{
+   unsigned stride;
+   const uint32_t a = mf_level(t, 0, 0, &stride),
+                  w[5] = {7u << 24, a, t->base.width0 | t->base.height0 << 16,
+                          stride, 4u << 24};
+   const uint32_t before = s->picture;
+   s->picture = sent ? sent : mf_run(s, w, 5);
+   mf_wait(s, before);
+   if (s->vsync)
+      mf_hw_vsync(s->hw);
+   mf_hw_shown(s->hw, t->base.width0, t->base.height0,
+               stride); /* the GPU is at most one picture behind */
+   if (!s->overflow && mf_hw_overflow(s->hw)) {
+      s->overflow = true;
+      fprintf(stderr,
+              "mfgpu2: the bin heap was too small, triangles are missing\n");
+   }
+   for (int k = 0; k < 2; k++)
+      if (!t->other[k] && !(t->other[k] = mf_alloc(s, t->bytes)))
+         return;
+   t->addr = t->other[0];
+   t->other[0] = t->other[1];
+   t->other[1] = a;
+   t->blank = true;
+}
+
+static void
+finish_picture(struct mf_screen *s, struct mf_context *c,
+               struct pipe_resource *r, bool shown)
+{
+   struct mf_resource *t = mf_resource(r);
+   uint32_t sent = 0;
+   if (c && c->open && t->used == c->seq) {
+      const unsigned w = r->width0, h = r->height0;
+      c->show = s->hw && shown && !s->trace && c->fb.nr_cbufs &&
+                c->fb.cbufs[0] && c->fb.cbufs[0]->texture == r &&
+                c->fb.width == w && c->fb.height == h && w <= MF_MAX_SIDE &&
+                h <= MF_MAX_SIDE &&
+                DIV_ROUND_UP(w, 32) * DIV_ROUND_UP(h, 32) <=
+                   MF_MAX_TILES; /* not one that mf_flush() draws in pieces */
+      mf_flush(c);
+      if (c->show)
+         sent = c->arena_busy[c->turn];
+      c->show = false;
+   }
+   if (s->stats && shown) { /* one line a picture: what it cost */
+      static struct mfgpu2_stats o, none;
+      const struct mfgpu2_stats *g = s->hw ? &none : mfgpu2_get_stats(s->gpu);
+      uint64_t now = os_time_get_nano();
+      fprintf(stderr,
+              "mfgpu2 picture %llu: %.1f ms, waited %.1f ms, %llu parts, %llu "
+              "triangles, %llu quads, %llu pixels, %llu instructions\n",
+              (unsigned long long)++s->shown, (now - s->last_show) / 1e6,
+              s->ns / 1e6, (unsigned long long)s->runs,
+              (unsigned long long)(g->triangles - o.triangles),
+              (unsigned long long)(g->quads - o.quads),
+              (unsigned long long)(g->pixels - o.pixels),
+              (unsigned long long)(g->instructions - o.instructions));
+      o = *g;
+      s->last_show = now;
+      s->ns = s->runs = 0;
+   }
+   if (s->hw && shown)
+      screen(s, t, sent);
+}
+static void
+on_screen(struct mf_screen *s, struct mf_context *c, struct pipe_resource *r)
+{
+   finish_picture(s, c, r, true);
+}
+
+static void
+show(struct pipe_screen *ps, struct pipe_context *pipe, struct pipe_resource *r,
+     unsigned level, unsigned layer, void *drawable, struct pipe_box *box)
+{
+   struct mf_screen *s = mf_screen(ps);
+   struct mf_resource *t = mf_resource(r);
+   unsigned stride;
+   if (!t->dt)
+      return;
+   if (s->hw && box && mf_thread_later(pipe, r, on_screen))
+      return;
+   if (s->hw && !box && pipe && s->threaded) {
+      pipe->flush(pipe, NULL, 0);
+      return;
+   } /* comes before each swap: nothing to wait for */
+   if (pipe && s->threaded)
+      pipe = threaded_context_unwrap_sync(pipe);
+   finish_picture(s, pipe ? mf_context(pipe) : NULL, r, box || !s->hw);
+   if (s->hw)
+      return; /* without a box it is only a glFlush */
+   uint8_t *d = s->winsys->displaytarget_map(s->winsys, t->dt, PIPE_MAP_WRITE);
+   const uint8_t *a = s->mem + mf_level(t, 0, 0, &stride);
+   for (unsigned y = 0; d && y < r->height0; y++)
+      memcpy(d + y * t->dt_stride, a + y * stride, r->width0 * 4);
+   if (d)
+      s->winsys->displaytarget_unmap(s->winsys, t->dt);
+   s->winsys->displaytarget_display(s->winsys, t->dt, drawable, box);
+}
+
+/* a fence is the number of a submission */
+static void
+fence_ref(struct pipe_screen *s, struct pipe_fence_handle **p,
+          struct pipe_fence_handle *f)
+{
+   *p = f;
+}
+static bool
+fence_finish(struct pipe_screen *s, struct pipe_context *c,
+             struct pipe_fence_handle *f, uint64_t t)
+{
+   const uint32_t k = (uintptr_t)f;
+   if (t)
+      mf_wait(mf_screen(s), k);
+   return done(mf_screen(s), k);
+}
+static uint64_t
+timestamp(struct pipe_screen *s)
+{
+   return os_time_get_nano();
+}
+
+static void
+destroy(struct pipe_screen *ps)
+{
+   struct mf_screen *s = mf_screen(ps);
+   mf_wait(s, s->last);
+   reclaim(s);
+   free(s->freed);
+   util_vma_heap_finish(&s->heap);
+   mtx_destroy(&s->lock);
+   slab_destroy_parent(&s->transfers);
+   util_idalloc_mt_fini(&s->buffer_ids);
+   if (s->hw) {
+      if (!s->overflow && mf_hw_overflow(s->hw))
+         fprintf(stderr,
+                 "mfgpu2: the bin heap was too small, triangles are missing\n");
+      mf_hw_close(s->hw);
+   } else {
+      mfgpu2_free(s->gpu);
+      os_free_aligned(s->mem);
+   }
+   if (s->winsys->destroy)
+      s->winsys->destroy(s->winsys);
+   FREE(s);
+}
+
+/* A shader that does not fit fails to link, so that the program can use
+ * another. (Texture formats that need extra instructions are only known when it
+ * draws.) */
+static char *
+finalize(struct pipe_screen *s, void *nir)
+{
+   if (((struct nir_shader *)nir)->info.stage != MESA_SHADER_FRAGMENT)
+      return NULL;
+   const struct tgsi_token *t = nir_to_tgsi(nir_shader_clone(NULL, nir), s);
+   struct mf_key key;
+   struct mf_prog p;
+   char *error = NULL;
+   memset(&key, 0, sizeof key);
+   for (int i = 0; i < 8; i++)
+      for (int k = 0; k < 4; k++)
+         key.swz[i][k] = k;
+   if (mf_compile(t, &key, &p))
+      mf_prog_free(&p);
+   else if (asprintf(&error, "mfgpu2 cannot run this fragment shader: %s\n",
+                     p.error) < 0)
+      error = NULL;
+   if (error && mf_screen(s)->debug) {
+      fputs(error, stderr);
+      tgsi_dump(t, 0);
+   }
+   tgsi_free_tokens(t);
+   return error;
+}
+
+#ifndef MFGPU2_MODEL
+#define HOME "hw"
+#else
+#define HOME "model"
+#endif
+struct pipe_screen *
+mf_create_screen(struct sw_winsys *w)
+{
+   struct mf_screen *s = CALLOC_STRUCT(mf_screen);
+   if (!s)
+      return NULL;
+   s->size = debug_get_num_option("MFGPU2_MB", 256) << 20;
+   s->debug = debug_get_bool_option("MFGPU2_DEBUG", false);
+   s->stats = debug_get_bool_option("MFGPU2_STATS", false);
+   s->vsync = debug_get_bool_option("MFGPU2_VSYNC", true);
+   s->sync = debug_get_bool_option("MFGPU2_SYNC", false);
+   s->trace = debug_get_num_option("MFGPU2_TRACE", 0);
+   s->dump = debug_get_num_option("MFGPU2_DUMP", -1);
+   s->plain = debug_get_num_option("MFGPU2_PLAIN", 1);
+   s->direct = strcmp(debug_get_option("MFGPU2_VS", ""), "check")
+                  ? debug_get_num_option("MFGPU2_DIRECT", 1)
+                  : 0;
+   s->less = debug_get_num_option("MFGPU2_LESS", 0);
+   s->winsys = w;
+   /* MFGPU2_GPU: hw, the core in the FPGA or nothing; model, the C model. Else
+    * the core on a MiSTer, and the model elsewhere */
+   const char *which = debug_get_option("MFGPU2_GPU", HOME), *why = "";
+   uint32_t base = 4096;
+   struct mf_hw_info i;
+   if (strcmp(which, "model")) {
+      s->hw = mf_hw_open(&i, &why);
+      if (!s->hw) {
+         fprintf(stderr, "mfgpu2: no GPU: %s\n", why);
+         FREE(s);
+         return NULL;
+      }
+      s->mem = i.mem;
+      s->size = i.size;
+      base = i.base;
+   } else {
+      s->mem = os_malloc_aligned(s->size, 4096);
+      if (s->mem)
+         memset(s->mem, 0, s->size);
+      s->gpu = s->mem ? mfgpu2_new(s->mem, s->size) : NULL;
+      if (!s->gpu) {
+         os_free_aligned(s->mem);
+         FREE(s);
+         return NULL;
+      }
+   }
+   s->astc = debug_get_bool_option(
+      "MFGPU2_ASTC",
+      true); /* Mesa offers ASTC once R8G8B8A8_SRGB is there, and decodes it on
+                the CPU: 0.6 to 0.9 s for 1024 x 1024 on the Cortex-A9 */
+   s->minmax =
+      !s->hw ||
+      i.level >=
+         4; /* GL_MIN and GL_MAX blending: equation 3, from level 4 on */
+   s->dot = debug_get_bool_option("MFGPU2_DOT", true) &&
+            (!s->hw || i.level >= 3); /* use the core's dot product */
+   s->parts = debug_get_num_option(
+      "MFGPU2_PARTS",
+      !s->hw || i.level >= 3
+         ? 200
+         : 0); /* give the GPU a frame in parts of at least so many triangles.
+                  0: whole frames; below 0, a test: cut the frame at every part.
+                  Cores of level 2 may write status words over a state in the
+                  middle of a frame */
+   s->threaded = debug_get_bool_option("MFGPU2_THREAD", false);
+   slab_create_parent(&s->transfers, sizeof(struct threaded_transfer), 16);
+   util_idalloc_mt_init_tc(&s->buffer_ids);
+   mtx_init(&s->lock, mtx_plain);
+   util_vma_heap_init(&s->heap, base, s->hw ? s->size : s->size - 4096);
+   s->heap.alloc_high = false;
+   struct pipe_screen *b = &s->base;
+   b->destroy = destroy;
+   b->get_name = name;
+   b->get_vendor = name;
+   b->get_device_vendor = name;
+   b->get_param = get_param;
+   b->get_shader_param = get_shader_param;
+   b->get_paramf = get_paramf;
+   b->is_format_supported = format_ok;
+   b->get_compiler_options = compiler_options;
+   b->finalize_nir = finalize;
+   b->context_create = mf_create_context;
+   b->flush_frontbuffer = show;
+   b->fence_reference = fence_ref;
+   b->fence_finish = fence_finish;
+   b->get_timestamp = timestamp;
+   mf_init_screen_resources(b);
+   return b;
+}

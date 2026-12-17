@@ -1,0 +1,36 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-only
+# run.sh - The ES2 driver's checks on its PC build (driver/es2/build.sh WORKDIR host), in the pinedra-arm image:
+#
+#     driver/es2/tests/run.sh WORKDIR
+#
+# 1. The shader compiler: random fragment programs compiled by mf_compile.c (mf_compile_test) run on the ES2 profile's
+#    Python model and agree with Mesa's TGSI run on a floating-point interpreter (test_compiler.py), without and with
+#    the dot product of a core of level 3.
+# 2. The scenes: scenes.c draws each scene with the driver on the C model of the core (MFGPU2_GPU=model); each
+#    picture must have its recorded SHA-256 (check_scenes.py, goldens.json). The same scenes drawn by softpipe are
+#    compared with them for information (compare.py).
+# SHADERS=N sets the number of random programs of each kind (default 300). PND_IMAGE names another image.
+set -e
+HERE=$(cd "$(dirname "$0")" && pwd)
+REPO=$(cd "$HERE/../../.." && pwd)
+W=$(cd "$1" && pwd)
+docker run --rm -u "$(id -u):$(id -g)" -e N="${SHADERS:-300}" -v "$W:/w" -v "$REPO:/repo:ro" -w /w \
+    "${PND_IMAGE:-pinedra-arm}" bash -e -c '
+H=/w/es2/host; T=/repo/driver/es2/tests; bad=0
+echo "== The shader compiler against the model"
+python3 -B $T/test_compiler.py $H/mf_compile_test --random=$N --folds=$N || bad=1
+echo "== The same with the dot product (level 3)"
+python3 -B $T/test_compiler.py $H/mf_compile_test --random=$N --folds=$N --dot || bad=1
+echo "== The scenes: the driver on the C model against their goldens"
+export LD_LIBRARY_PATH=$H/lib LIBGL_DRIVERS_PATH=$H/lib/dri EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1
+for d in mfgpu2 softpipe; do
+    O=/w/es2/scenes/$d; rm -rf $O; mkdir -p $O
+    GALLIUM_DRIVER=$d MFGPU2_GPU=model $H/scenes $O > $O.log 2>&1 || { tail $O.log; bad=1; }
+    head -1 $O.log | grep -q "^$d" || { echo "the scenes were not drawn by $d:"; head -3 $O.log; bad=1; }
+done
+python3 -B $T/check_scenes.py /w/es2/scenes/mfgpu2 || bad=1
+echo "== For information: the same scenes against softpipe, whose rules differ in places (lines, 16-bit targets)"
+python3 -B $T/compare.py /w/es2/scenes/mfgpu2 /w/es2/scenes/softpipe 99 || true
+exit $bad
+'

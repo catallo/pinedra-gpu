@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: LGPL-3.0-only
+# Copyright (C) 2026 Grant McNaught. Part of the ES2 profile's Mesa driver (driver/es2).
+"""Adds the driver to a Mesa 21.3.9 tree, next to softpipe (meson option gallium-drivers=mfgpu2; at run time
+GALLIUM_DRIVER=mfgpu2), with the changes it needs in Mesa itself. hook.py MESA_DIR. Each change is made once."""
+
+import sys
+
+R = sys.argv[1] + "/"
+
+
+def put(f, after, text):
+    s = open(R + f).read()
+    if text in s:
+        return
+    assert s.count(after) == 1, (f, after)
+    open(R + f, "w").write(s.replace(after, after + text))
+
+
+put("meson_options.txt", "'lima', 'zink', 'd3d12', 'asahi', 'crocus'", ", 'mfgpu2'")
+put(
+    "meson.build",
+    "with_gallium_softpipe = gallium_drivers.contains('swrast')\n",
+    "with_gallium_mfgpu2 = gallium_drivers.contains('mfgpu2')\n",
+)
+put(
+    "src/gallium/meson.build",
+    "else\n  driver_swrast = declare_dependency()\nendif\n",
+    "if with_gallium_mfgpu2\n  subdir('drivers/mfgpu2')\nelse\n  driver_mfgpu2 = declare_dependency()\nendif\n",
+)
+put("src/gallium/targets/dri/meson.build", "    driver_swrast, driver_r300,", " driver_mfgpu2,")
+H = "src/gallium/auxiliary/target-helpers/sw_helper.h"
+put(
+    H,
+    '#ifdef GALLIUM_SOFTPIPE\n#include "softpipe/sp_public.h"\n#endif\n',
+    '\n#ifdef GALLIUM_MFGPU2\n#include "mfgpu2/mf_public.h"\n#endif\n',
+)
+put(
+    H,
+    "screen = softpipe_create_screen(winsys);\n#endif\n",
+    '\n#if defined(GALLIUM_MFGPU2)\n   if (screen == NULL && strcmp(driver, "mfgpu2") == 0)\n      screen = mf_create_screen(winsys);\n#endif\n',
+)
+
+# Array indices on drivers without integers. Mesa 21.3.9 turns integer constants into floats before it takes array
+# indices from them, so a[1] became a[0] when the shader also used 1 as a number; and it then computes indices of
+# variable elements with integer additions of floats. First each index gets a constant of its own; afterwards the index
+# arithmetic becomes float.
+F = "src/gallium/auxiliary/nir/nir_to_tgsi.c"
+put(
+    F,
+    '#include "util/debug.h"\n',
+    r"""
+static void
+mf_own_index_constants(nir_shader *s)
+{
+   nir_foreach_function(f, s) {
+      if (!f->impl) continue;
+      nir_builder b; nir_builder_init(&b, f->impl);
+      nir_foreach_block(block, f->impl) nir_foreach_instr_safe(instr, block) {
+         nir_deref_instr *d = instr->type == nir_instr_type_deref ? nir_instr_as_deref(instr) : NULL;
+         if (!d || d->deref_type != nir_deref_type_array || !nir_src_is_const(d->arr.index)) continue;
+         b.cursor = nir_before_instr(instr);
+         nir_instr_rewrite_src(instr, &d->arr.index, nir_src_for_ssa(nir_imm_int(&b, nir_src_as_int(d->arr.index))));
+      }
+   }
+}
+
+static void
+mf_float_indices(nir_shader *s)
+{
+   nir_foreach_function(f, s) {
+      if (!f->impl) continue;
+      nir_builder b; nir_builder_init(&b, f->impl);
+      nir_foreach_block(block, f->impl) nir_foreach_instr_safe(instr, block) {
+         nir_alu_instr *a = instr->type == nir_instr_type_alu ? nir_instr_as_alu(instr) : NULL;
+         if (!a || (a->op != nir_op_iadd && a->op != nir_op_imul && a->op != nir_op_ishl)) continue;
+         b.cursor = nir_before_instr(instr);
+         for (unsigned i = 0; i < 2; i++) if (nir_src_is_const(a->src[i].src)) {
+            int v = nir_src_comp_as_int(a->src[i].src, a->src[i].swizzle[0]);
+            nir_instr_rewrite_src(instr, &a->src[i].src, nir_src_for_ssa(nir_imm_float(&b, a->op == nir_op_ishl && i ? (float)(1 << v) : (float)v))); a->src[i].swizzle[0] = 0;
+         }
+         a->op = a->op == nir_op_iadd ? nir_op_fadd : nir_op_fmul;
+      }
+   }
+}
+""",
+)
+s = s0 = open(R + F).read()
+for a, b in (
+    (
+        "   } else {\n      NIR_PASS_V(s, nir_lower_int_to_float);\n",
+        "   } else {\n      mf_own_index_constants(s);\n      NIR_PASS_V(s, nir_lower_int_to_float);\n",
+    ),
+    (
+        "   NIR_PASS_V(s, nir_lower_locals_to_regs);\n   NIR_PASS_V(s, nir_opt_dce);\n\n   if (debug)",
+        "   NIR_PASS_V(s, nir_lower_locals_to_regs);\n   if (!native_integers) mf_float_indices(s);\n   NIR_PASS_V(s, nir_opt_dce);\n\n   if (debug)",
+    ),
+):
+    if b not in s:
+        assert s.count(a) == 1, (F, a)
+        s = s.replace(a, b)
+if s != s0:
+    open(R + F, "w").write(s)
+
+
+def change(f, a, b):
+    s = open(R + f).read()
+    if b in s:
+        return
+    assert s.count(a) == 1, (f, a)
+    open(R + f, "w").write(s.replace(a, b))
+
+
+# A MiSTer has no window system. There a pbuffer of the platforms surfaceless and device is the screen: eglSwapBuffers,
+# which does nothing for pbuffers, gives it to the driver. flush_frontbuffer gets a box then, and none after a glFlush.
+# The driver tells a finished picture from one in the making by that.
+change(
+    "src/egl/main/eglapi.c",
+    "   if (surf->Type != EGL_WINDOW_BIT)\n      RETURN_EGL_EVAL(disp, EGL_TRUE);\n\n   /* From the EGL 1.5 spec:\n    *\n    *    If eglSwapBuffers is called",
+    "   if (surf->Type != EGL_WINDOW_BIT && !(surf->Type == EGL_PBUFFER_BIT && (disp->Platform == _EGL_PLATFORM_SURFACELESS || disp->Platform == _EGL_PLATFORM_DEVICE)))\n      RETURN_EGL_EVAL(disp, EGL_TRUE);\n\n   /* From the EGL 1.5 spec:\n    *\n    *    If eglSwapBuffers is called",
+)
+for p in "surfaceless", "device":
+    VT = "static const struct dri2_egl_display_vtbl dri2_%s_display_vtbl = {\n" % p
+    change(
+        "src/egl/drivers/dri2/platform_%s.c" % p,
+        VT,
+        "static EGLBoolean\n"
+        + p
+        + "_swap_buffers(_EGLDisplay *disp, _EGLSurface *surf)\n{\n   struct dri2_egl_display *dri2_dpy = dri2_egl_display(disp);\n\n   if (dri2_dpy->swrast)\n"
+        "      dri2_dpy->core->swapBuffers(dri2_egl_surface(surf)->dri_drawable);\n   return EGL_TRUE;\n}\n\n"
+        + VT
+        + "   .swap_buffers = "
+        + p
+        + "_swap_buffers,\n",
+    )
+change(
+    "src/gallium/frontends/dri/drisw.c",
+    "   ptex = drawable->textures[ST_ATTACHMENT_BACK_LEFT];\n\n   if (ptex) {\n      if (ctx->pp)\n",
+    "   ptex = drawable->textures[ST_ATTACHMENT_BACK_LEFT];\n\n   if (!ptex && drawable->textures[ST_ATTACHMENT_FRONT_LEFT]) {       /* a pbuffer as the screen */\n      struct pipe_box all;\n      u_box_2d(0, 0, dPriv->w, dPriv->h, &all);\n      ctx->st->flush(ctx->st, ST_FLUSH_FRONT, NULL, NULL, NULL);\n      drisw_present_texture(ctx->st->pipe, dPriv, drawable->textures[ST_ATTACHMENT_FRONT_LEFT], &all);\n      return;\n   }\n\n   if (ptex) {\n      if (ctx->pp)\n",
+)
+
+# OpenGL 2.1 wants occlusion queries and sRGB textures. The GPU does not count pixels: GL then reports 0 bits, and ES
+# 2.0 programs, which cannot ask for the bits, get no queries. Textures are decoded when they are loaded, so a sampler
+# cannot leave that out.
+change(
+    "src/mesa/main/queryobj.c",
+    "   ctx->Const.QueryCounterBits.SamplesPassed = 64;",
+    "   ctx->Const.QueryCounterBits.SamplesPassed = 0;",
+)
+change(
+    "src/mesa/state_tracker/st_extensions.c",
+    "      { o(ARB_occlusion_query2),             PIPE_CAP_OCCLUSION_QUERY                  },\n",
+    "      /* mfgpu2: no ARB_occlusion_query2 */\n",
+)
+change(
+    "src/mesa/state_tracker/st_extensions.c",
+    "      { { o(EXT_texture_sRGB),\n          o(EXT_texture_sRGB_decode) },\n",
+    "      { { o(EXT_texture_sRGB) },\n",
+)
+
+# Vertex data, copied one attribute at a time for all vertices. The generic code goes through two function pointers for
+# each attribute of each vertex, and only x86 has anything faster.
+F = "src/gallium/auxiliary/translate/translate_generic.c"
+put(
+    F,
+    '#include "translate.h"\n',
+    r"""
+#if defined(__ARM_NEON) && defined(__arm__)
+#include <arm_neon.h>
+#define MF_COPY16(d, s) vst1q_u8((uint8_t *)(d), vld1q_u8((const uint8_t *)(s)))
+#define MF_COPY8(d, s) vst1_u8((uint8_t *)(d), vld1_u8((const uint8_t *)(s)))
+#else
+#define MF_COPY16(d, s) memcpy(d, s, 16)
+#define MF_COPY8(d, s) memcpy(d, s, 8)
+#endif
+""",
+)
+put(
+    F,
+    "/**\n * Fetch vertex attributes for 'count' vertices.\n */\n",
+    r"""static ALWAYS_INLINE unsigned
+mf_index(const void *elts, unsigned size, unsigned start, unsigned i, unsigned max)
+{
+   unsigned e = size == 4 ? ((const unsigned *)elts)[i] : size == 2 ? ((const uint16_t *)elts)[i] : start + i;
+   return MIN2(e, max);
+}
+
+/* false: something here that is left to generic_run_one. size: bytes of an element, 0 without elements */
+static ALWAYS_INLINE bool
+mf_columns(struct translate_generic *tg, const void *elts, unsigned size, unsigned start, unsigned count, char *out)
+{
+   const unsigned os = tg->translate.key.output_stride;
+
+   for (unsigned a = 0; a < tg->nr_attrib; a++) {
+      const int n = tg->attrib[a].copy_size;
+      if (tg->attrib[a].type != TRANSLATE_ELEMENT_NORMAL || tg->attrib[a].instance_divisor) return false;
+      if (n == 4 || n == 8 || n == 12 || n == 16) continue;
+      if (n >= 0 || tg->translate.key.element[a].output_format != PIPE_FORMAT_R32G32B32A32_FLOAT) return false;
+   }
+   for (unsigned a = 0; a < tg->nr_attrib; a++) {
+      const uint8_t *in = tg->attrib[a].input_ptr, *s; char *d = out + tg->attrib[a].output_offset;
+      const ptrdiff_t is = tg->attrib[a].input_stride; const unsigned max = tg->attrib[a].max_index; const float one = 1;
+      const enum pipe_format f = tg->translate.key.element[a].input_format;
+      #define EACH_VERTEX(x) for (unsigned i = 0; i < count; i++, d += os) { s = in + is * mf_index(elts, size, start, i, max); x }
+      switch (tg->attrib[a].copy_size) {
+      case 16: EACH_VERTEX(MF_COPY16(d, s);) break;
+      case 12: EACH_VERTEX(MF_COPY8(d, s); memcpy(d + 8, s + 8, 4);) break;
+      case 8: EACH_VERTEX(MF_COPY8(d, s);) break;
+      case 4: EACH_VERTEX(memcpy(d, s, 4);) break;
+      default:
+         if (f == PIPE_FORMAT_R32G32B32_FLOAT) EACH_VERTEX(MF_COPY8(d, s); memcpy(d + 8, s + 8, 4); memcpy(d + 12, &one, 4);)
+         else if (f == PIPE_FORMAT_R32G32_FLOAT) EACH_VERTEX(MF_COPY8(d, s); memset(d + 8, 0, 4); memcpy(d + 12, &one, 4);)
+         else EACH_VERTEX(tg->attrib[a].fetch(d, s, 1);)
+      }
+      #undef EACH_VERTEX
+   }
+   return true;
+}
+
+""",
+)
+for name, size, elts in (
+    ("generic_run_elts(", 4, "elts"),
+    ("generic_run_elts16(", 2, "elts"),
+    ("generic_run(", 0, "NULL"),
+):
+    s = open(R + F).read()
+    i = s.index(name + "struct translate *translate,")
+    j = s.index("   unsigned i;\n", i) + len("   unsigned i;\n")
+    line = "\n   if (mf_columns(tg, %s, %d, %s, count, vert)) return;\n" % (elts, size, "start" if not size else "0")
+    if not s[j:].startswith(line):
+        open(R + F, "w").write(s[:j] + line + s[j:])

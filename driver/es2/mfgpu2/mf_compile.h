@@ -1,0 +1,68 @@
+/* SPDX-License-Identifier: LGPL-3.0-only. Copyright (C) 2026 Grant McNaught.
+ * Part of the mfgpu2 Mesa driver, see COPYING.LESSER */
+/* TGSI fragment shaders to mfgpu2 programs (doc/SPEC.md 3). Follows
+ * model/compile.py. */
+#ifndef MF_COMPILE_H
+#define MF_COMPILE_H
+#include <stdbool.h>
+#include <stdint.h>
+struct tgsi_token;
+
+/* Per sampler: swz 0..3 a texel's component, 4 zero, 5 one. wrap 1: s repeats,
+   2: t, 4: s mirrored, 8: t mirrored, for textures that are not a power of two:
+   the GPU can only clamp those. Linear filters do not see across the seam then.
+ */
+/* depth: the texture is a depth buffer, read as a colour: red has the high
+ * byte, blue the low one. */
+/* flag: uniform scalars with the value 0 or 1 in this draw, which choose
+ * between two results: index * 4 + component + 1, and the value. The choice is
+ * made here and not at each pixel. */
+#define MF_FLAGS 4
+#define MF_VERSIONS                                                            \
+   4 /* programs made for the values of flags, at most, for one shader */
+/* q1: bit per sampler, the coordinates' q is 1 all over the draw: nothing to
+ * divide by. */
+struct mf_key {
+   uint8_t swz[8][4], wrap[8], depth[8], q1;
+   bool dot;
+   struct {
+      uint16_t at, one;
+   } flag[MF_FLAGS];
+};
+struct mf_scalar {
+   bool imm;
+   uint8_t comp;
+   uint16_t index;
+   float value;
+}; /* a literal, or a component of CONST[0][index] */
+struct mf_varying {
+   uint8_t name, index, comps;
+}; /* TGSI semantic */
+struct mf_prog {
+   uint32_t (*code)[4];
+   struct mf_scalar (*slot)[4]; /* free() both */
+   unsigned n, slots, regs, varyings;
+   struct mf_varying var[8];
+   uint8_t from[8];
+   bool kill, coord, face; /* var: those that are read */
+   unsigned inputs;
+   struct mf_varying
+      all[8]; /* the shader's, the same for every key; var[k] is all[from[k]] */
+   char error[96];
+};
+bool mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,
+                struct mf_prog *p);
+unsigned mf_flags(const struct tgsi_token *tokens,
+                  uint16_t at[MF_FLAGS]); /* the uniform scalars of a shader
+                                             that may be flags, as in mf_key */
+/* Where a sampler's coordinates come from, if every read of it takes them
+ * unchanged from one varying: ok, its semantic, and which components are s and
+ * t. proj: they are divided by component q. bias: one is added to the level of
+ * detail */
+struct mf_coord {
+   bool ok, proj, bias;
+   uint8_t name, index, s, t, q;
+};
+void mf_coords(const struct tgsi_token *tokens, struct mf_coord coord[8]);
+void mf_prog_free(struct mf_prog *p);
+#endif
