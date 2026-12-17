@@ -14,6 +14,7 @@ package sh_pkg;
         K_ALU,                  // op: see f24_lane
         K_SCL,                  // op 0 to 3: see sh_scalar; works on a.x, every component gets the result
                                 // op 4, 5: a*b+c with a of the right (lower) pixel and c of the left (upper) one
+                                // op 6: the dot product of a.xyz and b.xyz, every component gets the result
         K_TEX,                  // dst <- texture `samp` at the result
         K_KILL,                 // discard the pixel if the result's x is not 0
         K_LOOP,                 // repeat up to the matching ENDLOOP, `u` times at most; one level
@@ -102,12 +103,13 @@ module sh_alu import sh_pkg::*; (
 
     // Derivatives: b = 1 and c = -a give the difference of two pixels. Across a row the operands change places after
     // the registers. Down a column both rows read a from row 1 and c from row 0.
-    logic [2:0] op3; logic sat3, dx3; logic [13:3] scl;
-    wire d2 = i2.kind == K_SCL && i2.op[2];
+    logic [2:0] op3; logic sat3, dx3; logic [13:3] scl, dot;
+    wire d2 = i2.kind == K_SCL && i2.op[2];     // derivatives and the dot product: the lanes multiply and add
     always_ff @(posedge clk) begin
-        op3 <= d2 ? 3'd0 : i2.op; sat3 <= i2.sat; dx3 <= d2 && !i2.op[0]; scl <= {scl[12:3], i2.kind == K_SCL && !i2.op[2]};
+        op3 <= d2 ? 3'd0 : i2.op; sat3 <= i2.sat; dx3 <= d2 && i2.op[1:0] == 2'd0; scl <= {scl[12:3], i2.kind == K_SCL && !i2.op[2]};
+        dot <= {dot[12:3], d2 && i2.op[1]};
     end
-    wire dy = insn.kind == K_SCL && insn.op[2] && insn.op[0];
+    wire dy = insn.kind == K_SCL && insn.op == 3'd5;
     logic [1:0][95:0] a3, c3;
 
     genvar n, k;
@@ -130,11 +132,13 @@ module sh_alu import sh_pkg::*; (
         end
         assign al = dx3 ? a3[1] : a3[n];
         assign cl = dx3 ? c3[0] : c3[n];
+        logic [3:0][30:0] prod; logic [41:0] sum;
+        f24_dot3 d (.clk, .p(prod[2:0]), .sum);
         for (k = 0; k < 4; k = k + 1) begin : l
             f24_lane f (.clk, .op(op3), .sat(sat3), .a(al[24*k +: 24]), .b(b3[24*k +: 24]), .c(cl[24*k +: 24]),
-                        .r(vec[24*k +: 24]));
+                        .r(vec[24*k +: 24]), .prod(prod[k]), .dot(k == 0 && dot[10]), .sum);
         end
         sh_scalar s (.clk, .op(op3[1:0]), .sat(sat3), .x(a3[n][23:0]), .r(sc));
-        always_ff @(posedge clk) res[n] <= scl[13] ? {4{sc}} : vec;
+        always_ff @(posedge clk) res[n] <= scl[13] ? {4{sc}} : dot[13] ? {4{vec[23:0]}} : vec;
     end endgenerate
 endmodule

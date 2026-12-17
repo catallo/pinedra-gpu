@@ -306,7 +306,7 @@ module pinedra_top #(
     /* verilator lint_off PINCONNECTEMPTY */
     // PND_ES2: the OpenGL ES 2.0 profile (doc/SPEC_ES2.md §8), with the files of files_es2.qip
 `ifdef PND_ES2
-    core_top #(.CLK_MHZ(CLK_MHZ), .ES2(1'b1), .VERSION(32'd2), .UCODE("setup_prog.hex")) u_core (
+    core_top #(.CLK_MHZ(CLK_MHZ), .ES2(1'b1), .VERSION(32'd3), .UCODE("setup_prog.hex")) u_core (
 `else
     core_top #(.CLK_MHZ(CLK_MHZ)) u_core (
 `endif

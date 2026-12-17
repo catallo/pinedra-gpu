@@ -51,13 +51,14 @@ def decode(w):
     )
 
 
-DDX, DDY = 4, 5  # SCL
+DDX, DDY, DP3 = 4, 5, 6  # SCL
 
 
 def result(i, regs, uni, ubase, p=0):
     """The result for pixel p. regs: all four pixels' registers"""
     ops, at = [], [p, p, p]
-    if i['kind'] == SCL and i['op'] & 4:
+    derivative = i['kind'] == SCL and i['op'] in (DDX, DDY)
+    if derivative:
         bit = 2 if i['op'] & 1 else 1  # the right or lower pixel for a, the left or upper one for c
         at = [p | bit, p, p & ~bit]
     for q, (un, r, sw, ng, ab) in zip(at, (i['a'], i['b'], i['c'])):
@@ -65,13 +66,11 @@ def result(i, regs, uni, ubase, p=0):
         ops.append([((v[s] & 0x7FFFFF) if ab else v[s]) ^ (ng << 23) for s in sw])
     if i['one']:
         ops[1] = [f24.ONE] * 4
-    if i['kind'] == SCL and i['op'] & 4:
+    if derivative:
         return [f24.lane(f24.MAD, i['sat'], ops[0][k], ops[1][k], ops[2][k]) for k in range(4)]
     if i['kind'] == SCL:
-        r = scalar.scalar(i['op'], ops[0][0])
-        if i['sat']:
-            r = 0 if r >> 23 else f24.ONE if r >> 16 >= 63 else r
-        return [r] * 4
+        r = f24.dot3(ops[0], ops[1]) if i['op'] == DP3 else scalar.scalar(i['op'], ops[0][0])
+        return [f24.saturate(r) if i['sat'] else r] * 4
     return [f24.lane(i['op'], i['sat'], ops[0][k], ops[1][k], ops[2][k]) for k in range(4)]
 
 

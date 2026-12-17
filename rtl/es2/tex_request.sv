@@ -138,7 +138,7 @@ module tex_request (
     logic [23:0] la, lb, lc, lr; logic [4:0] lo; logic lv;
     logic [9:0][5:0] lt;                        // {valid, operation}
     logic [1:0] ep, ei;                         // pixel and component of a quotient
-    f24_lane u_lane (.clk, .op(3'd0), .sat(1'b0), .a(la), .b(lb), .c(lc), .r(lr));
+    f24_lane u_lane (.clk, .op(3'd0), .sat(1'b0), .a(la), .b(lb), .c(lc), .r(lr), .prod(), .dot(1'b0), .sum('0));
     assign edges = face[0] != face[1] || face[0] != face[2];
     wire [4:0] last = edges ? 5'd16 : 5'd7;
     always_ff @(posedge clk) begin

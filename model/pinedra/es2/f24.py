@@ -38,6 +38,42 @@ def flush(v):
     return v if v >> 16 & 127 else 0
 
 
+def product(a, b):
+    """sign, exponent (64 more than the bias) and 20 bits of a * b. 0 has exponent 0, and no part in the sign"""
+    a, b = flush(a), flush(b)
+    ea, eb = a >> 16 & 127, b >> 16 & 127
+    if ea == 0 or eb == 0:
+        return (a ^ b) >> 23, 0, 0
+    p = (0x10000 | a & 0xFFFF) * (0x10000 | b & 0xFFFF)
+    top = p >> 33
+    return (a ^ b) >> 23, ea + eb + 1 + top, p >> (13 + top)
+
+
+def dot3(a, b):
+    """a[0] * b[0] + a[1] * b[1] + a[2] * b[2], rounded once.
+
+    The products are aligned to the largest one's exponent with 23 bits; bits below are dropped. Rounded half up if the
+    sum has the first product's sign, else half down."""
+    p = [product(a[k], b[k]) for k in range(3)]
+    x = max(e for _, e, _ in p)
+    t = sum((-1 if s != p[0][0] else 1) * ((m << 3) >> (x - e)) for s, e, m in p)
+    if t == 0:
+        return 0
+    s = p[0][0] ^ (t < 0)
+    lz = 25 - (abs(t) - (t < 0)).bit_length()
+    n = (abs(t) << lz) - (t < 0)
+    m = (n >> 8) + (n >> 7 & 1)
+    e = x + 2 - lz - 64
+    if m >> 17:
+        e += 1
+        m >>= 1
+    if e <= 0:
+        return 0
+    if e > 127:
+        return s << 23 | MAX
+    return s << 23 | e << 16 | m & 0xFFFF
+
+
 def mad(a, b, c):
     ea, eb, ec = (v >> 16 & 127 for v in (a, b, c))
     pz, cz = ea == 0 or eb == 0, ec == 0
@@ -90,6 +126,10 @@ def flr(a):
     return v + (1 << k) if neg and frac else v  # a carry out of the mantissa raises the exponent
 
 
+def saturate(r):
+    return 0 if r >> 23 else ONE if r >> 16 >= BIAS else r
+
+
 def lane(op, sat, a, b, c):
     if op == MAD:
         r = mad(a, b, c)
@@ -107,6 +147,4 @@ def lane(op, sat, a, b, c):
         r = 0 if lt(a, b) else ONE
     else:
         r = flr(a)
-    if sat:
-        r = 0 if r >> 23 else ONE if r >> 16 >= BIAS else r
-    return r
+    return saturate(r) if sat else r

@@ -1,12 +1,16 @@
 // One shader component on 24-bit floats (1.7.16, bias 63). One result per clock, 10 clocks latency.
 // Bit-exact with model/pinedra/es2/f24.py. op: 0 a*b+c, 1 min, 2 max, 3 a<0?b:c, 4 a<b, 5 a>=b, 6 floor(a),
 // 7 a*b: a product that leaves c, and so the instruction's uniform, free.
+// f24_dot3 adds the products of three lanes; the first of them, with `dot`, rounds that sum in place of its own.
 module f24_lane (
     input  logic        clk,
     input  logic [2:0]  op,
     input  logic        sat,
     input  logic [23:0] a, b, c,
-    output logic [23:0] r
+    output logic [23:0] r,
+    output logic [30:0] prod,           // a*b, 3 clocks after them: is 0, sign, 9 bits of exponent, 20 of mantissa
+    input  logic        dot,            // 7 clocks after a and b: the result is that of `sum`, which comes with it
+    input  logic [41:0] sum             // is 0, sign, complement, 9 bits of exponent, 5 of leading zeros, 25 of mantissa
 );
     function automatic logic [23:0] fl(input logic [23:0] v);
         return (v[22:16] == 0) ? 24'd0 : v;
@@ -40,7 +44,8 @@ module f24_lane (
     endfunction
     logic [4:0] lz7;
     assign lz7 = clz25(t7);
-    logic [4:0] lz7r; logic [24:0] t7r; logic [8:0] be7r; logic bs7r, z7r;
+    logic [4:0] lz7r; logic [24:0] t7r; logic [8:0] be7r; logic bs7r, z7r, ones;
+    assign prod = {pz3, ps3, pe3, pm3};
 
     always_ff @(posedge clk) begin
         p2  <= {1'b1, a1[15:0]} * {1'b1, b1[15:0]};
@@ -73,9 +78,10 @@ module f24_lane (
         t7 <= sub6 ? {1'b0, bm6} - {1'b0, sm6} : {1'b0, bm6} + {1'b0, sm6};
         be7 <= be6; bs7 <= bs6; z7 <= z6;
 
-        lz7r <= lz7; t7r <= t7; be7r <= be7; bs7r <= bs7; z7r <= z7 || t7 == 0;
+        lz7r <= lz7; t7r <= t7; be7r <= be7; bs7r <= bs7; z7r <= z7 || t7 == 0; ones <= 1'b0;
+        if (dot) {z7r, bs7r, ones, be7r, lz7r, t7r} <= sum;
 
-        n8 <= t7r << lz7r;
+        n8 <= 25'(({t7r, {25{ones}}} << lz7r) >> 25);
         e8 <= {1'b0, be7r} - 10'd63 - {5'd0, lz7r};     // +1 - 64
         bs8 <= bs7r; z8 <= z7r;
     end
@@ -126,4 +132,45 @@ module f24_lane (
     assign x9 = ops[9] == 3'd0 || ops[9] == 3'd7 ? mad9 : mis[9];
     always_ff @(posedge clk)
         r <= !sats[9] ? x9 : x9[23] ? 24'd0 : x9[22:16] >= 7'd63 ? 24'h3F0000 : x9;
+endmodule
+
+// The sum of three products in one step, rounded once. The products are aligned to the largest one's exponent with 23 bits;
+// bits below are dropped. The sum is worked out with the first product's sign taken out. A negative one goes on as its
+// complement, with ones from below it: that is 1 in its last place short of its size, so a tie is then rounded down.
+module f24_dot3 (
+    input  logic        clk,
+    input  logic [2:0][30:0] p,         // as the lanes give them
+    output logic [41:0] sum             // 4 clocks after the products
+);
+    logic [2:0][19:0] m4, m5; logic [2:0][8:0] e0, e4, d5; logic [8:0] x4, x5, x6, x7; logic [6:4] s; logic s7;
+    logic [6:4][2:1] sub; logic ge01, ge02, ge12;
+    logic [2:0][22:0] a6; logic [27:0] t7; logic [24:0] mag; logic [4:0] lz;
+    always_comb for (int i = 0; i < 3; i++) e0[i] = p[i][30] ? 9'd0 : p[i][28:20];
+    // a subtracted product is its complement and 1. Two bits below the sum make the ones: 3 and 3 carry one, 3, 3 and 3 carry two
+    function automatic logic [27:0] term(input logic [22:0] a, input logic n);
+        return {{3{n}}, a ^ {23{n}}, {2{n}}};
+    endfunction
+    assign x4 = ge01 ? (ge02 ? e4[0] : e4[2]) : (ge12 ? e4[1] : e4[2]);
+    always_ff @(posedge clk) begin
+        // 4: the larger exponent of each two. A product that is 0 has the least
+        for (int i = 0; i < 3; i++) m4[i] <= p[i][30] ? 20'd0 : p[i][19:0];
+        e4 <= e0; ge01 <= e0[0] >= e0[1]; ge02 <= e0[0] >= e0[2]; ge12 <= e0[1] >= e0[2];
+        s[4] <= p[0][29]; sub[4] <= {p[2][29] ^ p[0][29], p[1][29] ^ p[0][29]};
+        // 5: the way of each to the largest
+        for (int i = 0; i < 3; i++) d5[i] <= x4 - e4[i];
+        m5 <= m4; x5 <= x4;
+        // 6: aligned
+        for (int i = 0; i < 3; i++) a6[i] <= (|d5[i][8:5]) ? 23'd0 : {m5[i], 3'd0} >> d5[i][4:0];
+        x6 <= x5; s[6:5] <= s[5:4]; sub[6:5] <= sub[5:4];
+        // 7: sum
+        t7 <= {3'd0, a6[0], 2'b11} + term(a6[1], sub[6][1]) + term(a6[2], sub[6][2]);
+        x7 <= x6; s7 <= s[6];
+    end
+    // for the lane's register of leading zeros
+    assign mag = t7[26:2] ^ {25{t7[27]}};
+    always_comb begin
+        lz = 5'd25;
+        for (int i = 0; i < 25; i++) if (mag[i]) lz = 5'(24 - i);
+        sum = {t7[27:2] == 26'd0, s7 ^ t7[27], t7[27], x7 + 9'd1, lz, mag};
+    end
 endmodule

@@ -84,7 +84,7 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
 | 3 | a < 0 ? b : c | log2(abs(x)) |
 | 4 | a < b | a * b + c for each component, a of the right pixel and c of the left pixel of the row |
 | 5 | a >= b | the same, a of the lower pixel and c of the upper pixel of the column |
-| 6 | floor(a) | reserved |
+| 6 | floor(a) | a.x * b.x + a.y * b.y + a.z * b.z, every component gets the result |
 | 7 | a * b | reserved |
 
 - An instruction reads at most one uniform slot, in as many operands as it likes. The driver fills slots with
@@ -95,6 +95,8 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
 - **Derivatives:** `SCL` 4 and 5 with b = 1 and c = -a give dFdx(a), and dFdy(a) with y down. Both pixels of the row or
   column get the same value. a and c come after their swizzle, negation and absolute value, b from the pixel itself.
   A pixel that left the loop supplies what its registers then hold. The core has them from level 2 on (§8).
+- **Dot product:** `SCL` 6 takes as long as any other instruction and rounds once. The three products are aligned to the
+  largest one's exponent with 23 bits, and bits below are dropped. The core has it from level 3 on (§8).
 - `KILL` discards the pixel if the result's x is not 0. The pixel goes on running for its neighbours.
 - `LOOP n` to `ENDLOOP`: at most *n* rounds, 1 to 255, one level deep. `BRK` takes a pixel out of the loop if
   the result's x is not 0.
@@ -235,7 +237,7 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 
 - **Identity:** control word 0x10 `[31:0]` is **"PES2"** in place of "PNDR". Each driver so refuses the other
   core. `[63:32]`, the level, starts at 1 for the profile. Level 2 added the derivatives of §3.2; on level 1 they give
-  1 / x and 1 / sqrt(abs(x)). The version at 0x58 is as in the GL core.
+  1 / x and 1 / sqrt(abs(x)). Level 3 added the dot product of §3.2; on level 2 it gives a derivative. The version at 0x58 is as in the GL core.
 - **Macro:** **`PND_ES2`**, in the way of `PND_CLK125`. The project's file list chooses the modules, and the
   macro only the instances that differ in name or ports. That is one: `core_top` in `fpga/own/pinedra_top.sv`, with
   `ES2` = 1, `VERSION` = 2 and the name of the setup program. With the macro in `Pinedra.qsf`, as
@@ -317,7 +319,7 @@ results equal to the model's in every byte of its 49 test scenes.
 | E3 | 24-bit floats | A 17 x 17 bit product is one DSP block; 2^-17 is well above what `mediump` asks for |
 | E4 | One sample a pixel | GLES2 does not ask for more, and 2x sampling makes room for the shader core |
 | E5 | 16 quads in turn, or 32 of programs with at most 8 registers, one instruction of each in flight | No dependency checks, and a quad that waits for a texel does not stop the others |
-| E6 | No dot product instruction | It is two or three multiply-adds. Over 104 shaders of games the median program grew from 14.5 to 16 instructions |
+| E6 | A dot product of three, none of two or four | It adds the products of three lanes and uses their multipliers. Two are two instructions, and four are this one and a multiply-add |
 | E7 | One loop level, no branches | Mesa unrolls loops with constant counts, which are the ones GLES2 requires. Of dEQP-GLES2, 12 cases have a loop inside a loop that it cannot unroll; they count as not supported |
 | E8 | One uniform slot an instruction | One read port. The driver chooses what shares a slot |
 | E9 | The quotient goes to f24, rounded half up | 44 dEQP cases compare a varying that must be exactly 1.0 |
