@@ -115,6 +115,7 @@ struct mf_fs {
    struct mf_variant *variants;
    unsigned samplers, flags;
    uint16_t flag[MF_FLAGS];
+   uint8_t factors; /* as mf_flags() gives them */
    struct mf_coord coord[8];
 };
 struct mf_vs_code; /* a vertex shader as ARM code, mf_vs.c */

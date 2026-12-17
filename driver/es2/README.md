@@ -39,7 +39,7 @@ In CI on `main` and on pull requests that change the driver, `dev.c`, the ES2 pr
 
 1. **The shader compiler**: random fragment programs, compiled by `mf_compile.c`, run on the ES2 profile's Python
    model (`pinedra.es2.core`) and agree with the TGSI that Mesa gave, run on a floating-point interpreter. Once
-   without the dot product and once with it (a core of level 3).
+   without the dot product, once with it (a core of level 3), and once with varyings that are 1 all over the draw.
 2. **The scenes**: `scenes.c` draws 58 small scenes, one or more for each part of the driver, with the driver on the
    C model of the core (`model/es2_c`, `MFGPU2_GPU=model`) and with softpipe. No scene may differ in more than 1 % of
    its pixels by more than 16 of 255.

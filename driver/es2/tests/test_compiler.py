@@ -3,11 +3,12 @@
 """The ES2 driver's shader compiler (mf_compile.c, through mf_compile_test) against the model: each compiled fragment
 program runs on the ES2 profile's Python model and its TGSI on a floating-point interpreter, and the two must agree.
 
-    test_compiler.py RUN [FILE...] [--random=N] [--folds=N] [--dot]
+    test_compiler.py RUN [FILE...] [--random=N] [--folds=N] [--dot] [--ones]
 
 RUN starts mf_compile_test, for example build/host/mf_compile_test. FILE holds TGSI dumps, each from a line "FRAG" to
 "END"; --random=N adds N generated programs, --folds=N others with a * (1 - b) and a colour in two parts. --dot lets the
-compiler use the dot product (a core of level 3). Ends with status 1 when a program computes a wrong pixel."""
+compiler use the dot product (a core of level 3). --ones makes some of each program's varyings 1 and tells the compiler
+(mf_key.ones). Ends with status 1 when a program computes a wrong pixel."""
 
 import collections, os, random, re, shlex, subprocess, sys
 
@@ -38,7 +39,7 @@ def main():
     T = {}
     tot = collections.Counter()
     for a in sys.argv[2:]:
-        if a == "--dot":
+        if a in ("--dot", "--ones"):
             continue
         if a.startswith("--random="):
             T.update({f"random {k}": K.rand_shader(R) for k in range(int(a[9:]))})
@@ -46,16 +47,18 @@ def main():
             T.update({f"folds random {k}": K.rand_shader(R, True) for k in range(int(a[8:]))})
         else:
             T.update({f"{n or a} {k}": t for k, (n, t) in enumerate(K.dumps(a))})
+    ones = [random.Random(k).randrange(1, 8) if "--ones" in sys.argv else 0 for k in range(len(T))]
     # immediates are declared in front of CONST etc. in the generated text: order does not matter to Mesa
     o = subprocess.run(
         run,
-        input="DOT 1\n" * ("--dot" in sys.argv) + "".join("FRAG\n" + declare(t).rstrip() + "\n" for t in T.values()),
+        input="DOT 1\n" * ("--dot" in sys.argv)
+        + "".join(f"ONES {o}\nFRAG\n{declare(t).rstrip()}\n" for o, t in zip(ones, T.values())),
         capture_output=True,
         text=True,
     )
     L = o.stdout.splitlines()
     assert len(L) == len(T), (len(L), len(T), o.stderr[-500:])
-    for (name, t), l in zip(T.items(), L):
+    for (name, t), l, one in zip(T.items(), L, ones):
         f = l.split()
         if f[0] != "ok":
             tot[l[:46]] += 1
@@ -79,7 +82,7 @@ def main():
             for k in range(ns)
         ]
         assert len(s) == 4 * ns
-        a, bad, why = K.check(p, R)
+        a, bad, why = K.check(p, R, ones={k for x, k in enumerate(order) if one >> x & 1 and not cls.get(k)})
         tot["compiled"] += 1
         tot["pixels compared"] += a
         tot["pixels wrong"] += bad

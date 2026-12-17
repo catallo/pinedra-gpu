@@ -22,8 +22,10 @@ struct tgsi_token;
    4 /* programs made for the values of flags, at most, for one shader */
 /* q1: bit per sampler, the coordinates' q is 1 all over the draw: nothing to
  * divide by. */
+/* ones: bit per varying, in the order of mf_prog.all: every component the
+ * shader has of it is 1 all over the draw, as the colour of a plain sprite is. */
 struct mf_key {
-   uint8_t swz[8][4], wrap[8], depth[8], q1;
+   uint8_t swz[8][4], wrap[8], depth[8], q1, ones;
    bool dot;
    struct {
       uint16_t at, one;
@@ -52,9 +54,10 @@ struct mf_prog {
 };
 bool mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,
                 struct mf_prog *p);
-unsigned mf_flags(const struct tgsi_token *tokens,
-                  uint16_t at[MF_FLAGS]); /* the uniform scalars of a shader
-                                             that may be flags, as in mf_key */
+/* The uniform scalars of a shader that may be flags, as in mf_key. factors: bit
+ * per flag, a whole product is multiplied by it: only 0 is worth a program */
+unsigned mf_flags(const struct tgsi_token *tokens, uint16_t at[MF_FLAGS],
+                  uint8_t *factors);
 /* Where a sampler's coordinates come from, if every read of it takes them
  * unchanged from one varying: ok, its semantic, and which components are s and
  * t. proj: they are divided by component q. bias: one is added to the level of

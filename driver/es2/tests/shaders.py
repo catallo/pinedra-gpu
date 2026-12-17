@@ -34,8 +34,8 @@ def tex(samp, s, t):
     return [f(k) for k in range(4)]
 
 
-def check(P, R, n=12):
-    """pixels compared, pixels wrong"""
+def check(P, R, n=12, ones=()):
+    """pixels compared, pixels wrong. ones: the inputs that are 1 in all pixels"""
     cmpd = bad = 0
     for _ in range(n):
         cv = {}
@@ -43,7 +43,9 @@ def check(P, R, n=12):
         const = lambda i, c: cv.setdefault(
             (i, c), R.choice([0.0, 1.0] if zero else [1.0, R.uniform(0.05, 1), R.uniform(0.05, 4)])
         )
-        inp = [[[R.uniform(0.01, 1) for _ in range(4)] for _ in range(P.sh.inputs)] for _ in range(4)]
+        inp = [
+            [[1.0 if k in ones else R.uniform(0.01, 1) for _ in range(4)] for k in range(P.sh.inputs)] for _ in range(4)
+        ]
         ref = []
         for p in range(4):
             T = lambda s, a, b: [x / 255 for x in tex(s, *(max(-1, min(1, v / LIM)) * LIM for v in (a, b)))]

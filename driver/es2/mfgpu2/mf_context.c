@@ -555,7 +555,7 @@ variant(struct mf_context *c)
    for (unsigned i = 0; i < c->fs->flags; i++) {
       const unsigned at = c->fs->flag[i] - 1;
       const float f = at < c->cb[1].size / 4 ? c->cb[1].data[at] : 0;
-      if (f == 0 || f == 1) {
+      if (f == 0 || (f == 1 && !(c->fs->factors >> i & 1))) {
          key.flag[i].at = at + 1;
          key.flag[i].one = f == 1;
       }
@@ -1215,6 +1215,17 @@ inside(struct mf_context *c, const int *src)
          less = true;
       }
    }
+   /* most sprites are drawn in plain white: a colour neither to interpolate nor
+    * to multiply by */
+   for (unsigned k = 0; k < v->p.inputs; k++) {
+      bool one = true;
+      for (unsigned x = 0; x < v->p.all[k].comps && one; x++)
+         one = within(c, src, k, x, 1, 1);
+      if (one) {
+         key.ones |= 1 << k;
+         less = true;
+      }
+   }
    if (!less)
       return v;
    struct mf_variant *w = keyed(c, &key);
@@ -1704,7 +1715,7 @@ create_fs(struct pipe_context *p, const struct pipe_shader_state *t)
    s.tokens = f->tokens = tokens(p, t);
    tgsi_scan_shader(f->tokens, &i);
    f->samplers = i.samplers_declared;
-   f->flags = mf_flags(f->tokens, f->flag);
+   f->flags = mf_flags(f->tokens, f->flag, &f->factors);
    mf_coords(f->tokens, f->coord);
    f->draw = draw_create_fragment_shader(mf_context(p)->draw, &s);
    return f;

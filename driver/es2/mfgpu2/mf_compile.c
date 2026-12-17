@@ -279,7 +279,9 @@ operand(struct cc *c, const struct tgsi_full_src_register *r)
       s = reg(R_TEMP + i);
       break;
    case TGSI_FILE_INPUT:
-      s = reg(c->in_reg[i]);
+      s = c->in_reg[i] < 8 && c->key->ones >> c->in_reg[i] & 1
+             ? lit(1)
+             : reg(c->in_reg[i]);
       break;
    case TGSI_FILE_IMMEDIATE:
       s = lit(0);
@@ -1467,10 +1469,13 @@ finish(struct cc *c, int inputs)
             c->i[n].s[k].reg = to[c->i[n].s[k].reg];
    inputs = left;
    p->regs = assign(c, inputs, place, comp);
-   if (p->regs > 16 && !c->fail) {
+   if (p->regs > 8 && !c->fail) {
+      /* the GPU has 16 registers, and with at most 8 it works on twice as many
+       * quads at a time */
       Ins *old = c->i, *try = malloc(c->n * sizeof *try);
       int least = p->regs, order = -1;
-      for (int how = 0; how < 3 && try && least > 16; how++) {
+      const int goal = p->regs > 16 ? 16 : 8;
+      for (int how = 0; how < 3 && try && least > goal; how++) {
          memcpy(try, old, c->n * sizeof *try);
          reorder(c, try, how);
          c->i = try;
@@ -1481,7 +1486,7 @@ finish(struct cc *c, int inputs)
             order = how;
          }
       }
-      if (order >= 0) {
+      if (order >= 0 && (goal == 16 || least <= 8)) {
          memcpy(try, old, c->n * sizeof *try);
          reorder(c, try, order);
          memcpy(old, try, c->n * sizeof *try);
@@ -1592,11 +1597,15 @@ finish(struct cc *c, int inputs)
    free(comp);
 }
 
+/* First those that choose between two results, then those that a whole product
+ * is multiplied by: an effect that is off has 0 there */
 unsigned
-mf_flags(const struct tgsi_token *tokens, uint16_t at[MF_FLAGS])
+mf_flags(const struct tgsi_token *tokens, uint16_t at[MF_FLAGS],
+         uint8_t *factors)
 {
    struct tgsi_parse_context t;
    unsigned n = 0;
+   *factors = 0;
    tgsi_parse_init(&t, tokens);
    while (!tgsi_parse_end_of_tokens(&t)) {
       tgsi_parse_token(&t);
@@ -1620,6 +1629,44 @@ mf_flags(const struct tgsi_token *tokens, uint16_t at[MF_FLAGS])
             if (j == n && n < MF_FLAGS)
                at[n++] = v;
          }
+   }
+   tgsi_parse_free(&t);
+   tgsi_parse_init(&t, tokens);
+   while (!tgsi_parse_end_of_tokens(&t)) {
+      tgsi_parse_token(&t);
+      if (t.FullToken.Token.Type != TGSI_TOKEN_TYPE_INSTRUCTION)
+         continue;
+      const struct tgsi_full_instruction *i = &t.FullToken.FullInstruction;
+      const int op = i->Instruction.Opcode;
+      if (op != TGSI_OPCODE_MUL && op != TGSI_OPCODE_MAD)
+         continue;
+      for (int q = 0; q < 2; q++) {
+         const struct tgsi_src_register *r = &i->Src[q].Register;
+         const int sw[4] = {r->SwizzleX, r->SwizzleY, r->SwizzleZ, r->SwizzleW};
+         const unsigned m = i->Dst[0].Register.WriteMask;
+         int k = -1;
+         bool one = true;
+         if (r->File != TGSI_FILE_CONSTANT || r->Indirect ||
+             (r->Dimension && i->Src[q].Dimension.Index) || r->Index >= 4096)
+            continue;
+         for (int x = 0; x < 4; x++)
+            if (m >> x & 1) {
+               if (k < 0)
+                  k = sw[x];
+               else
+                  one &= sw[x] == k;
+            }
+         if (k < 0 || !one)
+            continue;
+         const uint16_t v = r->Index * 4 + k + 1;
+         unsigned j = 0;
+         while (j < n && at[j] != v)
+            j++;
+         if (j == n && n < MF_FLAGS) {
+            *factors |= 1 << n;
+            at[n++] = v;
+         }
+      }
    }
    tgsi_parse_free(&t);
    return n;

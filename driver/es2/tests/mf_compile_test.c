@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 /* Reads TGSI programs between lines "FRAG" and "END" from stdin; a line "KEY
- * abcd n" sets the swizzle of sampler n, and "DOT 1" lets it use the core's dot
- * product. Prints each compiled program for test_compiler.py. */
+ * abcd n" sets the swizzle of sampler n, "DOT 1" lets it use the core's dot
+ * product, and "ONES n" says which varyings are 1 (mf_key.ones). Prints each
+ * compiled program for test_compiler.py. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +28,10 @@ int main(void)
         }
         if (!strncmp(line, "DOT", 3)) {
             key.dot = line[4] == '1';
+            continue;
+        }
+        if (!strncmp(line, "ONES", 4)) {
+            key.ones = atoi(line + 5);
             continue;
         }
         if (!strcmp(line, "FRAG\n")) {
