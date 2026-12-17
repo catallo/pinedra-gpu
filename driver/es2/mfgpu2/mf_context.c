@@ -778,6 +778,13 @@ state(struct mf_context *c, unsigned bytes)
       x1 = MIN2(x1, c->scissor.maxx);
       y1 = MIN2(y1, c->scissor.maxy);
    }
+   if (c->guard) { /* triangles may reach beyond the viewport */
+      const float *s = c->viewport.scale, *t = c->viewport.translate;
+      x0 = MAX2((int)x0, (int)(t[0] - fabsf(s[0])));
+      y0 = MAX2((int)y0, (int)(t[1] - fabsf(s[1])));
+      x1 = MIN2((int)x1, MAX2((int)(t[0] + fabsf(s[0])), 0));
+      y1 = MIN2((int)y1, MAX2((int)(t[1] + fabsf(s[1])), 0));
+   }
    if (x0 >= x1 || y0 >= y1)
       return false;
    for (unsigned i = 0; i < MF_UNITS; i++)
@@ -1587,6 +1594,14 @@ draw(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
    c->var = variant(c);
    if (!c->var->ok)
       return;
+   const struct pipe_rasterizer_state *r = &c->rast->draw;
+   const bool guard = c->band && mf_triangles(info->mode, 12) &&
+                      r->fill_front == PIPE_POLYGON_MODE_FILL &&
+                      r->fill_back == PIPE_POLYGON_MODE_FILL;
+   if (guard != c->guard) {
+      c->guard = guard;
+      draw_set_driver_clipping(c->draw, false, false, guard, false);
+   }
    if (direct(c, info, d)) {
       if (c->screen->trace == 2)
          mf_flush(c);
@@ -1884,8 +1899,15 @@ set_viewport(struct pipe_context *p, unsigned s, unsigned n,
              const struct pipe_viewport_state *v)
 {
    struct mf_context *c = mf_context(p);
-   if (!s)
+   if (!s) {
       c->viewport = *v;
+      c->band = true;
+      for (int k = 0; k < 2; k++) {
+         const float a = fabsf(v->scale[k]), t = v->translate[k];
+         c->band &= t - a == floorf(t - a) && t + a == floorf(t + a) &&
+                    fabsf(t) + 2 * a <= 8000;
+      }
+   }
    draw_set_viewport_states(c->draw, s, n, v);
 }
 static void

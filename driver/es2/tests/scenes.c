@@ -381,6 +381,30 @@ static void s_scissor_clipped(void)
     arr(p, 2, C3, 4);
     glDrawArrays(GL_TRIANGLES, 0, 3);
 }
+/* triangles across the sides of a viewport inside the target: a little, far, and so far that they are clipped */
+static void s_viewport_sides(void)
+{
+    glViewport(21, 17, 90, 70);
+    prog("void main() { gl_FragColor = v * vec4(.3, .5, .9, 1.0); }");
+    const float big[] = {-9, -9, 9, -9, 0, 12}, one[12] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+    arr(big, 2, one, 4);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    prog(TEXFS);
+    tex(32, 32, GL_RGBA, GL_UNSIGNED_BYTE, 0, GL_CLAMP_TO_EDGE, 1);
+    quad(-1.2, -.3, -.8, .2, 0, 1, 1);
+    quad(.7, -.4, 1.6, .1, 0, 1, 1);
+    quad(-.4, .8, .1, 1.3, 0, 1, 1);
+    quad(-.2, -2.5, .3, -.7, 0, 1, 1);
+    quad(1.1, .3, 1.5, .6, 0, 1, 1);
+    GLuint p = prog("void main() { gl_FragColor = v; }");
+    const float m[16] = {1.5, 0, 0, .4, 0, 1.3, .5, .3, 0, 0, 1, 0, 0, 0, .1, 1};
+    glUniformMatrix4fv(glGetUniformLocation(p, "m"), 1, 0, m);
+    arr(T3, 2, C3, 4);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    glDrawArrays(GL_LINE_LOOP, 0, 3);
+    glDrawArrays(GL_POINTS, 0, 3);
+    glViewport(0, 0, W, H);
+}
 static void s_mask(void)
 {
     prog("void main() { gl_FragColor = v; }");
@@ -1174,6 +1198,7 @@ static const struct {
          S(two_tex),
          S(blend),
          S(scissor_clipped),
+         S(viewport_sides),
          S(mask),
          S(depth),
          S(depth_range),

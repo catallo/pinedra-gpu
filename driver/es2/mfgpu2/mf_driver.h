@@ -164,6 +164,7 @@ struct mf_batch {
    unsigned n, tris, nout, pos, step, mode, from_size, base;
    const void *from;
    bool clipped;
+   int edge[4]; /* the viewport's pixels: from x, y, up to x, y without those */
    bool late, listed;
    uint8_t *need;
    unsigned first, nin;
@@ -222,6 +223,11 @@ struct mf_context {
    uint32_t *cmd;
    unsigned ncmd, cmd_room;
    uint64_t seq;
+   /* band: no edge of the viewport cuts a pixel, and what reaches as far beyond
+    * it as it is wide and high has coordinates the GPU can take. guard: so it is
+    * for this draw: such triangles are not clipped at the sides, the scissor
+    * cuts them (the draw module's guard band, and mf_direct.c the same) */
+   bool band, guard;
    bool open, show, full_color, full_depth, wipe, deep, drawn, changed,
       arena_next;
    uint32_t depth_at;

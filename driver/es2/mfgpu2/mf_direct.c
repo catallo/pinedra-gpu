@@ -480,6 +480,8 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
                      magic = vdupq_n_f32(12582912);
    const int32x4_t mbits = vdupq_n_s32(0x4B400000);
    const bool half = r->clip_halfz;
+   /* at the sides the draw module's planes: with its guard band twice as far */
+   const float32x4_t far = vdupq_n_f32(c->guard ? .5f : 1);
    float *o = b->soa;
    uint8_t any = 0, every = 63;
    for (unsigned v = 0; v < n; v += 4, o += b->step) {
@@ -491,10 +493,11 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
       const float32x4_t x = vld1q_f32(p), y = vld1q_f32(p + 4),
                         z = vld1q_f32(p + 8), w = vld1q_f32(p + 12);
       /* not a number: outside, so the comparisons are for inside */
-      const uint32x4_t i0 = vcgeq_f32(vsubq_f32(w, x), zero),
-                       i1 = vcgeq_f32(vaddq_f32(x, w), zero),
-                       i2 = vcgeq_f32(vsubq_f32(w, y), zero),
-                       i3 = vcgeq_f32(vaddq_f32(y, w), zero),
+      const float32x4_t xf = vmulq_f32(x, far), yf = vmulq_f32(y, far);
+      const uint32x4_t i0 = vcgeq_f32(vsubq_f32(w, xf), zero),
+                       i1 = vcgeq_f32(vaddq_f32(xf, w), zero),
+                       i2 = vcgeq_f32(vsubq_f32(w, yf), zero),
+                       i3 = vcgeq_f32(vaddq_f32(yf, w), zero),
                        i4 = vcgeq_f32(half ? z : vaddq_f32(z, w), zero),
                        i5 = vcgeq_f32(vsubq_f32(w, z), zero);
       const uint32x4_t in6 = vandq_u32(
@@ -520,7 +523,7 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
                         wy = vaddq_f32(vmulq_f32(vmulq_f32(y, i), sy), ty),
                         wz = vaddq_f32(vmulq_f32(vmulq_f32(z, i), sz), tz);
       /* 24.8, to the nearest, halves to even: the last bits of a number
-       * around 1.5 * 2^23. Right up to 16384, so for all within the viewport */
+       * around 1.5 * 2^23. Right up to 16384, so for all that is not clipped */
       const int32x4x2_t xy = {
          {vsubq_s32(vreinterpretq_s32_f32(vaddq_f32(vmulq_f32(wx, by), magic)),
                     mbits),
@@ -539,6 +542,10 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
                     : 0;
    }
    b->clipped = any != 0;
+   b->edge[0] = c->guard ? tr[0] - fabsf(sc[0]) : 0;
+   b->edge[1] = c->guard ? tr[1] - fabsf(sc[1]) : 0;
+   b->edge[2] = c->guard ? tr[0] + fabsf(sc[0]) : 1 << 15;
+   b->edge[3] = c->guard ? tr[1] + fabsf(sc[1]) : 1 << 15;
    if (every)
       b->tris = 0; /* all beyond the same plane */
    return true;
@@ -564,10 +571,11 @@ mf_direct_indices(const struct mf_batch *b, uint16_t *o)
    }
 }
 
-/* Does a triangle within the viewport reach a pixel? The GPU finds out too, but
-   only after it has fetched the vertices, and for a small one that lies between
-   the pixels' centres after the whole setup. cull: as in the register CULL. The
-   same integers as the GPU's, so nothing is left out that it would draw */
+/* Does a triangle that is not clipped reach a pixel of the viewport? The GPU
+   finds out too, but only after it has fetched the vertices, and for a small one
+   that lies between the pixels' centres after the whole setup. cull: as in the
+   register CULL. The same integers as the GPU's, so nothing is left out that it
+   would draw */
 bool
 mf_direct_seen(struct mf_batch *b, const uint16_t *t, unsigned cull)
 {
@@ -582,10 +590,10 @@ mf_direct_seen(struct mf_batch *b, const uint16_t *t, unsigned cull)
    }
    /* the centres are at 128 in 256: the first at or after the least x, the last
     * at or before the greatest */
-   const int x0 = (MIN3(p[0], q[0], r[0]) + 127) >> 8,
-             x1 = (MAX3(p[0], q[0], r[0]) - 128) >> 8,
-             y0 = (MIN3(p[1], q[1], r[1]) + 127) >> 8,
-             y1 = (MAX3(p[1], q[1], r[1]) - 128) >> 8;
+   const int x0 = MAX2((MIN3(p[0], q[0], r[0]) + 127) >> 8, b->edge[0]),
+             x1 = MIN2((MAX3(p[0], q[0], r[0]) - 128) >> 8, b->edge[2] - 1),
+             y0 = MAX2((MIN3(p[1], q[1], r[1]) + 127) >> 8, b->edge[1]),
+             y1 = MIN2((MAX3(p[1], q[1], r[1]) - 128) >> 8, b->edge[3] - 1);
    if (x1 < x0 || y1 < y0) {
       b->tiny++;
       return false;
@@ -698,9 +706,10 @@ mf_direct_clip(struct mf_context *c, const uint16_t *tri, unsigned n)
    struct draw_context *draw = c->draw;
    const bool half = c->rast->draw.clip_halfz;
    const float *sc = c->viewport.scale, *tr = c->viewport.translate;
-   static const float plane[6][4] = {{-1, 0, 0, 1}, {1, 0, 0, 1},
-                                     {0, -1, 0, 1}, {0, 1, 0, 1},
-                                     {0, 0, 1, 1},  {0, 0, -1, 1}};
+   const float far = c->guard ? .5f : 1; /* as in mf_direct_shade() */
+   const float plane[6][4] = {{-far, 0, 0, 1}, {far, 0, 0, 1},
+                              {0, -far, 0, 1}, {0, far, 0, 1},
+                              {0, 0, 1, 1},    {0, 0, -1, 1}};
    memcpy(draw->plane, plane, sizeof plane);
    if (half)
       draw->plane[4][3] = 0;

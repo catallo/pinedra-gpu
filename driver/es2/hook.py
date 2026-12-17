@@ -158,6 +158,14 @@ change(
     "      { { o(EXT_texture_sRGB) },\n",
 )
 
+# The draw module's guard band, which leaves triangles that cross the viewport's sides to the GPU's scissor, works with
+# GL's depth from -1 to 1 too; Mesa switches it off there as "not currently tested". The scenes test it.
+change(
+    "src/gallium/auxiliary/draw/draw_pt_post_vs.c",
+    "   /* This combination not currently tested/in use:\n    */\n   if (!clip_halfz)\n      guard_band = FALSE;\n",
+    "   /* mfgpu2: the guard band also with the full depth range */\n",
+)
+
 # Vertex data, copied one attribute at a time for all vertices. The generic code goes through two function pointers for
 # each attribute of each vertex, and only x86 has anything faster.
 F = "src/gallium/auxiliary/translate/translate_generic.c"

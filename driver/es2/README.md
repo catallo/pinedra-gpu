@@ -9,7 +9,7 @@ the GL core's; each program's start script chooses its library by the path it se
 | Path | What it holds |
 |---|---|
 | `mfgpu2/` | The Gallium driver, in Mesa's style. `mf_screen.c` the screen and its capabilities, `mf_context.c` the state and the frames, `mf_compile.c` the fragment-program compiler, `mf_vs.c` the vertex shaders on the CPU, `mf_direct.c` the triangles' fast path, `mf_resource.c` textures and buffers, `mf_thread.c` the driver thread, `mf_hw.c` the core through `dev.c` |
-| `hook.py` | Adds the driver to Mesa's tree, and the changes it needs in Mesa itself: array indices without integers, a pbuffer as the screen, faster vertex fetching |
+| `hook.py` | Adds the driver to Mesa's tree, and the changes it needs in Mesa itself: array indices without integers, a pbuffer as the screen, faster vertex fetching, the draw module's guard band with GL's depth range |
 | `build.sh` | Downloads Mesa 21.3.9 (checked against its SHA-256) and builds it with the driver in the `pinedra-arm` image, for the MiSTer and for the PC |
 | `tests/` | The checks on the PC build: `run.sh`, the compiler against the model (`test_compiler.py`, `shaders.py`, `tgsi.py`, `mf_compile_test.c`) and the scenes (`scenes.c`, `compare.py`) |
 
@@ -40,7 +40,7 @@ In CI on `main` and on pull requests that change the driver, `dev.c`, the ES2 pr
 1. **The shader compiler**: random fragment programs, compiled by `mf_compile.c`, run on the ES2 profile's Python
    model (`pinedra.es2.core`) and agree with the TGSI that Mesa gave, run on a floating-point interpreter. Once
    without the dot product, once with it (a core of level 3), and once with varyings that are 1 all over the draw.
-2. **The scenes**: `scenes.c` draws 58 small scenes, one or more for each part of the driver, with the driver on the
+2. **The scenes**: `scenes.c` draws 59 small scenes, one or more for each part of the driver, with the driver on the
    C model of the core (`model/es2_c`, `MFGPU2_GPU=model`) and with softpipe. No scene may differ in more than 1 % of
    its pixels by more than 16 of 255.
 
