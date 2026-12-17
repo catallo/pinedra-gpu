@@ -50,7 +50,7 @@ struct mf_screen {
    struct pnd_es2 *gpu;
    struct mf_hw *hw;
    bool debug, stats, vsync, sync, overflow, dot, astc, minmax;
-   int parts, trace, less, direct, plain, dump;
+   int parts, trace, less, direct, plain, dump, scaler;
    uint64_t seq, runs, ns, shown, last_show;
    bool threaded;
    struct slab_parent_pool transfers;
@@ -94,6 +94,8 @@ struct mf_resource {
    uint32_t other[2];
    bool blank; /* the screen: two more places, taken in turn; blank: what is in
                   it does not matter */
+   bool shown; /* a texture that is the picture on the screen, see scaled(): the
+                  next one is drawn elsewhere if it begins with a clear */
    struct mf_plain plain;
    uint8_t *packed; /* S3TC: the blocks as GL gave them, since the GPU's memory
                        holds them decoded */
@@ -253,6 +255,10 @@ struct mf_context {
    uint32_t uni_addr;
    bool uni_ok;
    struct mf_resource *no_color, *no_tex;
+   struct mf_resource *whole; /* the texture that is all there is in the frame,
+                                 see scaled() */
+   unsigned draws;
+   bool black, far; /* what the frame was cleared to */
 };
 static inline struct mf_screen *
 mf_screen(struct pipe_screen *s)
@@ -382,6 +388,8 @@ void mf_layout(struct mf_context *, struct mf_resource *, bool rows,
 struct pipe_context *mf_create_context(struct pipe_screen *, void *priv,
                                        unsigned flags);
 void mf_flush(struct mf_context *);
+void mf_forget(struct mf_context *); /* the open frame is not drawn */
+void mf_turn(struct mf_resource *);
 /* mf_direct.c */
 bool mf_direct_shade(struct mf_context *, const struct pipe_draw_info *,
                      const struct pipe_draw_start_count_bias *);

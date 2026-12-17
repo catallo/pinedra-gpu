@@ -468,20 +468,38 @@ screen(struct mf_screen *s, struct mf_resource *t, uint32_t sent)
       fprintf(stderr,
               "pinedra: the bin heap was too small, triangles are missing\n");
    }
+   t->shown = !t->dt;
    for (int k = 0; k < 2; k++)
       if (!t->other[k] && !(t->other[k] = mf_alloc(s, t->bytes)))
          return;
-   t->addr = t->other[0];
-   t->other[0] = t->other[1];
-   t->other[1] = a;
+   if (t->shown)
+      return; /* the program may read it again: it moves in begin() */
+   mf_turn(t);
    t->blank = true;
 }
 
-static void
+/* is the open frame, the window's, only a texture that the scaler can show: that,
+   and the frame is not drawn; or the window */
+static struct mf_resource *
+instead(struct mf_screen *s, struct mf_context *c, struct mf_resource *t)
+{
+   if (!s->scaler || !c || !c->open || t->used != c->seq || !c->whole ||
+       c->draws != 1 || c->given || !c->full_color || !c->fb.nr_cbufs ||
+       !c->fb.cbufs[0] || c->fb.cbufs[0]->texture != &t->base)
+      return t;
+   struct mf_resource *r = c->whole;
+   mf_forget(c);
+   t->blank = true;
+   return r;
+}
+
+static struct mf_resource *
 finish_picture(struct mf_screen *s, struct mf_context *c,
                struct pipe_resource *r, bool shown)
 {
    struct mf_resource *t = mf_resource(r);
+   if (shown)
+      t = instead(s, c, t);
    uint32_t sent = 0;
    if (c && c->open && t->used == c->seq) {
       const unsigned w = r->width0, h = r->height0;
@@ -515,6 +533,7 @@ finish_picture(struct mf_screen *s, struct mf_context *c,
    }
    if (s->hw && shown)
       screen(s, t, sent);
+   return t;
 }
 static void
 on_screen(struct mf_screen *s, struct mf_context *c, struct pipe_resource *r)
@@ -539,13 +558,20 @@ show(struct pipe_screen *ps, struct pipe_context *pipe, struct pipe_resource *r,
    } /* comes before each swap: nothing to wait for */
    if (pipe && s->threaded)
       pipe = threaded_context_unwrap_sync(pipe);
-   finish_picture(s, pipe ? mf_context(pipe) : NULL, r, box || !s->hw);
+   t = finish_picture(s, pipe ? mf_context(pipe) : NULL, r, box || !s->hw);
    if (s->hw)
       return; /* without a box it is only a glFlush */
-   uint8_t *d = s->winsys->displaytarget_map(s->winsys, t->dt, PIPE_MAP_WRITE);
    const uint8_t *a = s->mem + mf_level(t, 0, 0, &stride);
+   const unsigned k = r->width0 / t->base.width0; /* above 1: the scaler's part */
+   t = mf_resource(r);
+   uint8_t *d = s->winsys->displaytarget_map(s->winsys, t->dt, PIPE_MAP_WRITE);
    for (unsigned y = 0; d && y < r->height0; y++)
-      memcpy(d + y * t->dt_stride, a + y * stride, r->width0 * 4);
+      if (k == 1)
+         memcpy(d + y * t->dt_stride, a + y * stride, r->width0 * 4);
+      else
+         for (unsigned x = 0; x < r->width0; x++)
+            memcpy(d + y * t->dt_stride + 4 * x,
+                   a + y / k * stride + x / k * 4, 4);
    if (d)
       s->winsys->displaytarget_unmap(s->winsys, t->dt);
    s->winsys->displaytarget_display(s->winsys, t->dt, drawable, box);
@@ -696,6 +722,7 @@ mf_create_screen(struct sw_winsys *w)
                   Cores of level 2 may write status words over a state in the
                   middle of a frame */
    s->threaded = debug_get_bool_option("PND_ES2_THREAD", false);
+   s->scaler = debug_get_num_option("PND_ES2_SCALER", 0);
    slab_create_parent(&s->transfers, sizeof(struct threaded_transfer), 16);
    util_idalloc_mt_init_tc(&s->buffer_ids);
    mtx_init(&s->lock, mtx_plain);

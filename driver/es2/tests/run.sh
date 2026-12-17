@@ -32,6 +32,15 @@ for d in pinedra softpipe; do
     head -1 $O.log | grep -qi "^$d" || { echo "the scenes were not drawn by $d:"; head -3 $O.log; bad=1; }
 done
 python3 -B $T/check_scenes.py /w/es2/scenes/pinedra || bad=1
+echo "== The pictures left to the scaler (PND_ES2_SCALER=1)"
+for c in $(sed -n "/NAME\[\] = {/,/};/p" $T/scaler.c | grep -oE "\"[a-z_]+\"" | tr -d "\""); do
+    # the program ends at the swap, which has nowhere to go here: the driver has said by then what it drew
+    (GALLIUM_DRIVER=pinedra PND_ES2_GPU=model PND_ES2_STATS=1 PND_ES2_SCALER=1 $H/scaler $c) > /tmp/scaler.log 2>&1 || true
+    want=$(sed -n "s/^case $c //p" /tmp/scaler.log | head -1)
+    n=$(sed -nE "s/^pinedra picture .* ([0-9]+) triangles.*/\1/p" /tmp/scaler.log | head -1)
+    [ "$n" = 1 ] && got=scaler || got=drawn
+    [ -n "$n" ] && [ "$got" = "$want" ] || { echo "$c: $got, expected $want ($n triangles)"; bad=1; }
+done
 echo "== For information: the same scenes against softpipe, whose rules differ in places (lines, 16-bit targets)"
 python3 -B $T/compare.py /w/es2/scenes/pinedra /w/es2/scenes/softpipe 99 || true
 exit $bad

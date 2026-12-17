@@ -330,6 +330,10 @@ mf_layout(struct mf_context *c, struct mf_resource *r, bool rows,
                   FREE(t[k]);
             return;
          }
+         for (int k = 0; k < 2 && !r->dt; k++) { /* of the old size */
+            mf_free(c->screen, r->other[k], was);
+            r->other[k] = 0;
+         }
          mf_free(c->screen, old, was);
          r->addr = a;
          r->bytes = size;

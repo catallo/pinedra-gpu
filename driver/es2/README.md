@@ -40,7 +40,9 @@ In CI on `main` and on pull requests that change the driver, `dev.c`, the ES2 pr
 1. **The shader compiler**: random fragment programs, compiled by `mf_compile.c`, run on the ES2 profile's Python
    model (`pinedra.es2.core`) and agree with the TGSI that Mesa gave, run on a floating-point interpreter. Once
    without the dot product, once with it (a core of level 3), and once with varyings that are 1 all over the draw.
-2. **The scenes**: `scenes.c` draws 59 small scenes, one or more for each part of the driver, with the driver on the
+2. **The scaler's pictures**: `scaler.c` ends frames in 21 ways; those that `PND_ES2_SCALER=1` may leave to the core's
+   scaler are left out, and all others are drawn.
+3. **The scenes**: `scenes.c` draws 59 small scenes, one or more for each part of the driver, with the driver on the
    C model of the core (`model/es2_c`, `PND_ES2_GPU=model`) and with softpipe. No scene may differ in more than 1 % of
    its pixels by more than 16 of 255.
 
@@ -53,6 +55,7 @@ results.
 |---|---|
 | `PND_ES2_THREAD=1` | The driver in a thread of its own on the second CPU, for games with many vertices. `PND_ES2_THREAD_CPU`, `PND_ES2_THREAD_NICE`: its CPU and priority (1, -10) |
 | `PND_ES2_VSYNC=0` | Do not wait for the screen's refresh |
+| `PND_ES2_SCALER=1` | Leave enlarging to the core's scaler: a window's picture that is one whole texture, drawn before by the program, enlarged by a whole number with the nearest pixel, is not drawn; the screen shows the texture. Saves 3.4 ms at 640 x 360. The picture is the same while MiSTer's video filter is off (nearest pixels) and the window has the screen's ratio as before; with a filter, or on the analog output, the size changes between such pictures and drawn ones. `2` also says why a picture does not qualify. Off by default |
 | `PND_ES2_PARTS=n` | Give the core a frame in parts of at least n triangles, so that it starts drawing sooner (200 from level 3 on; 0: whole frames) |
 | `PND_ES2_DOT=0` | No dot product, also on a core of level 3 |
 | `PND_ES2_ASTC=0` | Do not offer ASTC textures, which Mesa decodes on the CPU (0.6 to 0.9 s for 1024 x 1024) |

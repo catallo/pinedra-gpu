@@ -425,6 +425,24 @@ mf_flush(struct mf_context *c)
    c->vaddr = 0;
 }
 
+void
+mf_forget(struct mf_context *c)
+{
+   c->open = false;
+   for (unsigned i = 0; i < c->nrefs; i++)
+      pipe_resource_reference(&c->refs[i], NULL);
+   c->nrefs = c->nruns = c->noted = 0;
+   c->vaddr = 0;
+}
+void
+mf_turn(struct mf_resource *r)
+{
+   const uint32_t a = r->addr;
+   r->addr = r->other[0];
+   r->other[0] = r->other[1];
+   r->other[1] = a;
+}
+
 static struct mf_resource *
 picture(struct mf_context *c, unsigned w, unsigned h, uint32_t v)
 {
@@ -467,6 +485,11 @@ begin(struct mf_context *c)
          return false;
    }
    const unsigned image = layer * (r->base.last_level + 1) + level;
+   if (cs && r->shown) {
+      r->shown = false;
+      if (c->wipe && r->other[0] && r->other[1])
+         mf_turn(r);
+   }
    mf_layout(c, r, true, z ? r->pitch : 0,
              c->wipe && cs && image < 64 ? 1ull << image : 0);
    if (z && !r->dt &&
@@ -495,7 +518,9 @@ begin(struct mf_context *c)
                  MF_MAX_TILES; /* those need all commands at once */
    c->uni_ok = c->full_color = c->full_depth = c->drawn = false;
    c->changed = true;
-   c->states = 0;
+   c->states = c->draws = 0;
+   c->whole = NULL;
+   c->black = c->far = false;
    memset(c->tex_known, 0, sizeof c->tex_known);
    use(c, r);
    r->written = c->seq;
@@ -882,6 +907,7 @@ state(struct mf_context *c, unsigned bytes)
    if (c->fb.zsbuf && (c->zsa->depth_enabled || c->zsa->stencil[0].enabled))
       c->deep = true;
    c->drawn = true;
+   c->draws++;
    return true;
 }
 
@@ -916,7 +942,10 @@ clear(struct pipe_context *p, unsigned buffers,
       reg(c, COLOR_MASK, 15);
       if (full)
          c->full_color = true;
+      c->black = full && !(rgba(color->f) & 0xFFFFFF);
    }
+   if (c->drawn)
+      c->draws = ~0u >> 1; /* not a single draw any more */
    if (c->fb.zsbuf) {
       if (buffers & PIPE_CLEAR_DEPTHSTENCIL)
          c->deep = true;
@@ -927,6 +956,7 @@ clear(struct pipe_context *p, unsigned buffers,
                 ? 0
                 : (uint32_t)lrint(CLAMP(depth, 0., 1.) * 16777215));
          reg(c, DEPTH, 0x10);
+         c->far = full && depth >= 1;
       }
       if (buffers & PIPE_CLEAR_STENCIL) {
          m |= 4;
@@ -1410,6 +1440,103 @@ arrays(struct vbuf_render *r, unsigned start, uint n)
    emits(ctx(r), NULL, start, n);
 }
 
+/* PND_ES2_SCALER=1: a window's picture that is nothing but a texture, enlarged by
+   a whole number to the window's size, need not be drawn. The core takes a size
+   with every picture, and its scaler shows the texture at the same place. Games
+   with small pixels end most frames like that. This gives the texture, if the
+   triangles just drawn (two, i their corners) are such a picture. They have to
+   be the first in the frame; finish_picture() sees to it that they are the last. */
+static struct mf_resource *
+refuse(struct mf_context *c, const char *why)
+{
+   static const char *told[12];
+   for (unsigned i = 0; c->screen->scaler > 1 && i < 12 && told[i] != why; i++)
+      if (!told[i]) {
+         told[i] = why;
+         fprintf(stderr, "pinedra scaler: not a picture, %s (%u instructions)\n",
+                 why, c->var->p.n);
+         break;
+      }
+   return NULL;
+}
+static struct mf_resource *
+scaled(struct mf_context *c, const uint16_t *i, unsigned tris, const int *src)
+{
+   const struct mf_batch *b = &c->batch;
+   const struct mf_variant *v = c->var;
+   const struct pipe_sampler_view *w = c->view[0];
+   const struct pipe_sampler_state *s = c->samp[0];
+   const struct pipe_rt_blend_state *t = &c->blend->rt[0];
+   const struct mf_coord *q = &c->fs->coord[0];
+   const struct pipe_surface *to = c->fb.nr_cbufs ? c->fb.cbufs[0] : NULL;
+   if (tris != 2 || !to || !mf_resource(to->texture)->dt || !v->p.copies ||
+       v->p.kill || !w || !s || !q->ok || q->bias ||
+       (q->proj && !(v->key.q1 & 1)) || v->key.wrap[0])
+      return refuse(c, "it is not two triangles of a plain copy");
+   struct mf_resource *r = mf_resource(w->texture);
+   const unsigned W = c->fb.width, H = c->fb.height, x = r->base.width0,
+                  y = r->base.height0;
+   if (w->texture->target != PIPE_TEXTURE_2D || r->base.last_level ||
+       r->base.array_size != 1 || !r->rows || !r->written || r->dt ||
+       r->cpp != 4 || mf_is_depth(r->base.format) ||
+       util_format_is_srgb(w->format) || util_format_is_srgb(r->base.format) ||
+       v->key.swz[0][0] != 0 || v->key.swz[0][1] != 1 || v->key.swz[0][2] != 2 ||
+       W % x || H % y || W / x != H / y)
+      return refuse(c, "the texture is none that was drawn");
+   if (s->min_img_filter != PIPE_TEX_FILTER_NEAREST ||
+       s->mag_img_filter != PIPE_TEX_FILTER_NEAREST)
+      return refuse(c, "its filter is not the nearest pixel");
+   if ((t->colormask & 7) != 7 ||
+       (t->blend_enable &&
+        !(c->black && t->rgb_func == PIPE_BLEND_ADD &&
+          t->rgb_src_factor == PIPE_BLENDFACTOR_ONE))) /* what is added to it is
+                                                          black */
+      return refuse(c, "it is blended or masked");
+   if (c->fb.zsbuf &&
+       (c->zsa->stencil[0].enabled ||
+        (c->zsa->depth_enabled &&
+         !(c->zsa->depth_func == PIPE_FUNC_ALWAYS ||
+           (c->zsa->depth_func == PIPE_FUNC_LEQUAL && c->far)))))
+      return refuse(c, "of the depth test");
+   if (c->rast->gl.scissor &&
+       (c->scissor.minx || c->scissor.miny || c->scissor.maxx < W ||
+        c->scissor.maxy < H))
+      return refuse(c, "of the scissor");
+   for (int k = 0; k < 2; k++) {
+      const float a = fabsf(c->viewport.scale[k]), m = c->viewport.translate[k];
+      if (m - a > 0 || m + a < (k ? H : W))
+         return refuse(c, "of the viewport");
+   }
+   unsigned in = 0, sum[2] = {0}, seen[2] = {0};
+   while (in < v->p.inputs &&
+          (v->p.all[in].name != q->name || v->p.all[in].index != q->index))
+      in++;
+   if (in == v->p.inputs || src[in] < 0)
+      return refuse(c, "its coordinates are not found");
+   float one = 0;
+   for (unsigned k = 0; k < 6; k++) {
+      const int32_t *p = b->xy[i[k]];
+      const bool right = p[0] != 0, low = p[1] != 0;
+      float o[8];
+      if ((right && p[0] != (int)W * 256) || (low && p[1] != (int)H * 256))
+         return refuse(c, "it is not the whole texture on the whole window");
+      mf_direct_corner(b, i[k], src[in], o);
+      if (!k)
+         one = o[3];
+      if (o[3] != one || !(fabsf(o[4 + q->s] - right) * W < 1 / 64.f) ||
+          !(fabsf(o[4 + q->t] - low) * H < 1 / 64.f))
+         return refuse(c, "it is not the whole texture on the whole window");
+      sum[k / 3] += right + 2 * low;
+      seen[k / 3] |= 1 << (right + 2 * low);
+   }
+   /* each has three of the four corners, and what one lacks the other has: two
+      corners across from each other */
+   return util_bitcount(seen[0]) == 3 && util_bitcount(seen[1]) == 3 &&
+                (6 - sum[0]) + (6 - sum[1]) == 3
+             ? r
+             : refuse(c, "its triangles overlap");
+}
+
 static bool
 direct(struct mf_context *c, const struct pipe_draw_info *info,
        const struct pipe_draw_start_count_bias *d)
@@ -1558,6 +1685,9 @@ direct(struct mf_context *c, const struct pipe_draw_info *info,
          word(c, va[less]);
          word(c, tris * 3);
          word(c, ia);
+         if (c->screen->scaler && c->draws == 1 && c->fb.nr_cbufs &&
+             c->fb.cbufs[0] && mf_resource(c->fb.cbufs[0]->texture)->dt)
+            c->whole = scaled(c, t + 3 * (from + k), tris, src);
          if (c->screen->trace)
             note(c, c->screen->mem + va[less], bytes, t + 3 * (from + k),
                  tris * 3);

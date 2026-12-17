@@ -47,6 +47,7 @@ struct mf_prog {
    struct mf_varying var[8];
    uint8_t from[8];
    bool kill, coord, face; /* var: those that are read */
+   bool copies; /* the colour is what sampler 0 gives, unchanged */
    unsigned inputs;
    struct mf_varying
       all[8]; /* the shader's, the same for every key; var[k] is all[from[k]] */

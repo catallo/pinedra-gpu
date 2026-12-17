@@ -1935,6 +1935,14 @@ mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,
             BAD(&c, "too long");
       }
       free(old);
+      if (!c.fail && c.n == 2 && c.i[0].kind == TEX && !c.i[0].samp &&
+          !c.i[0].bias && (c.i[0].mask & 7) == 7 && c.i[1].kind == END) {
+         const Ins *q = &c.i[1];
+         const Src *a = &q->s[0];
+         p->copies = q->op == MAX_ && q->dup && !a->k && !a->neg && !a->abs &&
+                     a->reg == c.i[0].dst && a->sw[0] == 0 && a->sw[1] == 1 &&
+                     a->sw[2] == 2;
+      }
       if (!c.fail)
          finish(&c, inputs);
    }
