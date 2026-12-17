@@ -161,6 +161,34 @@ follow them reads the program's configuration (`ports/doom/run.sh`).
 - **Screen sizes:** 640 × 480 is the default and the only size for a 15 kHz
   CRT; up to 1920 × 1080 on HDMI (`PND_MODE`, the ports' settings).
 
+## On the ES2 profile's core (2026-12-16)
+
+With the ES2 profile's core loaded (identity "PES2", `doc/SPEC_ES2.md`) the
+"pinedra" video driver makes its OpenGL context through EGL instead of
+`libGL.so.1`: Mesa with the ES2 profile's driver (`driver/es2`), whose
+libraries the program's start script puts first in its library path
+(`driver/es2/README.md`). Nothing of this runs on the GL core, which reports
+the identity "PNDR".
+
+- **Contexts:** OpenGL ES 2.0 and 1.1 (`SDL_GL_CONTEXT_PROFILE_ES`, major 2 or
+  1) and desktop OpenGL 2.1, SDL's default. One at a time; it is current on the
+  thread that called `SDL_GL_MakeCurrent` last, as EGL's are.
+- **The screen** is a pbuffer of the window's size on Mesa's surfaceless
+  platform, which `SDL_GL_SwapWindow` shows. A window that changes its size gets
+  a new pbuffer from the next frame on and keeps its context.
+- **Vertical sync:** SDL sets `MFGPU2_VSYNC=0` and waits itself after each
+  picture until the swap interval's refreshes have passed since the one before
+  (the control block's refresh count, 0x2008), as the driver would. A start
+  script that sets `MFGPU2_VSYNC` keeps the driver's own wait, and SDL's swap
+  interval then does nothing. SDL also sets `GALLIUM_DRIVER=mfgpu2` when the
+  script has not chosen a Gallium driver.
+- **SDL's 2D renderer** is its "opengl" renderer on the desktop 2.1 context.
+  The runtime's SDL is still built without the OpenGL ES renderers.
+- **Input and audio** are the same as on the GL core: the ES2 core has the same
+  input bridge (the shared parts of core 1.6.3, version 21).
+- `ports/tools/sdl_es2_test.c` checks the three kinds of context, the swap
+  intervals, a resized window and the 2D renderer.
+
 ## Switches for comparisons
 
 | Environment | Effect |
@@ -272,6 +300,7 @@ sdl12-compat (Warzone 2100 still loads its own, the same version), SDL 1.2's CD-
   texture, a window surface) with their frame rates.
 - `ports/tools/sdl_input_test.c`, `sdl_audio_test.c`: what a program gets
   from the input bridge and the audio driver.
+- `ports/tools/sdl_es2_test.c`: the OpenGL contexts on the ES2 profile's core.
 
 ## First candidates for real programs
 

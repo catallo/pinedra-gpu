@@ -860,10 +860,10 @@ index a593e21..14656d7 100644
              SDL_UpdateFullscreenMode(window, SDL_TRUE);
 diff --git a/src/video/dummy/SDL_pinedra.h b/src/video/dummy/SDL_pinedra.h
 new file mode 100644
-index 0000000..3e0ce63
+index 0000000..2b98b4f
 --- /dev/null
 +++ b/src/video/dummy/SDL_pinedra.h
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,72 @@
 +/*
 +  Simple DirectMedia Layer
 +  Copyright (C) 1997-2024 Sam Lantinga <slouken@libsdl.org>
@@ -908,8 +908,13 @@ index 0000000..3e0ce63
 +    Sint8 lx, ly, rx, ry;
 +} PND_PadState;
 +
-+/* 0: no Pinedra core, 2: the core without input, 3 and up: with input */
++/* 0: no Pinedra core, 2: the core without input, 3 and up: with input; the ES2 profile's core
++   gives the version of the parts it shares with the GL core (21) */
 +extern int PND_CoreVersion(void);
++/* the ES2 profile's level when its core is loaded (OpenGL ES 2.0 through EGL, driver/es2), else 0 */
++extern int PND_CoreES2(void);
++/* the screen's refreshes so far, 16 bits (the control block's 0x2008); SDL_FALSE without the core */
++extern SDL_bool PND_Refreshes(Uint32 *count);
 +/* maps the control block; SDL_TRUE when the core passes input on */
 +extern SDL_bool PND_InputOpen(void);
 +extern void PND_InputClose(void);
@@ -933,10 +938,10 @@ index 0000000..3e0ce63
 +#endif /* SDL_pinedra_h_ */
 diff --git a/src/video/dummy/SDL_pinedrainput.c b/src/video/dummy/SDL_pinedrainput.c
 new file mode 100644
-index 0000000..07e2f42
+index 0000000..24480b7
 --- /dev/null
 +++ b/src/video/dummy/SDL_pinedrainput.c
-@@ -0,0 +1,573 @@
+@@ -0,0 +1,596 @@
 +/*
 +  Simple DirectMedia Layer
 +  Copyright (C) 1997-2024 Sam Lantinga <slouken@libsdl.org>
@@ -977,6 +982,7 @@ index 0000000..07e2f42
 +#include <sys/mman.h>
 +#include <unistd.h>
 +
++#include "SDL_timer.h"
 +#include "../../events/SDL_keyboard_c.h"
 +#include "../../events/SDL_mouse_c.h"
 +
@@ -987,6 +993,7 @@ index 0000000..07e2f42
 +
 +static volatile Uint32 *ctl = NULL;
 +static int version = -1;
++static int es2_level;         /* the ES2 profile's level (identity "PES2"), 0 on the GL core */
 +static Uint32 next;           /* the next event to read */
 +static Uint8 mouse_buttons;
 +static PND_PadState pad;
@@ -1089,6 +1096,12 @@ index 0000000..07e2f42
 +            if (p != MAP_FAILED) {
 +                if (p[0x10 / 4] == 0x52444E50u) {
 +                    version = (int)p[0x14 / 4];
++                } else if (p[0x10 / 4] == 0x32534550u && p[0x14 / 4] != 0) {
++                    /* the ES2 profile's core: 0x14 holds its own level, and what it shares with the
++                       GL core (control block, input ring, display) is that of core 1.6.3, version 21
++                       (driver/src/dev.h, PND_ES2_SHARED) */
++                    es2_level = (int)p[0x14 / 4];
++                    version = 21;
 +                }
 +                munmap((void *)p, 4096);
 +            }
@@ -1096,6 +1109,21 @@ index 0000000..07e2f42
 +        }
 +    }
 +    return version;
++}
++
++int PND_CoreES2(void)
++{
++    PND_CoreVersion();
++    return es2_level;
++}
++
++SDL_bool PND_Refreshes(Uint32 *count)
++{
++    if (!ctl && !PND_InputOpen()) {
++        return SDL_FALSE;
++    }
++    *count = ctl[0x2008 / 4] & 0xFFFF;
++    return SDL_TRUE;
 +}
 +
 +SDL_bool PND_InputOpen(void)
@@ -1512,10 +1540,10 @@ index 0000000..07e2f42
 +/* vi: set ts=4 sw=4 expandtab: */
 diff --git a/src/video/dummy/SDL_pinedravideo.c b/src/video/dummy/SDL_pinedravideo.c
 new file mode 100644
-index 0000000..47c1868
+index 0000000..6a7e508
 --- /dev/null
 +++ b/src/video/dummy/SDL_pinedravideo.c
-@@ -0,0 +1,338 @@
+@@ -0,0 +1,581 @@
 +/*
 +  Simple DirectMedia Layer
 +  Copyright (C) 1997-2024 Sam Lantinga <slouken@libsdl.org>
@@ -1546,11 +1574,20 @@ index 0000000..47c1868
 + * (SDL_pinedrainput.c). Chosen with SDL_VIDEODRIVER=pinedra, or with no SDL_VIDEODRIVER when the
 + * core is loaded. PND_MODE=WxH sets the desktop mode (default 1024x768). The context's
 + * framebuffer follows its window's size: a game that resizes its window or picks a fullscreen
-+ * mode keeps its context, textures and state. The swap interval is the driver's vertical sync. */
++ * mode keeps its context, textures and state. The swap interval is the driver's vertical sync.
++ *
++ * On the ES2 profile's core (PND_CoreES2) the context comes from EGL instead: Mesa with the ES2
++ * profile's driver (pinedra-gpu's driver/es2), whose libEGL.so.1 the program's library path finds.
++ * OpenGL ES 2.0 or 1.1 (SDL_GL_CONTEXT_PROFILE_ES) or desktop OpenGL 2.1, on Mesa's surfaceless
++ * platform; a pbuffer of the window's size is the screen, which eglSwapBuffers shows. Nothing of
++ * this runs on the GL core. */
++
++#include <time.h>
 +
 +#include "SDL_video.h"
 +#include "SDL_hints.h"
 +#include "SDL_loadso.h"
++#include "SDL_timer.h"
 +#include "../SDL_sysvideo.h"
 +#include "../../events/SDL_keyboard_c.h"
 +#include "../../events/SDL_mouse_c.h"
@@ -1569,14 +1606,214 @@ index 0000000..47c1868
 +static SDL_Window *gl_window;  /* the context's window */
 +static int fb_w, fb_h;         /* the size its framebuffer has, or was last asked for */
 +
++/* EGL on the ES2 profile's core: the few calls used, loaded from libEGL.so.1 (no EGL headers in
++ * the build); EGLBoolean and EGLenum are unsigned int, EGLint a 32-bit int */
++#define PND_EGL_PLATFORM_SURFACELESS_MESA 0x31DD
++#define PND_EGL_SURFACE_TYPE 0x3033
++#define PND_EGL_PBUFFER_BIT 0x0001
++#define PND_EGL_RENDERABLE_TYPE 0x3040
++#define PND_EGL_OPENGL_ES_BIT 0x0001
++#define PND_EGL_OPENGL_ES2_BIT 0x0004
++#define PND_EGL_OPENGL_BIT 0x0008
++#define PND_EGL_RED_SIZE 0x3024
++#define PND_EGL_GREEN_SIZE 0x3023
++#define PND_EGL_BLUE_SIZE 0x3022
++#define PND_EGL_ALPHA_SIZE 0x3021
++#define PND_EGL_DEPTH_SIZE 0x3025
++#define PND_EGL_STENCIL_SIZE 0x3026
++#define PND_EGL_WIDTH 0x3057
++#define PND_EGL_HEIGHT 0x3056
++#define PND_EGL_NONE 0x3038
++#define PND_EGL_CONTEXT_MAJOR_VERSION 0x3098
++#define PND_EGL_CONTEXT_MINOR_VERSION 0x30FB
++#define PND_EGL_OPENGL_ES_API 0x30A0
++#define PND_EGL_OPENGL_API 0x30A2
++static struct
++{
++    void *lib;
++    void *display, *config, *surface, *context;
++    Uint32 shown;            /* the refresh count at the last picture */
++    void *(*GetPlatformDisplay)(unsigned platform, void *native, const intptr_t *attribs);
++    unsigned (*Initialize)(void *display, Sint32 *major, Sint32 *minor);
++    unsigned (*Terminate)(void *display);
++    unsigned (*BindAPI)(unsigned api);
++    unsigned (*ChooseConfig)(void *display, const Sint32 *attribs, void **configs, Sint32 size, Sint32 *n);
++    void *(*CreatePbufferSurface)(void *display, void *config, const Sint32 *attribs);
++    unsigned (*DestroySurface)(void *display, void *surface);
++    void *(*CreateContext)(void *display, void *config, void *share, const Sint32 *attribs);
++    unsigned (*DestroyContext)(void *display, void *context);
++    unsigned (*MakeCurrent)(void *display, void *draw, void *read, void *context);
++    unsigned (*SwapBuffers)(void *display, void *surface);
++    void *(*GetProcAddress)(const char *name);
++    Sint32 (*GetError)(void);
++} egl;
++static int own_vsync; /* SDL waits for the screen: MFGPU2_VSYNC was not set, SDL set it to 0 */
++
++static int es2_load(_THIS, const char *path)
++{
++    if (!path) {
++        path = SDL_getenv("SDL_VIDEO_EGL_DRIVER");
++    }
++    if (!path) {
++        path = "libEGL.so.1";
++    }
++    /* the driver's own vertical sync off, so that SDL_GL_SetSwapInterval decides (es2_swap); a start
++       script that sets MFGPU2_VSYNC keeps its choice and SDL then does not wait */
++    /* Mesa's Gallium driver for the core unless the start script chose another (softpipe) */
++    if (!SDL_getenv("GALLIUM_DRIVER")) {
++        SDL_setenv("GALLIUM_DRIVER", "mfgpu2", 1);
++    }
++    if (!SDL_getenv("MFGPU2_VSYNC")) {
++        SDL_setenv("MFGPU2_VSYNC", "0", 1);
++        own_vsync = 1;
++    }
++    egl.lib = SDL_LoadObject(path);
++    if (!egl.lib) {
++        return -1;
++    }
++#define PND_EGL(f) (*(void **)&egl.f = SDL_LoadFunction(egl.lib, "egl" #f)) == NULL ||
++    if (PND_EGL(GetPlatformDisplay) PND_EGL(Initialize) PND_EGL(Terminate) PND_EGL(BindAPI) PND_EGL(ChooseConfig)
++        PND_EGL(CreatePbufferSurface) PND_EGL(DestroySurface) PND_EGL(CreateContext) PND_EGL(DestroyContext)
++        PND_EGL(MakeCurrent) PND_EGL(SwapBuffers) PND_EGL(GetProcAddress) PND_EGL(GetError) 0) {
++        SDL_UnloadObject(egl.lib);
++        egl.lib = NULL;
++        return SDL_SetError("%s lacks EGL 1.5", path);
++    }
++#undef PND_EGL
++    egl.display = egl.GetPlatformDisplay(PND_EGL_PLATFORM_SURFACELESS_MESA, NULL, NULL);
++    if (!egl.display || !egl.Initialize(egl.display, NULL, NULL)) {
++        SDL_UnloadObject(egl.lib);
++        egl.lib = NULL;
++        return SDL_SetError("pinedra: EGL of %s has no surfaceless display (error 0x%x)", path, egl.GetError());
++    }
++    _this->gl_config.dll_handle = egl.lib;
++    SDL_strlcpy(_this->gl_config.driver_path, path, SDL_arraysize(_this->gl_config.driver_path));
++    return 0;
++}
++
++static void es2_unload(_THIS)
++{
++    if (egl.context) {
++        egl.MakeCurrent(egl.display, NULL, NULL, NULL);
++        egl.DestroyContext(egl.display, egl.context);
++    }
++    if (egl.surface) {
++        egl.DestroySurface(egl.display, egl.surface);
++    }
++    egl.Terminate(egl.display);
++    SDL_UnloadObject(egl.lib);
++    SDL_zero(egl);
++    _this->gl_config.dll_handle = NULL;
++}
++
++/* the screen at the window's size: a new pbuffer, the context current on it, the old one gone */
++static int es2_surface(int w, int h)
++{
++    const Sint32 attribs[] = { PND_EGL_WIDTH, w, PND_EGL_HEIGHT, h, PND_EGL_NONE };
++    void *s = egl.CreatePbufferSurface(egl.display, egl.config, attribs);
++    if (!s) {
++        return SDL_SetError("pinedra: no EGL surface of %dx%d (error 0x%x)", w, h, egl.GetError());
++    }
++    if (egl.context && !egl.MakeCurrent(egl.display, s, s, egl.context)) {
++        egl.DestroySurface(egl.display, s);
++        return SDL_SetError("pinedra: the context does not take a surface of %dx%d", w, h);
++    }
++    if (egl.surface) {
++        egl.DestroySurface(egl.display, egl.surface);
++    }
++    egl.surface = s;
++    return 0;
++}
++
++static SDL_GLContext es2_create(_THIS, SDL_Window *window)
++{
++    const SDL_bool es = _this->gl_config.profile_mask == SDL_GL_CONTEXT_PROFILE_ES;
++    const int major = _this->gl_config.major_version, minor = _this->gl_config.minor_version;
++    /* 8 bits a colour at least: the screen's; depth and stencil as asked */
++    const Sint32 attribs[] = {
++        PND_EGL_SURFACE_TYPE, PND_EGL_PBUFFER_BIT,
++        PND_EGL_RENDERABLE_TYPE, !es ? PND_EGL_OPENGL_BIT : major >= 2 ? PND_EGL_OPENGL_ES2_BIT : PND_EGL_OPENGL_ES_BIT,
++        PND_EGL_RED_SIZE, SDL_max(_this->gl_config.red_size, 8),
++        PND_EGL_GREEN_SIZE, SDL_max(_this->gl_config.green_size, 8),
++        PND_EGL_BLUE_SIZE, SDL_max(_this->gl_config.blue_size, 8),
++        PND_EGL_ALPHA_SIZE, _this->gl_config.alpha_size,
++        PND_EGL_DEPTH_SIZE, _this->gl_config.depth_size,
++        PND_EGL_STENCIL_SIZE, _this->gl_config.stencil_size,
++        PND_EGL_NONE
++    };
++    const Sint32 version[] = { PND_EGL_CONTEXT_MAJOR_VERSION, major, PND_EGL_CONTEXT_MINOR_VERSION, minor, PND_EGL_NONE };
++    Sint32 n = 0;
++
++    if (egl.context) {
++        SDL_SetError("pinedra: one OpenGL context at a time");
++        return NULL;
++    }
++    if (!egl.ChooseConfig(egl.display, attribs, &egl.config, 1, &n) || n < 1) {
++        SDL_SetError("pinedra: no EGL configuration for %s %d.%d", es ? "OpenGL ES" : "OpenGL", major, minor);
++        return NULL;
++    }
++    egl.BindAPI(es ? PND_EGL_OPENGL_ES_API : PND_EGL_OPENGL_API);
++    egl.context = egl.CreateContext(egl.display, egl.config, NULL, version);
++    if (!egl.context) {
++        SDL_SetError("pinedra: no %s %d.%d context (error 0x%x)", es ? "OpenGL ES" : "OpenGL", major, minor,
++                     egl.GetError());
++        return NULL;
++    }
++    if (es2_surface(window->w, window->h) < 0) {
++        egl.DestroyContext(egl.display, egl.context);
++        egl.context = NULL;
++        return NULL;
++    }
++    PND_Refreshes(&egl.shown);
++    return egl.context;
++}
++
++static void es2_delete(void)
++{
++    egl.MakeCurrent(egl.display, NULL, NULL, NULL);
++    if (egl.context) {
++        egl.DestroyContext(egl.display, egl.context);
++        egl.context = NULL;
++    }
++    if (egl.surface) {
++        egl.DestroySurface(egl.display, egl.surface);
++        egl.surface = NULL;
++    }
++}
++
++/* the picture to the screen; then, with a swap interval of n, until n refreshes have passed since
++   the picture before (at most 100 ms: a screen that does not refresh does not stop the program), as
++   the driver's own vertical sync waits for one */
++static void es2_swap(void)
++{
++    Uint32 r;
++    const Uint64 t = SDL_GetTicks64();
++    const Uint32 n = swap_interval < 0 ? 1 : (Uint32)swap_interval;
++    egl.SwapBuffers(egl.display, egl.surface);
++    if (!own_vsync || n == 0 || !PND_Refreshes(&r)) {
++        return;
++    }
++    while (((r - egl.shown) & 0xFFFF) < n && SDL_GetTicks64() - t < 100 && PND_Refreshes(&r)) {
++        const struct timespec tenth = { 0, 100000 };
++        nanosleep(&tenth, NULL);
++    }
++    egl.shown = r;
++}
++
 +/* a new size of the context's window (SDL_SetWindowSize, a fullscreen mode) for its framebuffer:
 +   the frame being drawn takes it if nothing is drawn into it yet, else the next frame */
 +static void sync_size(SDL_Window *window)
 +{
-+    if (!context_open || window != gl_window || !pnd_gl_resize || (window->w == fb_w && window->h == fb_h)) {
++    if (!context_open || window != gl_window || (window->w == fb_w && window->h == fb_h)) {
 +        return;
 +    }
-+    pnd_gl_resize(window->w, window->h); /* a size the core cannot show keeps the framebuffer */
++    if (egl.lib) {
++        es2_surface(window->w, window->h); /* the frame drawn so far is dropped, as by a new pbuffer */
++    } else if (pnd_gl_resize) {
++        pnd_gl_resize(window->w, window->h); /* a size the core cannot show keeps the framebuffer */
++    } else {
++        return;
++    }
 +    fb_w = window->w;
 +    fb_h = window->h;
 +}
@@ -1695,6 +1932,9 @@ index 0000000..47c1868
 +static int PINEDRA_GL_LoadLibrary(_THIS, const char *path)
 +{
 +    void *handle;
++    if (PND_CoreES2() > 0) {
++        return es2_load(_this, path);
++    }
 +    if (!path) {
 +        path = SDL_getenv("SDL_OPENGL_LIBRARY");
 +    }
@@ -1722,7 +1962,11 @@ index 0000000..47c1868
 +
 +static void *PINEDRA_GL_GetProcAddress(_THIS, const char *proc)
 +{
-+    void *p = pnd_gl_get_proc(proc);
++    void *p;
++    if (egl.lib) {
++        return egl.GetProcAddress(proc); /* Mesa's gives every function, the core ones too */
++    }
++    p = pnd_gl_get_proc(proc);
 +    return p ? p : SDL_LoadFunction(_this->gl_config.dll_handle, proc);
 +}
 +
@@ -1730,6 +1974,12 @@ index 0000000..47c1868
 +{
 +    /* a program that quits video without deleting its context (ioquake3) still gets the
 +       context closed: the driver's copy thread stopped, the last frame black */
++    if (egl.lib) {
++        es2_unload(_this);
++        context_open = 0;
++        gl_window = NULL;
++        return;
++    }
 +    if (context_open) {
 +        pnd_gl_close();
 +        context_open = 0;
@@ -1745,7 +1995,16 @@ index 0000000..47c1868
 +
 +static SDL_GLContext PINEDRA_GL_CreateContext(_THIS, SDL_Window *window)
 +{
-+    (void)_this;
++    if (egl.lib) {
++        SDL_GLContext c = es2_create(_this, window);
++        if (c) {
++            context_open = 1;
++            gl_window = window;
++            fb_w = window->w;
++            fb_h = window->h;
++        }
++        return c;
++    }
 +    if (!pnd_gl_open(window->w, window->h)) {
 +        SDL_SetError("pinedra: no context for %dx%d", window->w, window->h);
 +        return NULL;
@@ -1764,7 +2023,11 @@ index 0000000..47c1868
 +{
 +    (void)_this;
 +    (void)window;
-+    (void)context;
++    /* EGL's current context is the calling thread's (a game may draw from a thread of its own) */
++    if (egl.lib && !egl.MakeCurrent(egl.display, context ? egl.surface : NULL, context ? egl.surface : NULL,
++                                    context)) {
++        return SDL_SetError("pinedra: eglMakeCurrent failed (error 0x%x)", egl.GetError());
++    }
 +    return 0;
 +}
 +
@@ -1787,6 +2050,11 @@ index 0000000..47c1868
 +static int PINEDRA_GL_SwapWindow(_THIS, SDL_Window *window)
 +{
 +    (void)_this;
++    if (egl.lib) {
++        es2_swap(); /* the picture drawn at the old size first: a new pbuffer starts empty */
++        sync_size(window);
++        return 0;
++    }
 +    sync_size(window); /* for the next frame, if no other call saw the new size first */
 +    pnd_gl_swap();
 +    return 0;
@@ -1798,7 +2066,10 @@ index 0000000..47c1868
 +    (void)context;
 +    /* ioquake3's vid_restart quits video (the library unloaded, the context closed) and then
 +       deletes its context of before */
-+    if (context_open) {
++    if (egl.lib) {
++        es2_delete();
++        context_open = 0;
++    } else if (context_open) {
 +        pnd_gl_close();
 +        context_open = 0;
 +    }

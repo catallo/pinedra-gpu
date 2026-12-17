@@ -185,6 +185,8 @@ $CC -O2 $ARCH -I/w/runtime/sdl2/include -o /w/runtime/tools/sdl_audio_test /repo
     -L/w/runtime/lib -lSDL2 -lm
 $CC -O2 $ARCH -Wall -Wextra -I/w/runtime/sdl2/include -o /w/runtime/tools/sdl_2d_test /repo/ports/tools/sdl_2d_test.c \
     -L/w/runtime/lib -lSDL2 -lm
+$CC -O2 $ARCH -Wall -Wextra -I/w/runtime/sdl2/include -o /w/runtime/tools/sdl_es2_test /repo/ports/tools/sdl_es2_test.c \
+    -L/w/runtime/lib -lSDL2
 # the text of --show: stb_truetype, as the build of Pinedra Collection fetched it (ports/config/build.sh);
 # without it the benchmark is built without that mode
 STBI=$(ls -d /w/stb-*/ 2> /dev/null | head -1)

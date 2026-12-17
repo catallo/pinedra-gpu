@@ -29,7 +29,9 @@ go into one folder, which the program's start script puts first in its library p
 export LD_LIBRARY_PATH=$DIR LIBGL_DRIVERS_PATH=$DIR EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=mfgpu2
 ```
 
-On a core that is not of the ES2 profile the driver is not there, and Mesa draws with softpipe on the CPU.
+On a core that is not of the ES2 profile the driver is not there, and Mesa draws with softpipe on the CPU. Programs
+written for SDL2 need nothing of this: the runtime's SDL2 (`ports/runtime`) makes the context through EGL when the ES2
+core is loaded, and sets `GALLIUM_DRIVER` itself (`doc/SDL2.md`, "On the ES2 profile's core").
 
 ## The checks
 
