@@ -7,6 +7,10 @@ Pinedra GPU's own files in this repository are under the GNU General Public Lice
 - `driver/`, `sdk/`, `ports/runtime/` and `ports/tools/`
 - `doc/DRIVER_THREAD.md` and `doc/SDL2.md`
 
+In `driver/es2/`, the ES2 profile's driver, the build scripts (`build.sh`, `build_in_image.sh`) and the
+tests (`tests/`) are under the GNU General Public License, version 3, as their headers say. The driver
+itself (`mfgpu2/`, `hook.py`) is under the GNU Lesser General Public License like the rest of `driver/`.
+
 `doc/SPEC.md`, `doc/CORE.md` and `doc/architecture.svg`, the interface the driver writes to, are under
 both. This file lists what comes from elsewhere or has other terms.
 
@@ -44,6 +48,10 @@ MiSTer. Their sources stay in their own repositories, and each keeps its licence
 | Mesa GLU's tessellator (libtess), linked into `libGLU.so.1` from the build container's `libGLU.a` | SGI Free Software License B 2.0 (the build puts its text beside the library) |
 | libvorbisfile, libvorbis and libogg of Debian bullseye, beside SDL_mixer 1.2 | Xiph.Org's BSD-style licence |
 | FreePats, the MIDI instruments (`ports/runtime/timidity.sh`, from Debian's package) | GPL 2 or later, with an exception for music made with them |
+
+`driver/es2/build.sh` does the same for the ES2 profile's driver: it downloads Mesa 21.3.9 and builds it
+with the driver in it. Mesa's source stays in its own repository and keeps its licences (mostly MIT). The
+build puts `libdrm.so.2` of Debian bullseye (MIT) beside the libraries for the MiSTer.
 
 ## Tools used, not included
 
