@@ -16,7 +16,9 @@
  * runnable but waiting for a CPU 24 % of the time, 11.4 -> 13.7 fps pinned). Threads it starts
  * later inherit core 0; SDL's MiSTer audio driver starts its thread on core 1, and the driver
  * thread moves it and SDL's timer thread to the core with more room (thread.c, place_threads). */
+#ifndef _GNU_SOURCE                     /* a build that defines it already: the ES2 driver's, in Mesa */
 #define _GNU_SOURCE
+#endif
 #include "dev.h"
 
 #include <dirent.h>
@@ -39,6 +41,8 @@
 #include <unistd.h>
 
 const uint8_t pnd_packet_words[8] = { 1, 2, 4, 1, 1, 3, 9, 4 };
+/* the ES2 profile's (doc/SPEC_ES2.md §7): the GL core's, and SET_DEPTH (8) */
+static const uint8_t es2_packet_words[16] = { 1, 2, 4, 1, 1, 3, 9, 4, 2, 1, 1, 1, 1, 1, 1, 1 };
 
 double dev_wait_us;
 double dev_screen_us;
@@ -62,7 +66,10 @@ struct pnd_dev {
     uint32_t head;              /* last CMD_HEAD read */
     uint32_t fence;             /* emulation: the last fence passed */
     uint32_t rfence;            /* ... and the reads' one (PND_RFENCE) */
-    uint32_t version;           /* the core's (control block 0x14) */
+    uint32_t version;           /* the core's (control block 0x14); on the ES2 profile's, PND_ES2_SHARED */
+    uint32_t es2_level;         /* the ES2 profile's core: its level (0x14), 0 on the GL core */
+    const uint8_t *words;       /* the packets' lengths, by opcode & words_mask */
+    unsigned words_mask;
     uint32_t release[3];        /* the core's own version, MAJOR, MINOR, PATCH (0x58, level 15 on) */
     int release_ok;
     unsigned clk_mhz;           /* the core's clock (0x58 [63:48], 0 there: 100 MHz; dev_core_mhz) */
@@ -478,7 +485,12 @@ static int bin_fallback;                /* the heap stayed in the window: anothe
 static int start_session(pnd_dev *d)
 {
     volatile uint32_t *c = reg32(d, PND_CTRL);
-    if (c[0x10 / 4] != 0x52444E50) {
+    if (d->es2_level) {
+        if (c[0x10 / 4] != PND_ES2_TAG || !c[0x14 / 4]) {
+            fprintf(stderr, "pinedra: no core of the ES2 profile (identity %08x)\n", c[0x10 / 4]);
+            return -1;
+        }
+    } else if (c[0x10 / 4] != 0x52444E50) {
         fprintf(stderr, "pinedra: no Pinedra core (identity %08x)\n", c[0x10 / 4]);
         return -1;
     }
@@ -492,7 +504,7 @@ static int start_session(pnd_dev *d)
     *reg32(d, PND_RFENCE) = 0;
     /* the bin heap by the core's identity level: a core writes it at its reset, long before a
      * program starts; the level the session then confirms must be on the same side of 14 */
-    uint32_t level = c[0x14 / 4];
+    uint32_t level = d->es2_level ? PND_ES2_SHARED : c[0x14 / 4];
     bin_choose(level);
     /* below the window only where no other program maps that memory (phys_mapped_by_other) */
     char who[96];
@@ -523,6 +535,8 @@ static int start_session(pnd_dev *d)
         usleep(100);
     }
     d->version = c[0x14 / 4];
+    if (d->es2_level)
+        d->es2_level = d->version, d->version = PND_ES2_SHARED;
     if ((d->version >= 14) != (level >= 14)) {
         fprintf(stderr, "pinedra: the core's identity level went from %u to %u while the session started\n",
                 level, d->version);
@@ -617,28 +631,40 @@ static uint8_t *map_wc(void)
     return m == MAP_FAILED ? NULL : m;
 }
 
-pnd_dev *dev_open(int emulate, int copy_thread)
+/* es2: the ES2 profile's core, else the GL core. NULL where there is none or no session starts */
+static pnd_dev *open_dev(int emulate, int copy_thread, int es2)
 {
     pnd_dev *d = calloc(1, sizeof *d);
+    if (!d)
+        return NULL;
     d->emulate = emulate;
+    d->words = es2 ? es2_packet_words : pnd_packet_words;
+    d->words_mask = es2 ? 15 : 7;
+    d->es2_level = es2;                 /* start_session reads the level */
     if (emulate) {
         d->mem = calloc(1, PND_WINDOW_SIZE);
         if (!d->mem) {
             fprintf(stderr, "pinedra: no memory for the emulated window\n");
-            exit(1);
+            free(d);
+            return NULL;
         }
         d->wc = d->mem;
+        if (es2)
+            d->version = PND_ES2_SHARED, d->es2_level = 0xFFFF;     /* the newest, as dev_core_version */
         return d;
     }
     d->fd = open("/dev/mem", O_RDWR | O_SYNC | O_CLOEXEC);
     if (d->fd < 0) {
         perror("pinedra: /dev/mem");
-        exit(1);
+        free(d);
+        return NULL;
     }
     d->mem = mmap(0, PND_WINDOW_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, d->fd, PND_WINDOW);
     if (d->mem == MAP_FAILED) {
         perror("pinedra: mmap");
-        exit(1);
+        close(d->fd);
+        free(d);
+        return NULL;
     }
     /* the L2C-310's registers (the Cyclone V's HPS), for wc_flush */
     d->wc = d->mem;
@@ -655,13 +681,38 @@ pnd_dev *dev_open(int emulate, int copy_thread)
     }
     if (getenv("PND_WC"))
         fprintf(stderr, "pinedra: stores %s\n", d->wc != d->mem ? "write-combined" : "strongly ordered");
-    if (start_session(d))
-        exit(1);
+    if (start_session(d)) {
+        dev_close(d);
+        return NULL;
+    }
     pin_to_core(pthread_self(), 0);
     d->open_tid = (int)syscall(SYS_gettid);
     if (copy_thread == 1 || (copy_thread == 2 && d->wc == d->mem))
         start_thread(d);
     return d;
+}
+
+pnd_dev *dev_open(int emulate, int copy_thread)
+{
+    pnd_dev *d = open_dev(emulate, copy_thread, 0);
+    if (!d)
+        exit(1);
+    return d;
+}
+
+pnd_dev *dev_open_es2(int emulate)
+{
+    return open_dev(emulate, 0, 1);
+}
+
+uint32_t dev_es2_level(const pnd_dev *d)
+{
+    return d->es2_level;
+}
+
+uint8_t *dev_window_wc(pnd_dev *d)
+{
+    return d->emulate || d->wc != d->mem ? d->wc : NULL;
 }
 
 void dev_close(pnd_dev *d)
@@ -789,7 +840,7 @@ static void submit_words(pnd_dev *d, const uint32_t *words, unsigned n)
         unsigned j = i;
         uint32_t room = PND_RING_WORDS - d->tail;
         while (j < n) {
-            unsigned len = pnd_packet_words[(words[j] >> 24) & 7];
+            unsigned len = d->words[(words[j] >> 24) & d->words_mask];
             if (j - i + len > room || j - i + len > PND_RING_WORDS / 4)
                 break;
             j += len;
@@ -827,7 +878,7 @@ void dev_submit(pnd_dev *d, const uint32_t *words, unsigned n)
     while (i < n) {
         unsigned j = i;
         while (j < n && (j - i) * 4 < QCHUNK - 64)
-            j += pnd_packet_words[(words[j] >> 24) & 7];
+            j += d->words[(words[j] >> 24) & d->words_mask];
         if (j > n)
             j = n;
         q_put(d, Q_RING, 0, words + i, (j - i) * 4);

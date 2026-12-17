@@ -59,6 +59,22 @@ int dev_emulated(const pnd_dev *d);
 /* the core's identity level (doc/CORE.md §6, 0x10): 10 and up know texture format 8 and frames
  * that are not shown (render targets); emulated: the newest */
 uint32_t dev_core_version(const pnd_dev *d);
+
+/* The ES2 profile's core (doc/SPEC_ES2.md §8): identity "PES2", and at 0x14 a level of its own (2: derivatives,
+ * 3: DP3, 4: MIN and MAX blending). What it shares with the GL core (the control block, the ring, the display, the
+ * heartbeat, the bin heap, the OSD's words) is that of the GL core's identity level PND_ES2_SHARED, the level of
+ * the shared parts it was built with, and dev_core_version gives that on it. dev_open refuses the ES2 core as
+ * before; dev_open_es2 opens it, without the copy thread, and returns NULL where there is no such core or no
+ * session starts (the reason on stderr), where dev_open ends the program. Emulated: the newest level, 0xFFFF. */
+#define PND_ES2_TAG 0x32534550u        /* "PES2" */
+#define PND_ES2_SHARED 21u
+pnd_dev *dev_open_es2(int emulate);
+uint32_t dev_es2_level(const pnd_dev *d);       /* 0 on the GL core */
+/* The window (PND_WINDOW on) as the ES2 driver stores into it and reads it: its own heap, after the ring. NULL where
+ * the stores would be strongly ordered (map_wc failed): that driver needs write-combined stores. The stores go
+ * with dev_direct_done (the same thread) or dev_direct_sync (another) before the packets that read them. When the
+ * core is lost the mapping becomes plain memory in place, so the pointer stays valid. */
+uint8_t *dev_window_wc(pnd_dev *d);
 int dev_osd_area(pnd_dev *d);
 int dev_core_release(const pnd_dev *d, unsigned v[3]);
 unsigned dev_core_mhz(const pnd_dev *d);
