@@ -31,7 +31,9 @@ void mf_hw_vsync(struct mf_hw *); /* waits for a refresh of the screen, if none
 void mf_hw_shown(struct mf_hw *h, unsigned width, unsigned height,
                  unsigned stride);     /* notes the size of the pictures for
                                           programs that read the screen */
-uint32_t mf_hw_cycles(struct mf_hw *); /* of the last frame, at 100 MHz */
+void mf_hw_status(struct mf_hw *, uint32_t *frames,
+                  uint32_t *cycles); /* frames finished since the core's start;
+                                        cycles of the last one, at 100 MHz */
 bool
 mf_hw_overflow(struct mf_hw *); /* the bin heap was too small since the start */
 #endif

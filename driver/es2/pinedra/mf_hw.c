@@ -96,12 +96,10 @@ mf_hw_shown(struct mf_hw *h, unsigned width, unsigned height, unsigned stride)
    __sync_synchronize();
    s[0] = SHOW;
 }
-uint32_t
-mf_hw_cycles(struct mf_hw *h)
+void
+mf_hw_status(struct mf_hw *h, uint32_t *frames, uint32_t *cycles)
 {
-   uint32_t frames, cycles;
-   dev_status(h->d, &frames, &cycles);
-   return cycles;
+   dev_status(h->d, frames, cycles);
 }
 bool
 mf_hw_overflow(struct mf_hw *h)

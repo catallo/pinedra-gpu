@@ -542,6 +542,17 @@ finish_picture(struct mf_screen *s, struct mf_context *c,
               (unsigned long long)(g->pixels - o.pixels),
               (unsigned long long)(g->instructions - o.instructions));
       o = *g;
+      if (s->hw) { /* the core counts its own clocks: those of the last frame
+                      it finished, and how many it finished since the line
+                      before */
+         static uint32_t frames0;
+         uint32_t frames, cycles;
+         mf_hw_status(s->hw, &frames, &cycles);
+         fprintf(stderr,
+                 "pinedra gpu %llu: %u frames finished, the last in %.2f ms\n",
+                 (unsigned long long)s->shown, frames - frames0, cycles / 1e5);
+         frames0 = frames;
+      }
       s->last_show = now;
       s->ns = s->runs = 0;
    }
