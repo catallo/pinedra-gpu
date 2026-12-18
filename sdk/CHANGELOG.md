@@ -25,6 +25,27 @@ documentation or examples too, so a number always names one SDK. The core has it
 listed in each release's `VERSIONS` (a new core comes with a new driver version). The driver is
 still at 0.5: version 1.0.0 is the one that freezes `pinedra.h`.
 
+## 0.5.82 (2026-12-18)
+
+The USB interrupt no longer takes its time from a game thread that has none to spare. The core is 1.6.3,
+as in 0.5.81.
+
+- The MiSTer's USB controller interrupts the processor about 8,200 times a second while a keyboard, a pad
+  or a receiver is plugged in, and all of it lands on core 0, where your main thread runs: about 9 % of
+  that core. The driver now moves the interrupt to core 1 while core 0 is full, and back when your thread
+  has time to spare or the driver's side becomes the limit. Programs whose own thread is the limit gain
+  up to 9 % in frame time (Jedi Outcast, Serious Sam, Elite Force at 640 x 480), the others stay as they
+  were. Nothing in a program changes.
+- `PND_USB_IRQ=0` leaves the interrupt where the system has it, `PND_USB_IRQ=1` keeps it on core 1
+  (`docs/06-environment.md`).
+- When the program ends, the driver puts the interrupt back on core 0. A program that is killed cannot,
+  so a daemon of your own may write `3` to `/proc/irq/N/smp_affinity` (N: the `dwc2_hsotg` line of
+  `/proc/interrupts`) after its program has ended.
+- Under the hood the driver's device layer and SDL's `pinedra` video driver have learned a second core,
+  the ES2 profile's, which has a driver of its own (Mesa, `driver/es2`) and is not part of the SDK yet.
+  On the GL core, the one this SDK ships, both work as before: SDL's 2D renderer is as fast as in 0.5.81
+  and no program needs a change.
+
 ## 0.5.81 (2026-12-13)
 
 The core for two clocks, and the start animation names the clock. The core is 1.6.3, as in 0.5.80.

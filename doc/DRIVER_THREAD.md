@@ -194,6 +194,64 @@ a game thread at 88 % of it. The driver thread now pins it to core 0 again whene
 elsewhere. Jedi Outcast from a save (outside Kejim's outpost, `pinedrabench`, 640 x 480): 25.6 ->
 23.5 ms a frame (39.1 -> 42.6 fps), the game thread from 88 to 99 % of core 0, the audio on core 1.
 
+## The USB interrupt's core (2026-12-18)
+
+The USB host of the DE10-Nano (dwc2) raises an interrupt for every microframe while an input device
+is polled: about 8,200 a second with a keyboard, a mouse and a pad, 11 us each on the Cortex-A9.
+The kernel allows them on both cores and delivers every one to core 0, so they take about 9 % of
+the game thread's core (a fixed piece of work pinned to core 0: 8.05 s of CPU time with the
+interrupt there, 7.33 s with it on core 1). `echo 2 > /proc/irq/N/smp_affinity` moves them to core
+1 at once, where the time comes out of the driver thread's and of main's.
+
+Always on core 1, against always on core 0 (the quick benchmark, 1000 MHz, one run a cell):
+
+| Frame time | 1024 x 768 | 640 x 480 |
+|---|---:|---:|
+| Jedi Outcast | -8.1 % | -8.8 % |
+| Serious Sam | -6.7 % | -3.3 % |
+| Elite Force | -2.2 % | -5.5 % |
+| Quake | +0.9 % | +7.1 % |
+| Duke Nukem 3D (driver 0.5.78) | +5.9 % | +6.6 % |
+
+The others within 2 %. The games that gain are limited by their own thread; the two that lose have
+core 0 half idle and the driver thread filling core 1. So no fixed core is right, and the driver
+thread places the interrupt with the threads (`place_irq`, `src/thread.c`), by core 0's idle time
+over the last half second:
+
+- to core 1 when core 0 is idle for under a twentieth of it: the game thread never waits;
+- back to core 0 when core 0 is idle for more than a fifth (the game thread waits for the driver,
+  the core or the screen), or for more than a tenth while the process's threads on core 1 take over
+  85 % of it (the driver's side is the limit);
+- a change only after two periods in a row.
+
+The fifth is more than the interrupt's 9 % above the twentieth, so that a move does not undo
+itself. Core 1's load alone is no reason to go back: its threads show 90 % and more whenever they
+fill it, since main keeps its tenth, and a first version with that rule moved five times in Elite
+Force's demo. Placed by the driver, against `PND_USB_IRQ=0` with the same library:
+
+| Frame time | 1024 x 768 | 640 x 480 |
+|---|---:|---:|
+| Jedi Outcast | -5.9 % | -8.7 % |
+| Serious Sam | -3.4 % | -5.1 % |
+| Elite Force | +0.4 % | -6.1 % |
+| Warzone 2100 | +0.1 % | -2.4 % |
+| Descent 2 | -1.3 % | -1.0 % |
+| Quake III | +0.4 % | +1.1 % |
+| Quake II, Quake, Half-Life, Duke Nukem 3D, Doom | within 0.6 % | within 0.6 % |
+
+One or two moves a cell at most. Warzone's runs scatter by more than its figures here: 33.3 to
+36.0 ms at 640 x 480 over six runs of that day, the slowest with the interrupt on core 0 all
+along. Main's share over a whole run falls by 6 to 10 points in the games that gain; played, the
+input was as before. The benchmark's own games are not the only ones that gain: Quake's demos
+fill core 0 too, and the interrupt goes to core 1 while they play.
+
+Core 0 is what the system has (mask 3, the first core taken), so the driver writes that mask
+again when it stops: at `pnd_thread_stop`, at the library's end, and when it leaves because its
+core is gone. A program ended by SIGKILL puts nothing back; the next program's driver finds the
+interrupt on core 1 and places it anew, and the program's starter can write the mask after it.
+`PND_USB_IRQ=0` leaves the interrupt alone, `PND_USB_IRQ=1` keeps it on core 1. Not measured: a
+Bluetooth adapter, whose daemon and kernel threads also wake on core 0.
+
 ## Open: the waits for the core cost CPU (2026-11-01)
 
 Found in the full pass of 2026-11-01 (`BENCHMARKS.md`), not worked on yet. The driver thread waits

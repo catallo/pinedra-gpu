@@ -31,6 +31,11 @@
 #include "prof.h"
 #include "thread.h"
 
+static void irq_home(void);          /* the USB interrupt back to its core, below */
+/* where this file's lines during play go: glue.c sets the driver's pnd_say (say.c, a thread of its
+ * own, so that a log on the SD card costs no frame); without it, as in the host tools, nothing is said */
+void (*pnd_thread_say)(const char *fmt, ...);
+
 int pnd_threaded;
 double thread_cpu_us;                   /* the driver thread's CPU time, as of its last swap */
 _Atomic uint32_t thread_wait_us;        /* the game's thread's time waiting for the driver thread, us (mod 2^32) */
@@ -343,6 +348,7 @@ void pnd_thread_stop(void)
     q_commit();
     publish();
     pthread_join(th, NULL);
+    irq_home();
     entry_thread_stop();
     pnd_threaded = 0;
     /* the queue's memory back: SDL loads this library anew for every window with a GL context
@@ -465,6 +471,135 @@ static double core0_idle_ns(void)
     return d;
 }
 
+/* The USB controller's interrupt (PND_USB_IRQ). The DE10-Nano's USB host raises one interrupt for
+ * every microframe while a keyboard, a pad or a receiver is polled: about 8,200 a second, each some
+ * 11 us on the Cortex-A9, and the kernel delivers them all to core 0, the game thread's core. That
+ * is about 9 % of the core (measured 2026-12-18: a fixed piece of work pinned to core 0 took 8.05 s
+ * of CPU time with the interrupt there and 7.33 s with it on core 1). On core 1 the same time comes
+ * out of the driver thread's and of MiSTer's main program's. With the interrupt always on core 1
+ * the quick benchmark at 1000 MHz had the games whose own thread is the limit faster (Jedi Outcast
+ * by 8 %, Serious Sam 7 %, Elite Force 5 %) and the ones whose driver thread fills core 1 slower
+ * (Quake at 640 x 480 by 7 %, Duke Nukem 3D with driver 0.5.78 by 6 %). So it follows the game
+ * thread, by the figures place_threads() has anyway: to core 1 when core 0 has under a twentieth
+ * idle (the game thread never waits: it is the limit, or one of two), back to core 0 when core 0
+ * is idle for more than a fifth (the game thread waits for the driver, the core or the screen; a
+ * fifth is more than the interrupt's share above the first limit, so that the move itself does not
+ * undo it), or for more than a tenth while this process's threads on core 1 take over 85 % of it
+ * (the driver's side is the limit, and core 0 has the room). Core 1's load alone does not send it
+ * back: its threads show 90 % and more whenever they fill it, main's loop keeping its tenth, and a
+ * first version that went back at 90 % moved five times in Elite Force's demo. A change needs two
+ * periods in a row. Placed like this against PND_USB_IRQ=0, same benchmark: Jedi Outcast 5.9 and
+ * 8.7 % faster (1024 x 768, 640 x 480), Serious Sam 3.4 and 5.1 %, Elite Force 6.1 % at 640 x 480,
+ * every other cell within 1.3 % but Warzone 2100's, whose runs scatter by more than that. Core 0 is
+ * the system's own setting (both cores allowed, the first taken), so nothing is left behind when
+ * the driver stops (irq_home: pnd_thread_stop, the library's end, and the driver's leaving when
+ * its core is gone, glue.c). A program ended by a signal puts nothing back: the next one that
+ * starts finds the interrupt on core 1 and places it anew, and whoever started the program can
+ * write 3 to /proc/irq/N/smp_affinity when it has ended. PND_USB_IRQ=0 leaves the interrupt alone,
+ * PND_USB_IRQ=1 keeps it on core 1. */
+static int irq_mode = -2;               /* PND_USB_IRQ: 0 left alone, 1 on core 1, -1 by the load; -2 not read yet */
+static int irq_no = -1;                 /* its number in /proc/interrupts, -1 unknown */
+static int irq_core;                    /* where it is: 0 as the system has it */
+static int irq_votes;                   /* periods in a row that asked for the other core */
+
+static int irq_write(const char *mask)
+{
+    char path[64];
+    snprintf(path, sizeof path, "/proc/irq/%d/smp_affinity", irq_no);
+    FILE *f = fopen(path, "w");
+    if (!f)
+        return 0;
+    int ok = fputs(mask, f) >= 0;
+    return fclose(f) == 0 && ok;
+}
+
+static void irq_setup(void)
+{
+    const char *e = getenv("PND_USB_IRQ");
+    irq_mode = e && e[0] == '0' && !e[1] ? 0 : e && e[0] == '1' && !e[1] ? 1 : -1;
+    if (!irq_mode)
+        return;
+    char line[512];
+    FILE *f = fopen("/proc/interrupts", "r");
+    while (f && fgets(line, sizeof line, f))
+        if (strstr(line, "dwc2_hsotg")) {
+            irq_no = atoi(line);
+            break;
+        }
+    if (f)
+        fclose(f);
+    if (irq_no <= 0) {
+        irq_no = -1, irq_mode = 0;
+        return;
+    }
+    /* a game that ended without its driver's stop may have left it on core 1 */
+    char path[64];
+    unsigned mask = 3;
+    snprintf(path, sizeof path, "/proc/irq/%d/smp_affinity", irq_no);
+    if ((f = fopen(path, "r"))) {
+        if (fscanf(f, "%x", &mask) != 1)
+            mask = 3;
+        fclose(f);
+    }
+    irq_core = mask == 2;
+}
+
+static void irq_to(int core, double idle0, double own1, double period_ns)
+{
+    if (!irq_write(core ? "2" : "3")) {
+        irq_mode = 0;                   /* not ours to set: no further tries */
+        return;
+    }
+    irq_core = core;
+    if (pnd_thread_say)
+        pnd_thread_say("pinedra: the USB interrupt to core %d (core 0 idle %.0f %%, core 1's threads %.0f %%)\n",
+                       core, 100 * idle0 / period_ns, 100 * own1 / period_ns);
+}
+
+/* the interrupt back where the system has it */
+static void irq_home(void)
+{
+    if (irq_mode > -2 && irq_mode && irq_no > 0 && irq_core)
+        if (irq_write("3"))
+            irq_core = 0;
+    irq_votes = 0;
+}
+
+__attribute__((destructor)) static void irq_end(void)
+{
+    irq_home();
+}
+
+/* for the driver's leaving when its core is gone (dev.c's leave(): no exit handler runs then) */
+void pnd_thread_irq_home(void)
+{
+    irq_home();
+}
+
+/* idle0: core 0's idle time in the period, own1: the CPU time of this process's threads on core 1 */
+static void place_irq(double idle0, double own1, double period_ns)
+{
+    if (irq_mode == -2)
+        irq_setup();
+    if (!irq_mode || idle0 < 0)
+        return;
+    int want = irq_core;
+    if (irq_mode == 1)
+        want = 1;
+    else if (!irq_core)
+        want = idle0 < 0.05 * period_ns;
+    else
+        want = !(idle0 > 0.2 * period_ns || (idle0 > 0.1 * period_ns && own1 > 0.85 * period_ns));
+    if (want == irq_core) {
+        irq_votes = 0;
+        return;
+    }
+    if (++irq_votes >= 2 || irq_mode == 1) {
+        irq_votes = 0;
+        irq_to(want, idle0, own1, period_ns);
+    }
+}
+
 static void place_threads(void)
 {
     typedef struct { int tid, kind; uint64_t ns; } task;
@@ -527,8 +662,10 @@ static void place_threads(void)
     nlast = n;
     if (first)
         return;                         /* the first period only starts the count */
+    double own1 = load[1];
     load[1] += MAIN_SHARE * period_ns;
     double idle0 = core0_idle_ns();
+    place_irq(idle0, own1, period_ns);
     for (int i = 0; i < nm; i++) {
         int c = mov[i].core, o = 1 - c;
         if (mov[i].kind == T_COPY) {

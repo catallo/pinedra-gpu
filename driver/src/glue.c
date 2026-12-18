@@ -556,6 +556,13 @@ static int fb_fits(int width, int height)
     return 1;
 }
 
+/* what a leaving driver puts back when no exit handler runs (dev.c's leave()) */
+static void on_leave(void)
+{
+    cpu_clock_end();
+    pnd_thread_irq_home();
+}
+
 int pnd_gl_open(int width, int height)
 {
     if (dev)
@@ -564,7 +571,8 @@ int pnd_gl_open(int width, int height)
         return 0;
     cpu_clock_start();                  /* PND_CPU_MHZ, once a program: before its first frame */
     prof_start();                       /* PND_PROF=FILE: the sampling profiler (prof.c) */
-    dev_on_leave = cpu_clock_end;       /* ... and back when the core is lost, as at every other end */
+    dev_on_leave = on_leave;       /* ... and back when the core is lost, as at every other end */
+    pnd_thread_say = pnd_say;           /* the placement's lines through the lines' own thread */
     const char *ct = getenv("PND_COPY_THREAD");
     dev = dev_open(0, ct ? ct[0] != '0' : 2);
     /* the bin heap could not lie below the window (dev.c, which logs it): on screen with the notices */

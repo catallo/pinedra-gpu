@@ -47,6 +47,7 @@ otherwise leave them unset.
 | `PND_WAKE_KB=N` | Wake the sleeping driver thread only every N KB of calls (16 or 32 for emulators, `09-emulators.md`) |
 | `PND_DRIVER_CORE=N`, `PND_AUDIO_CORE=N` | Which ARM core the driver thread, or SDL's audio and timer threads, run on |
 | `PND_NICE=N` | The driver threads' nice level (-10 default) |
+| `PND_USB_IRQ=0` / `1` | The USB controller's interrupt: `0` leaves it on core 0, `1` keeps it on core 1. By default the driver moves it to core 1 while core 0 is full (driver 0.5.82) |
 
 ## Sound
 

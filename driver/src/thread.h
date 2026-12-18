@@ -142,5 +142,7 @@ int thread_audio_core(void);
 int pnd_thread_start(int core);
 /* every recorded call executed, the thread gone: the calls go to the driver directly again */
 void pnd_thread_stop(void);
+void pnd_thread_irq_home(void);          /* the USB interrupt back on the system's core (thread.c) */
+extern void (*pnd_thread_say)(const char *fmt, ...);   /* thread.c's lines during play: glue.c sets pnd_say */
 
 #endif

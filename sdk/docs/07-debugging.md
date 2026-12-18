@@ -103,6 +103,9 @@ The MiSTer's ARM has two cores, and the driver arranges itself on them:
 - SDL's audio and timer threads start on core 1, and the driver puts them on core 0 when core 0
   has room for them (driver 0.5.49: a tenth of it still idle with them there) and back on core 1
   when core 0 is full. `PND_AUDIO_CORE=0` or `1` fixes them on one core.
+- The USB controller's interrupt, about 8,200 a second and 9 % of a core, runs on core 0 until
+  core 0 is full: then the driver moves it to core 1 (driver 0.5.82), and back when your thread
+  has time to spare. `PND_USB_IRQ=0` or `1` fixes it on one core.
 
 So your main thread has core 0 to itself, and the driver thread, sound and main share core 1.
 When `PND_STATS` shows your thread as the limit, move work off it (a thread of your own on core 1
