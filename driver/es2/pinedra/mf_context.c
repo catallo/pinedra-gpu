@@ -851,17 +851,26 @@ state(struct mf_context *c, unsigned bytes)
    if (!c->uni_ok ||
        c->regs[slot(SHADER_PROG)] !=
           v->addr + (c->screen->less & LESS_SHADER ? 16 * (v->p.n - 1) : 0)) {
-      uint32_t a = arena(c, MAX2(v->p.slots, 1) * 16),
-               *u = (uint32_t *)(c->screen->mem + a);
+      uint32_t u[128 * 4]; /* mf_compile() refuses more slots */
       const float *f = c->cb[1].data;
-      const unsigned n = c->cb[1].size / 4;
+      const unsigned n = c->cb[1].size / 4, bytes = v->p.slots * 16;
       for (unsigned s = 0; s < v->p.slots; s++)
          for (int k = 0; k < 4; k++) {
             const struct mf_scalar *x = &v->p.slot[s][k];
             unsigned at = x->index * 4 + x->comp;
-            *u++ = f24(x->imm ? x->value : at < n ? f[at] : 0);
+            u[s * 4 + k] = f24(x->imm ? x->value : at < n ? f[at] : 0);
          }
-      c->uni_addr = a;
+      if (!v->uni && bytes)
+         v->uni = MALLOC(bytes);
+      if (v->uni_seq != c->seq || !v->uni_addr ||
+          (bytes && (!v->uni || memcmp(v->uni, u, bytes)))) {
+         v->uni_addr = arena(c, MAX2(bytes, 16));
+         v->uni_seq = c->seq;
+         memcpy(c->screen->mem + v->uni_addr, u, bytes);
+         if (v->uni)
+            memcpy(v->uni, u, bytes);
+      }
+      c->uni_addr = v->uni_addr;
       c->uni_ok = true;
    }
    uint32_t vs = 0;
@@ -1945,6 +1954,7 @@ delete_fs(struct pipe_context *p, void *s)
          c->var = NULL;
       mf_free(c->screen, v->addr, v->p.n * 16);
       mf_prog_free(&v->p);
+      FREE(v->uni);
       FREE(v);
    }
    draw_delete_fragment_shader(c->draw, f->draw);
@@ -2057,10 +2067,12 @@ set_constants(struct pipe_context *p, enum pipe_shader_type t, uint i, bool own,
       c->cb[k].room = align(n, 256);
       c->cb[k].data = align_calloc(c->cb[k].room, 64);
    }
+   const bool same =
+      c->cb[k].size == (d ? n : 0) && (!d || !memcmp(c->cb[k].data, d, n));
    c->cb[k].size = d ? n : 0;
    if (d)
       memcpy(c->cb[k].data, d, n);
-   if (k)
+   if (k && !same)
       c->uni_ok = false;
    if (own && b && b->buffer) {
       struct pipe_resource *r = b->buffer;

@@ -121,6 +121,9 @@ struct mf_variant {
    struct mf_prog p;
    uint32_t addr;
    bool ok;
+   /* the uniforms last given to the GPU, at uni_addr in the frame uni_seq: the
+      same values again keep the address, which the GPU still has in its banks */
+   uint32_t *uni, uni_addr, uni_seq;
 };
 struct mf_fs {
    struct tgsi_token *tokens;
