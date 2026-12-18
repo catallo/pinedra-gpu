@@ -100,6 +100,9 @@ struct mf_resource {
    uint32_t other[2];
    bool blank; /* the screen: two more places, taken in turn; blank: what is in
                   it does not matter */
+   bool lost,    /* depth and stencil: what is in it does not matter, the next
+                    frame need not load it */
+      stencil;   /* depth and stencil: its stencil was used */
    bool shown; /* a texture that is the picture on the screen, see scaled(): the
                   next one is drawn elsewhere if it begins with a clear */
    struct mf_plain plain;
@@ -250,6 +253,8 @@ struct mf_context {
     * for this draw: such triangles are not clipped at the sides, the scissor
     * cuts them (the draw module's guard band, and mf_direct.c the same) */
    bool band, guard;
+   bool depth_dead; /* the frame's depth and stencil need not be stored: the
+                       picture was shown, or the program said so */
    bool open, show, full_color, full_depth, wipe, deep, drawn, changed,
       arena_next;
    uint32_t depth_at;

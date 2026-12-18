@@ -11,7 +11,7 @@ the GL core's; each program's start script chooses its library by the path it se
 | `pinedra/` | The Gallium driver, in Mesa's style. `mf_screen.c` the screen and its capabilities, `mf_context.c` the state and the frames, `mf_compile.c` the fragment-program compiler, `mf_vs.c` the vertex shaders on the CPU, `mf_direct.c` the triangles' fast path, `mf_resource.c` textures and buffers, `mf_thread.c` the driver thread, `mf_hw.c` the core through `dev.c` |
 | `hook.py` | Adds the driver to Mesa's tree, and the changes it needs in Mesa itself: array indices without integers, a pbuffer as the screen, faster vertex fetching, the draw module's guard band with GL's depth range |
 | `build.sh` | Downloads Mesa 21.3.9 (checked against its SHA-256) and builds it with the driver in the `pinedra-arm` image, for the MiSTer and for the PC |
-| `tests/` | The checks on the PC build: `run.sh`, the compiler against the model (`test_compiler.py`, `shaders.py`, `tgsi.py`, `mf_compile_test.c`) and the scenes (`scenes.c`, `compare.py`) |
+| `tests/` | The checks on the PC build: `run.sh`, the compiler against the model (`test_compiler.py`, `shaders.py`, `tgsi.py`, `mf_compile_test.c`) and the scenes (`scenes.c`, `compare.py`), the scaler (`scaler.c`), depth and stencil loaded and kept (`depth.c`) |
 
 ## Building
 
@@ -67,7 +67,7 @@ results.
 | `PND_ES2_PLAIN=0` | Read textures also where they are of one colour |
 | `PND_ES2_MB=n` | The C model's memory, in MB (256); on a MiSTer the core's window sets it |
 | `PND_ES2_GPU=hw`, `model` | The core, or the C model (PC build only) |
-| `PND_ES2_STATS=1`, `PND_ES2_TRACE=1`, `2` | A line for each picture, on a MiSTer with a second one: how many frames the core finished since the line before, and how long the last took; for each frame of the core, with its draws; each draw in a frame of its own |
+| `PND_ES2_STATS=1`, `PND_ES2_TRACE=1`, `2` | A line for each picture, on a MiSTer with a second one: how many frames the core finished since the line before, and how long the last took; for each frame of the core, with its draws and whether depth was loaded and kept; each draw in a frame of its own |
 | `PND_ES2_DEBUG=1`, `PND_ES2_SYNC=1`, `PND_ES2_VS=exec`, `check` | Print shaders and refused formats; wait for the core after each frame; vertex shaders interpreted, or both ways and compared |
 | `PND_ES2_LESS=n`, `PND_ES2_DUMP=n` | Leave out parts of the core's work to see what they cost (bits in `mf_context.c`; wrong pictures); write the commands of a frame after picture n and the memory they read to `/tmp/pinedra.dump` |
 

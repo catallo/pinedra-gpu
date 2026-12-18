@@ -46,6 +46,16 @@ for c in $cases; do
     [ "$n" = 1 ] && got=scaler || got=drawn
     [ -n "$n" ] && [ "$got" = "$want" ] || { echo "$c: $got, expected $want ($n triangles)"; bad=1; }
 done
+echo "== When depth and stencil are loaded and kept (PND_ES2_TRACE=1)"
+# each "case NAME |WANT" is followed by the trace line of its frame, whose depth words must be WANT exactly
+(GALLIUM_DRIVER=pinedra PND_ES2_GPU=model PND_ES2_TRACE=1 $H/depth) 2>&1 | grep -E "^case |^pinedra pass" > /tmp/depth.log
+n=0
+while read -r w c rest; do
+    want=$(echo ${rest#|}); read -r line || break; n=$((n + 1))
+    got=$(echo "${line%%:*}" | grep -oE "depth (loaded|kept)" | cut -c7- | tr "\n" " "); got=$(echo $got)
+    [ "$got" = "$want" ] || { echo "$c: depth ${got:-neither}, expected ${want:-neither}"; bad=1; }
+done < /tmp/depth.log
+[ $n = 5 ] || { echo "the depth cases gave $n results, not 5"; bad=1; }
 echo "== For information: the same scenes against softpipe, whose rules differ in places (lines, 16-bit targets)"
 python3 -B $T/compare.py /w/es2/scenes/pinedra /w/es2/scenes/softpipe 99 || true
 exit $bad

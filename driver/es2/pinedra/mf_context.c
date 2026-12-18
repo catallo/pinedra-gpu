@@ -295,9 +295,12 @@ traced(struct mf_context *c)
    const uint64_t t = os_time_get_nano();
    const uint32_t k = mf_run(c->screen, c->cmd, c->ncmd);
    mf_wait(c->screen, k);
-   fprintf(stderr, "pinedra pass %ux%u%s: %.2f ms%.*s\n", c->fb.width,
+   const uint32_t a = c->ending[2] >> 16;
+   fprintf(stderr, "pinedra pass %ux%u%s%s%s: %.2f ms%.*s\n", c->fb.width,
            c->fb.height, c->full_color ? "" : " loaded",
-           (os_time_get_nano() - t) / 1e6, (int)c->noted, c->note);
+           a & LOAD_DEPTH ? ", depth loaded" : "",
+           a & KEEP_DEPTH ? ", depth kept" : "", (os_time_get_nano() - t) / 1e6,
+           (int)c->noted, c->note);
    c->noted = 0;
    return k;
 }
@@ -360,6 +363,8 @@ static void
 ending(struct mf_context *c)
 {
    const bool deep = c->fb.zsbuf && c->deep;
+   if (deep)
+      mf_resource(c->fb.zsbuf->texture)->lost = c->depth_dead;
    c->ending[0] = deep ? P_SET_DEPTH << 24 : 0;
    c->ending[1] =
       deep
@@ -368,7 +373,9 @@ ending(struct mf_context *c)
    c->ending[2] = P_FRAME_END << 24 |
                   ((c->show ? 0 : OFFSCREEN) |
                    (c->full_color || !c->fb.cbufs[0] ? DISCARD : 0) |
-                   (deep ? (c->screen->less & LESS_DEPTH ? 0 : KEEP_DEPTH) |
+                   (deep ? (c->screen->less & LESS_DEPTH || c->depth_dead
+                               ? 0
+                               : KEEP_DEPTH) |
                               (c->full_depth ? 0 : LOAD_DEPTH)
                          : 0))
                      << 16;
@@ -538,6 +545,7 @@ begin(struct mf_context *c)
       use(c, z);
       z->written = c->seq;
       zaddr = mf_level(z, zs->u.tex.level, zs->u.tex.first_layer, &zst);
+      c->full_depth = z->lost; /* nothing worth loading */
       if (zst != st)
          fprintf(stderr, "pinedra: depth and colour differ in size\n");
    }
@@ -545,7 +553,7 @@ begin(struct mf_context *c)
    word(c, a);
    word(c, c->fb.width | c->fb.height << 16);
    word(c, st);
-   c->deep = false;
+   c->deep = c->depth_dead = false;
    if (zaddr)
       c->depth_at = zaddr;
    return true;
@@ -896,10 +904,13 @@ state(struct mf_context *c, unsigned bytes)
       reg(c, CULL,
           (r->cull_face & PIPE_FACE_BACK ? 1 : 0) |
              (r->cull_face & PIPE_FACE_FRONT ? 2 : 0) | !r->front_ccw << 2);
+   /* a test that always passes and writes nothing is none: depth need not be
+      loaded or stored for it */
+   const bool ztest =
+      c->zsa->depth_enabled && c->fb.zsbuf &&
+      !(c->zsa->depth_func == PIPE_FUNC_ALWAYS && !c->zsa->depth_writemask);
    reg(c, DEPTH,
-       c->zsa->depth_enabled && c->fb.zsbuf
-          ? 1 | c->zsa->depth_func << 1 | c->zsa->depth_writemask << 4
-          : 0);
+       ztest ? 1 | c->zsa->depth_func << 1 | c->zsa->depth_writemask << 4 : 0);
    if (c->screen->less & LESS_PIXELS)
       reg(c, DEPTH, 1 | 1 << 1); /* LESS, and the buffer is cleared to 0 */
    reg(c, OFFSET_FACTOR, r->offset_tri && !c->lines ? f2u(r->offset_scale) : 0);
@@ -918,8 +929,12 @@ state(struct mf_context *c, unsigned bytes)
       c->states++;
       c->changed = false;
    }
-   if (c->fb.zsbuf && (c->zsa->depth_enabled || c->zsa->stencil[0].enabled))
+   if (c->fb.zsbuf && (ztest || c->zsa->stencil[0].enabled)) {
       c->deep = true;
+      c->depth_dead = false;
+   }
+   if (c->fb.zsbuf && (c->zsa->stencil[0].enabled || two))
+      mf_resource(c->fb.zsbuf->texture)->stencil = true;
    c->drawn = true;
    c->draws++;
    return true;
@@ -961,8 +976,12 @@ clear(struct pipe_context *p, unsigned buffers,
    if (c->drawn)
       c->draws = ~0u >> 1; /* not a single draw any more */
    if (c->fb.zsbuf) {
-      if (buffers & PIPE_CLEAR_DEPTHSTENCIL)
+      if (buffers & PIPE_CLEAR_DEPTHSTENCIL) {
          c->deep = true;
+         c->depth_dead = false;
+      }
+      if (buffers & PIPE_CLEAR_STENCIL)
+         mf_resource(c->fb.zsbuf->texture)->stencil = true;
       if (buffers & PIPE_CLEAR_DEPTH) {
          m |= 2;
          reg(c, CLEAR_DEPTH,
@@ -978,8 +997,10 @@ clear(struct pipe_context *p, unsigned buffers,
          reg(c, STENCIL_FUNC, 0xFFFF0000);
       }
       if (full && m & 2 &&
-          (m & 4 || c->fb.zsbuf->format == PIPE_FORMAT_Z24X8_UNORM))
-         c->full_depth = true;
+          (m & 4 || !util_format_has_stencil(
+                       util_format_description(c->fb.zsbuf->format)) ||
+           !mf_resource(c->fb.zsbuf->texture)->stencil))
+         c->full_depth = true; /* a stencil never used need not be kept */
    }
    reg(c, SCISSOR_MIN, x0 | y0 << 16);
    reg(c, SCISSOR_MAX, x1 | y1 << 16);
@@ -2079,6 +2100,27 @@ set_constants(struct pipe_context *p, enum pipe_shader_type t, uint i, bool own,
       pipe_resource_reference(&r, NULL);
    }
 }
+/* glDiscardFramebufferEXT, glInvalidateFramebuffer: depth and stencil are
+   neither stored at the frame's end nor loaded by the next; a colour that
+   nothing was drawn into yet is not loaded */
+static void
+invalidate(struct pipe_context *p, struct pipe_resource *t)
+{
+   struct mf_context *c = mf_context(p);
+   struct mf_resource *r = mf_resource(t);
+   if (t->target == PIPE_BUFFER)
+      return;
+   if (mf_is_depth(t->format)) {
+      r->lost = true;
+      if (c->open && c->fb.zsbuf && c->fb.zsbuf->texture == t)
+         c->depth_dead = true;
+   } else if (c->open && c->fb.nr_cbufs && c->fb.cbufs[0] &&
+              c->fb.cbufs[0]->texture == t) {
+      if (!c->drawn)
+         c->full_color = true;
+   } else
+      r->blank = true;
+}
 static void
 set_fb(struct pipe_context *p, const struct pipe_framebuffer_state *f)
 {
@@ -2290,6 +2332,7 @@ mf_create_context(struct pipe_screen *s, void *priv, unsigned flags)
    p->clear = clear;
    p->flush = flush;
    p->texture_barrier = p->memory_barrier = barrier;
+   p->invalidate_resource = invalidate;
    p->blit = blit;
    p->create_blend_state = create_blend;
    p->bind_blend_state = bind_blend;

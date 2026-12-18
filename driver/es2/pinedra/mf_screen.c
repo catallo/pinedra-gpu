@@ -523,6 +523,10 @@ finish_picture(struct mf_screen *s, struct mf_context *c,
                 h <= MF_MAX_SIDE &&
                 DIV_ROUND_UP(w, 32) * DIV_ROUND_UP(h, 32) <=
                    MF_MAX_TILES; /* not one that mf_flush() draws in pieces */
+      if (shown && c->fb.zsbuf && c->fb.nr_cbufs && c->fb.cbufs[0] &&
+          c->fb.cbufs[0]->texture == r)
+         c->depth_dead = true; /* EGL: after the swap depth and stencil are
+                                  undefined */
       mf_flush(c);
       if (c->show)
          sent = c->arena_busy[c->turn];
