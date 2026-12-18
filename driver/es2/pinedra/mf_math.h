@@ -26,6 +26,32 @@ mf_roundd(double x)
    return i;
 }
 
+/* four of them: lrint((double)z[l] * k) for each lane, in registers all the
+ * way (a store of single lanes and a load of the four stalls the A9) */
+static inline int32x4_t
+mf_roundd4(float32x4_t z, double k)
+{
+   float32x4_t r;
+   __asm__("vmov q0, %q1\n\t"
+           "vcvt.f64.f32 d16, s0\n\t"
+           "vcvt.f64.f32 d17, s1\n\t"
+           "vcvt.f64.f32 d18, s2\n\t"
+           "vcvt.f64.f32 d19, s3\n\t"
+           "vmul.f64 d16, d16, %P2\n\t"
+           "vmul.f64 d17, d17, %P2\n\t"
+           "vmul.f64 d18, d18, %P2\n\t"
+           "vmul.f64 d19, d19, %P2\n\t"
+           "vcvtr.s32.f64 s0, d16\n\t"
+           "vcvtr.s32.f64 s1, d17\n\t"
+           "vcvtr.s32.f64 s2, d18\n\t"
+           "vcvtr.s32.f64 s3, d19\n\t"
+           "vmov %q0, q0"
+           : "=w"(r)
+           : "w"(z), "w"(k)
+           : "d0", "d1", "d16", "d17", "d18", "d19");
+   return vreinterpretq_s32_f32(r);
+}
+
 /* truncf and floorf, the sign of a zero too. From 2^23 on all numbers are
  * whole; those and what is not a number stay */
 static inline float32x4_t

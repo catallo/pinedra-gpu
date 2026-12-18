@@ -550,13 +550,23 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
       vst1q_s32((int32_t *)o + 4, xy.val[1]);
       vst2q_s32(b->xy[v], xy);
       vst1q_f32(o + 12, i);
-      float t[4];
       int32_t *oz = (int32_t *)o + 8;
+#ifdef __arm__
+      /* z in 24 bits: 0 up to 0, 0xFFFFFF from 1 on (and 0 for not a number),
+       * else z * 16777215 to the nearest, in double as the draw module's. All
+       * four computed and chosen in NEON, without branches */
+      const int32x4_t q = vbslq_s32(vcltq_f32(wz, vdupq_n_f32(1)),
+                                    mf_roundd4(wz, 16777215),
+                                    vdupq_n_s32(0xFFFFFF));
+      vst1q_s32(oz, vandq_s32(q, vreinterpretq_s32_u32(vcgtq_f32(wz, zero))));
+#else
+      float t[4];
       vst1q_f32(t, wz);
       for (int l = 0; l < 4; l++)
          oz[l] = t[l] > 0
                     ? t[l] < 1 ? mf_roundd((double)t[l] * 16777215) : 0xFFFFFF
                     : 0;
+#endif
    }
    b->clipped = any != 0;
    b->edge[0] = c->guard ? tr[0] - fabsf(sc[0]) : 0;
