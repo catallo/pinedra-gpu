@@ -87,6 +87,7 @@ def main():
         tot["pixels compared"] += a
         tot["pixels wrong"] += bad
         tot["instructions"] += n
+        tot["past 8 registers"] += p.regs > 8  # half as many quads of it in the core
         if bad:
             tot["wrong"] += 1
             print(f"{name[:70]:70s} wrong {bad}/{a}")

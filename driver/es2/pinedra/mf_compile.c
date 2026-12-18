@@ -293,7 +293,8 @@ operand(struct cc *c, const struct tgsi_full_src_register *r, unsigned m)
       s = reg(current(c, R_TEMP + i, m));
       break;
    case TGSI_FILE_INPUT:
-      s = c->in_reg[i] < 8 && c->key->ones >> c->in_reg[i] & 1
+      s = c->in_reg[i] < 0 ? lit(c->key->face) /* see mf_key */
+          : c->in_reg[i] < 8 && c->key->ones >> c->in_reg[i] & 1
              ? lit(1)
              : reg(c->in_reg[i]);
       break;
@@ -1427,7 +1428,8 @@ assign(struct cc *c, int inputs, uint8_t *place, uint8_t (*comp)[4])
       v[r].reg = r;
       v[r].a = r < inputs ? -1 : -2;
       v[r].b = -1;
-      v[r].use = r < inputs ? 15 : 0;
+      v[r].use = 0; /* an input's components that are not read are free: it is
+                       written before the program starts */
       v[r].pin = r < inputs;
    }
    for (int k = 0; k < 256; k++)
@@ -1488,6 +1490,8 @@ assign(struct cc *c, int inputs, uint8_t *place, uint8_t (*comp)[4])
       if (v[x].a == -2)
          continue;
       for (int k = 0; k < 256; k++) {
+         if (v[x].reg < inputs && k != v[x].reg)
+            continue; /* varying n is in register n */
          unsigned fr = 0;
          for (int q = 0; q < 4; q++)
             if (busy[k][q] <= v[x].a && !(busy[k][q] == -1 && v[x].a == -1))
@@ -2008,6 +2012,10 @@ mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,
                                                : 0;
          if (cls != pass)
             continue;
+         if (cls == 2 && key->face) {
+            c.in_reg[k] = -1; /* known: no register */
+            continue;
+         }
          c.in_reg[k] = inputs++;
          if (cls == 1)
             p->coord = true;

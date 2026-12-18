@@ -133,6 +133,7 @@ struct mf_fs {
    struct draw_fragment_shader *draw;
    struct mf_variant *variants;
    unsigned samplers, flags;
+   bool face; /* reads gl_FrontFacing */
    uint16_t flag[MF_FLAGS];
    uint8_t factors; /* as mf_flags() gives them */
    struct mf_coord coord[8];
@@ -239,6 +240,7 @@ struct mf_context {
    unsigned verts_room, vsize, nverts;
    uint32_t vaddr;
    enum pipe_prim_type prim;
+   enum pipe_prim_type mode; /* of the draw, as variant() sees it */
    bool lines;
    struct mf_variant *var, *vaddr_of;
    char note[32768]; /* PND_ES2_TRACE: a frame's draws, some hundred */

@@ -596,6 +596,14 @@ variant(struct mf_context *c)
    struct mf_key key;
    memset(&key, 0, sizeof key);
    key.dot = c->screen->dot;
+   /* triangles that one side of is culled are all of the other; points and
+      lines are always front */
+   if (c->fs->face && u_reduced_prim(c->mode) == PIPE_PRIM_TRIANGLES &&
+       c->rast->gl.fill_front == PIPE_POLYGON_MODE_FILL &&
+       c->rast->gl.fill_back == PIPE_POLYGON_MODE_FILL)
+      key.face = c->rast->gl.cull_face == PIPE_FACE_BACK    ? 1
+                 : c->rast->gl.cull_face == PIPE_FACE_FRONT ? -1
+                                                            : 0;
    for (unsigned i = 0; i < MF_UNITS; i++) {
       const struct pipe_sampler_view *v =
          c->fs->samplers >> i & 1 ? c->view[i] : NULL;
@@ -1840,6 +1848,7 @@ draw(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
    if (ind || !d[0].count || !info->instance_count || !c->fs || !c->vs ||
        !c->rast || !c->velems || c->rast->gl.rasterizer_discard)
       return;
+   c->mode = info->mode;
    c->var = variant(c);
    if (!c->var->ok)
       return;
@@ -1986,6 +1995,7 @@ create_fs(struct pipe_context *p, const struct pipe_shader_state *t)
    s.tokens = f->tokens = tokens(p, t);
    tgsi_scan_shader(f->tokens, &i);
    f->samplers = i.samplers_declared;
+   f->face = i.uses_frontface;
    f->flags = mf_flags(f->tokens, f->flag, &f->factors);
    mf_coords(f->tokens, f->coord);
    f->draw = draw_create_fragment_shader(mf_context(p)->draw, &s);

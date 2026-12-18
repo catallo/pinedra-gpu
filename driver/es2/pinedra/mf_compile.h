@@ -26,6 +26,7 @@ struct tgsi_token;
  * shader has of it is 1 all over the draw, as the colour of a plain sprite is. */
 struct mf_key {
    uint8_t swz[8][4], wrap[8], depth[8], q1, ones;
+   int8_t face; /* gl_FrontFacing for the whole draw: culling leaves one side */
    bool dot;
    struct {
       uint16_t at, one;
