@@ -6,9 +6,9 @@ program runs on the ES2 profile's Python model and its TGSI on a floating-point 
     test_compiler.py RUN [FILE...] [--random=N] [--folds=N] [--dot] [--ones]
 
 RUN starts mf_compile_test, for example build/host/mf_compile_test. FILE holds TGSI dumps, each from a line "FRAG" to
-"END"; --random=N adds N generated programs, --folds=N others with a * (1 - b) and a colour in two parts. --dot lets the
-compiler use the dot product (a core of level 3). --ones makes some of each program's varyings 1 and tells the compiler
-(mf_key.ones). Ends with status 1 when a program computes a wrong pixel."""
+"END"; --random=N adds N generated programs, --folds=N others with a * (1 - b), a colour in two parts and pixels
+discarded by comparisons. --dot lets the compiler use the dot product (a core of level 3). --ones makes some of each
+program's varyings 1 and tells the compiler (mf_key.ones). Ends with status 1 when a program computes a wrong pixel."""
 
 import collections, os, random, re, shlex, subprocess, sys
 

@@ -149,6 +149,15 @@ def rand_shader(R, folds=False):
                 if R.random() < 0.8:
                     put(f'MUL TEMP[{r}]{R.choice(["", "." + m])}, {src()}, {src()}')
                 put(f"MAD TEMP[{e}].{mask()}, TEMP[{q}], {src()}, TEMP[{e}]")
+            if folds and R.random() < 0.08:  # a pixel discarded by a comparison, or by its "not", its sources changed after it now and then
+                r, c = R.randrange(NT), R.choice("xyzw")
+                put(f'{R.choice(["SLT", "SGE"])} TEMP[{r}].{c}, {src()}, {src()}')
+                if R.random() < 0.4:
+                    put(f"SEQ TEMP[{R.choice([r, (r + 1) % NT])}].{c}, TEMP[{r}].{c * 4}, IMM[3].xxxx")
+                    r = R.choice([r, r, (r + 1) % NT])
+                if R.random() < 0.3:
+                    put(f"MOV TEMP[{R.randrange(NT)}].{mask()}, {src()}")
+                put(f"KILL_IF -TEMP[{r}].{c * 4}")
             d = "TEMP[%d].%s" % (R.randrange(NT), mask())
             sat = "_SAT" if R.random() < 0.2 else ""
             o = R.random()

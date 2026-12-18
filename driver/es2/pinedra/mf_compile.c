@@ -780,6 +780,37 @@ copy_of(Ins *i, Src s)
    i->s[2] = none;
 }
 
+/* What gives component x of register r before instruction n, if it is 1 where
+ * a < b (SLT) or a >= b (SGE) holds and 0 elsewhere: that comparison, made at
+ * *at. A "not" of such a value, -|y| >= 0, turns it round, which is exact: f24
+ * has no NaN. */
+static bool
+compare_of(const Ins *p, int n, int r, int x, int *at, int *op, Src *a, Src *b)
+{
+   for (int j = n - 1; j >= 0; j--) {
+      const Ins *q = &p[j];
+      if (flow(q))
+         return false;
+      if (q->dst != r || !(q->mask >> x & 1))
+         continue;
+      if (q->kind != ALU || (q->op != SLT && q->op != SGE))
+         return false;
+      const Src y = q->s[0];
+      if (q->op == SGE && !y.k && y.neg && y.abs && is_const(&q->s[1], 0, 1 << x)) {
+         if (!compare_of(p, j, y.reg, y.sw[x], at, op, a, b))
+            return false;
+         *op = *op == SLT ? SGE : SLT;
+         return true;
+      }
+      *at = j;
+      *op = q->op;
+      *a = one(q->s[0], x);
+      *b = one(q->s[1], x);
+      return true;
+   }
+   return false;
+}
+
 static bool
 optimise(struct cc *c, uint8_t *live, uint8_t *any)
 {
@@ -954,6 +985,31 @@ optimise(struct cc *c, uint8_t *live, uint8_t *any)
                              (!s.k && q->dst == s.reg)))
             break;
       }
+   }
+   for (int n = 0; n < c->n; n++) { /* a pixel discarded where -x < 0, x a
+                                       comparison: the comparison itself */
+      Ins *i = &p[n];
+      const Src x = i->s[0];
+      int at, op;
+      Src a, b;
+      if (i->kind != KILL || i->op != SLT || x.k || !x.neg || x.abs ||
+          !is_const(&i->s[1], 0, 1) ||
+          !compare_of(p, n, x.reg, x.sw[0], &at, &op, &a, &b))
+         continue;
+      bool ok = true; /* what the comparison read, unchanged up to here */
+      for (int k = 0; k < 2; k++) {
+         const Src *s = k ? &b : &a;
+         for (int y = at; ok && !s->k && y < n; y++)
+            ok = p[y].dst != s->reg || !(p[y].mask >> s->sw[0] & 1);
+      }
+      if (!ok)
+         continue;
+      i->op = op;
+      i->dup = false;
+      i->s[0] = a;
+      i->s[1] = b;
+      i->s[2] = none;
+      changed = true;
    }
    for (int n = 0; n < c->n;
         n++) { /* coordinates worked out inside the texture instruction */
