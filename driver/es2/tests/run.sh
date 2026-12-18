@@ -33,7 +33,11 @@ for d in pinedra softpipe; do
 done
 python3 -B $T/check_scenes.py /w/es2/scenes/pinedra || bad=1
 echo "== The pictures left to the scaler (PND_ES2_SCALER=1)"
-for c in $(sed -n "/NAME\[\] = {/,/};/p" $T/scaler.c | grep -oE "\"[a-z_]+\"" | tr -d "\""); do
+# the driver decides it in its direct path (mf_direct.c), which needs NEON: on a PC without it (x86) every picture
+# is drawn, so there is nothing to check
+case $(uname -m) in aarch64 | arm*) cases=$(sed -n "/NAME\[\] = {/,/};/p" $T/scaler.c | grep -oE "\"[a-z_]+\"" | tr -d "\"") ;;
+*) cases=; echo "skipped: no direct path in a build for $(uname -m) (NEON only)" ;; esac
+for c in $cases; do
     # the program ends at the swap, which has nowhere to go here: the driver has said by then what it drew
     (GALLIUM_DRIVER=pinedra PND_ES2_GPU=model PND_ES2_STATS=1 PND_ES2_SCALER=1 $H/scaler $c) > /tmp/scaler.log 2>&1 || true
     want=$(sed -n "s/^case $c //p" /tmp/scaler.log | head -1)

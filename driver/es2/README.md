@@ -41,7 +41,8 @@ In CI on `main` and on pull requests that change the driver, `dev.c`, the ES2 pr
    model (`pinedra.es2.core`) and agree with the TGSI that Mesa gave, run on a floating-point interpreter. Once
    without the dot product, once with it (a core of level 3), and once with varyings that are 1 all over the draw.
 2. **The scaler's pictures**: `scaler.c` ends frames in 21 ways; those that `PND_ES2_SCALER=1` may leave to the core's
-   scaler are left out, and all others are drawn.
+   scaler are left out, and all others are drawn. The driver decides that in its direct path, which needs NEON, so this runs
+   only on an ARM PC (CI's x86 runners skip it).
 3. **The scenes**: `scenes.c` draws 59 small scenes, one or more for each part of the driver, with the driver on the
    C model of the core (`model/es2_c`, `PND_ES2_GPU=model`) and with softpipe. No scene may differ in more than 1 % of
    its pixels by more than 16 of 255.
