@@ -245,6 +245,7 @@ four(struct mf_context *c, unsigned v, bool lean, uint32_t inputs, float *in,
 {
    const struct mf_batch *b = &c->batch;
    uint32_t e[4];
+#pragma GCC unroll 4
    for (unsigned l = 0; l < 4; l++) {
       const unsigned k = MIN2(v + l, b->n - 1);
       e[l] = b->listed ? b->list[k] : b->first + k;
@@ -252,6 +253,7 @@ four(struct mf_context *c, unsigned v, bool lean, uint32_t inputs, float *in,
    for (unsigned i = 0; i < b->nin; i++)
       if (b->at[i].stride && inputs >> i & 1) {
          const uint8_t *s[4];
+#pragma GCC unroll 4
          for (int l = 0; l < 4; l++)
             s[l] = b->at[i].p + (size_t)e[l] * b->at[i].stride;
          fetch(in + 16 * i, &b->at[i], s);
@@ -529,6 +531,7 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
                          vorrq_u32(vorrq_u32(BIT(i4, 4), BIT(i5, 5)),
                                    vorrq_u32(BIT(iu[0], 6), BIT(iu[1], 7)))));
 #undef BIT
+#pragma GCC unroll 4
          for (int l = 0; l < 4; l++) {
             b->mask[v + l] = t[l];
             any |= t[l];
