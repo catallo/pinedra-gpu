@@ -641,6 +641,73 @@ mf_direct_seen(struct mf_batch *b, const uint16_t *t, unsigned cull)
    return true;
 }
 
+/* mf_direct_seen() for n triangles, four at a time, into b->vis: 0 reaches no
+ * pixel, 1 does, 2 only mf_direct_seen() can tell (a triangle with the centre
+ * of one pixel in its box, or the last few). count: for PND_ES2_DIRECT=2, all
+ * 2, so that it counts them. The same integers: the area exactly in 64 bits.
+ * Triangles with a vertex beyond a plane get any answer; nobody asks */
+void
+mf_direct_visible(struct mf_batch *b, const uint16_t *t, unsigned n,
+                  unsigned cull, bool count)
+{
+   unsigned k = 0;
+   uint8_t *const vis = b->vis;
+   if (!count) {
+      const uint32x4_t away = vdupq_n_u32(cull & 4 ? ~0u : 0),
+                       back = vdupq_n_u32(cull & 1 ? ~0u : 0),
+                       front = vdupq_n_u32(cull & 2 ? ~0u : 0);
+      const int32x4_t e0 = vdupq_n_s32(b->edge[0]), e1 = vdupq_n_s32(b->edge[1]),
+                      e2 = vdupq_n_s32(b->edge[2] - 1),
+                      e3 = vdupq_n_s32(b->edge[3] - 1),
+                      c127 = vdupq_n_s32(127), c128 = vdupq_n_s32(128);
+      const int32_t(*const xy)[2] = b->xy;
+      for (; k + 4 <= n; k += 4) {
+         const uint16_t *i = t + 3 * k;
+         int32x4_t x[3], y[3];
+         for (int j = 0; j < 3; j++) {
+            const int32x4x2_t v = vuzpq_s32(
+               vcombine_s32(vld1_s32(xy[i[j]]), vld1_s32(xy[i[3 + j]])),
+               vcombine_s32(vld1_s32(xy[i[6 + j]]), vld1_s32(xy[i[9 + j]])));
+            x[j] = v.val[0];
+            y[j] = v.val[1];
+         }
+         const int32x4_t ax = vsubq_s32(x[1], x[0]), ay = vsubq_s32(y[1], y[0]),
+                         bx = vsubq_s32(x[2], x[0]), by = vsubq_s32(y[2], y[0]);
+         int64x2_t lo = vmull_s32(vget_low_s32(ax), vget_low_s32(by)),
+                   hi = vmull_s32(vget_high_s32(ax), vget_high_s32(by));
+         lo = vmlsl_s32(lo, vget_low_s32(bx), vget_low_s32(ay));
+         hi = vmlsl_s32(hi, vget_high_s32(bx), vget_high_s32(ay));
+         const int32x4_t top = vcombine_s32(vshrn_n_s64(lo, 32),
+                                            vshrn_n_s64(hi, 32)),
+                         bottom = vcombine_s32(vmovn_s64(lo), vmovn_s64(hi));
+         const uint32x4_t none = vceqq_s32(vorrq_s32(top, bottom), vdupq_n_s32(0)),
+                          ccw = vcltq_s32(top, vdupq_n_s32(0)),
+                          facing = veorq_u32(ccw, away),
+                          gone = vorrq_u32(
+                             none, vorrq_u32(vbicq_u32(back, facing),
+                                             vandq_u32(front, facing)));
+         const int32x4_t lx = vmaxq_s32(
+                            vshrq_n_s32(vaddq_s32(vminq_s32(vminq_s32(x[0], x[1]), x[2]), c127), 8), e0),
+                         hx = vminq_s32(
+                            vshrq_n_s32(vsubq_s32(vmaxq_s32(vmaxq_s32(x[0], x[1]), x[2]), c128), 8), e2),
+                         ly = vmaxq_s32(
+                            vshrq_n_s32(vaddq_s32(vminq_s32(vminq_s32(y[0], y[1]), y[2]), c127), 8), e1),
+                         hy = vminq_s32(
+                            vshrq_n_s32(vsubq_s32(vmaxq_s32(vmaxq_s32(y[0], y[1]), y[2]), c128), 8), e3);
+         const uint32x4_t empty = vorrq_u32(vcltq_s32(hx, lx), vcltq_s32(hy, ly)),
+                          one = vandq_u32(vceqq_s32(hx, lx), vceqq_s32(hy, ly)),
+                          out = vorrq_u32(gone, empty);
+         /* 0, 1, or 2 where one pixel's centre decides */
+         const uint32x4_t v = vbicq_u32(
+            vbslq_u32(one, vdupq_n_u32(2), vdupq_n_u32(1)), out);
+         const uint16x4_t v16 = vmovn_u32(v);
+         vst1_lane_u32((uint32_t *)(vis + k),
+                       vreinterpret_u32_u8(vmovn_u16(vcombine_u16(v16, v16))), 0);
+      }
+   }
+   memset(vis + k, 2, n - k);
+}
+
 /* For a draw without clipping: the number of vertices that n indices use. They
  * get new numbers without gaps, and the mask, all 0 so far, then marks the
  * vertices */
@@ -861,6 +928,12 @@ mf_direct_renamed(const struct mf_batch *b, const uint16_t *t, uint16_t *o,
 {
 }
 void
+mf_direct_visible(struct mf_batch *b, const uint16_t *t, unsigned n,
+                  unsigned cull, bool count)
+{
+   memset(b->vis, 1, n);
+}
+void
 mf_direct_vertices(const struct mf_batch *b, const struct mf_prog *p,
                    const int *src, uint8_t *o, unsigned bytes,
                    const uint8_t *used)
@@ -888,6 +961,7 @@ mf_direct_free(struct mf_batch *b)
    FREE(b->tri);
    FREE(b->bare);
    FREE(b->cross);
+   FREE(b->vis);
    FREE(b->used);
    FREE(b->elts);
    FREE(b->list);

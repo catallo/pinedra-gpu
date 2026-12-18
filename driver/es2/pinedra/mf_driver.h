@@ -181,6 +181,7 @@ struct mf_batch {
    uint16_t *tri, *renamed;
    uint8_t *bare;
    uint8_t *cross; /* a draw with clipping: the kept triangles that cross a plane */
+   uint8_t *vis;   /* of each triangle, mf_direct_visible() */
    uint8_t *used;  /* a draw with clipping: the vertices that the others use */
    unsigned tri_room, soa_room, mask_room, elts_room, map_room,
       turn; /* mask: the clip planes a vertex is beyond */
@@ -442,6 +443,15 @@ void mf_direct_corner(const struct mf_batch *, unsigned v, int output,
                       float o[8]);
 void mf_direct_light(struct mf_context *, const uint16_t *t, unsigned tris);
 bool mf_direct_seen(struct mf_batch *, const uint16_t *t, unsigned cull);
+void mf_direct_visible(struct mf_batch *, const uint16_t *t, unsigned n,
+                       unsigned cull, bool count);
+static inline bool
+mf_direct_kept(struct mf_batch *b, const uint16_t *t, unsigned k,
+               unsigned cull)
+{
+   return b->vis[k] == 1 ||
+          (b->vis[k] == 2 && mf_direct_seen(b, t + 3 * k, cull));
+} /* as mf_direct_seen() for the k-th of the triangles mf_direct_visible() had */
 unsigned mf_direct_used(struct mf_batch *, uint16_t *t, unsigned n);
 unsigned mf_direct_used_some(struct mf_batch *, const uint16_t *t,
                              const uint8_t *cross, unsigned n);

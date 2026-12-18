@@ -1645,17 +1645,20 @@ direct(struct mf_context *c, const struct pipe_draw_info *info,
       FREE(b->tri);
       FREE(b->bare);
       FREE(b->cross);
+      FREE(b->vis);
       b->tri_room = n + n / 2;
       b->tri = MALLOC(b->tri_room * 6);
       b->bare = MALLOC(b->tri_room);
       b->cross = MALLOC(b->tri_room);
-      if (!b->tri || !b->bare || !b->cross) {
+      b->vis = MALLOC(b->tri_room + 4);
+      if (!b->tri || !b->bare || !b->cross || !b->vis) {
          b->tri_room = 0;
          return false;
       }
    }
    uint16_t *const t = b->tri;
    mf_direct_indices(b, t);
+   mf_direct_visible(b, t, n, cull, c->screen->direct == 2);
    unsigned total = n, used = 0;
    if (b->clipped) {
       /* Those beyond a plane are left out, those across one kept for the
@@ -1669,7 +1672,7 @@ direct(struct mf_context *c, const struct pipe_draw_info *info,
          if (m0 & m1 & m2)
             continue;
          const bool x = (m0 | m1 | m2) != 0;
-         if (!x && !mf_direct_seen(b, i, cull))
+         if (!x && !mf_direct_kept(b, t, j, cull))
             continue;
          if (total != j)
             memcpy(t + 3 * total, i, 6);
@@ -1689,7 +1692,7 @@ direct(struct mf_context *c, const struct pipe_draw_info *info,
       for (; at < total; at++) {
          const uint16_t *i = t + 3 * at;
          const int x = b->clipped && b->cross[at];
-         if (!b->clipped && !mf_direct_seen(b, i, cull))
+         if (!b->clipped && !mf_direct_kept(b, t, at, cull))
             continue;
          if (kind < 0)
             kind = x;
