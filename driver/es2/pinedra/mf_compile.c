@@ -12,6 +12,7 @@
 #include "tgsi/tgsi_info.h"
 #include "tgsi/tgsi_parse.h"
 #include "tgsi/tgsi_scan.h"
+#include "tgsi/tgsi_util.h"
 #include "tgsi/tgsi_strings.h"
 #include "util/u_math.h"
 
@@ -45,6 +46,15 @@ typedef struct {
    Src s[3];
 } Ins; /* dup: s[1] is s[0]. tc: coordinates TEX reads */
 
+/* An open branch. What it writes to a register that lives on outside it goes
+ * to a shadow first, one for the then part and one for the else part; at its
+ * end one selection by the condition gives the register those values. */
+struct level {
+   int p_then;    /* the then part's condition */
+   bool in_else;
+   int *s[2];     /* the shadow of each register in each part, 0: none */
+   uint8_t *w[2]; /* its components written there */
+};
 struct cc {
    Ins *i;
    int n, regs, ntemp, loops;
@@ -57,6 +67,9 @@ struct cc {
    int npred;
    int *where;
    int in_reg[PIPE_MAX_SHADER_INPUTS], out_reg[PIPE_MAX_SHADER_OUTPUTS];
+   struct level lv[32];
+   int nreal;     /* registers that have shadows: inputs, outputs, temporaries */
+   bool noshadow; /* a loop inside a branch: each write is selected at once */
 };
 
 static const uint8_t XYZW[4] = {0, 1, 2, 3};
@@ -265,8 +278,9 @@ reads(const Ins *i,
    return m;
 }
 
+static int current(struct cc *c, int r, unsigned m);
 static Src
-operand(struct cc *c, const struct tgsi_full_src_register *r)
+operand(struct cc *c, const struct tgsi_full_src_register *r, unsigned m)
 {
    Src s = none;
    const int i = r->Register.Index,
@@ -276,7 +290,7 @@ operand(struct cc *c, const struct tgsi_full_src_register *r)
       BAD(c, "indirect register");
    switch (r->Register.File) {
    case TGSI_FILE_TEMPORARY:
-      s = reg(R_TEMP + i);
+      s = reg(current(c, R_TEMP + i, m));
       break;
    case TGSI_FILE_INPUT:
       s = c->in_reg[i] < 8 && c->key->ones >> c->in_reg[i] & 1
@@ -433,6 +447,114 @@ texture(struct cc *c, const struct tgsi_full_instruction *t, int op, Src a,
    }
 }
 
+/* ---- branches ---- */
+static int
+holder(const struct cc *c, int r, int q,
+       int below) /* where component q of register r is, seen from inside the
+                     branches 0 to below - 1 */
+{
+   int h = r;
+   for (int L = 0; L < below; L++) {
+      const struct level *l = &c->lv[L];
+      if (l->w[l->in_else][r] >> q & 1)
+         h = l->s[l->in_else][r];
+   }
+   return h;
+}
+static int
+shadow(struct cc *c, int L, int r)
+{
+   struct level *l = &c->lv[L];
+   int *s = &l->s[l->in_else][r];
+   if (!*s)
+      *s = tmp(c);
+   return *s;
+}
+/* The register to read components m of register r from. If they are in
+ * different places, the innermost branch's shadow gets copies first */
+static int
+current(struct cc *c, int r, unsigned m)
+{
+   int h[4], first = -1;
+   bool mixed = false;
+   if (!c->npred || r >= c->nreal)
+      return r;
+   for (int q = 0; q < 4; q++)
+      if (m >> q & 1) {
+         h[q] = holder(c, r, q, c->npred);
+         mixed |= first >= 0 && h[q] != first;
+         if (first < 0)
+            first = h[q];
+      }
+   if (!mixed)
+      return first < 0 ? r : first;
+   struct level *l = &c->lv[c->npred - 1];
+   const int S = shadow(c, c->npred - 1, r);
+   for (int q = 0; q < 4; q++) {
+      unsigned g = 0;
+      if (!(m >> q & 1) || h[q] == S)
+         continue;
+      for (int x = q; x < 4; x++)
+         if (m >> x & 1 && h[x] == h[q]) {
+            g |= 1 << x;
+            m &= ~(1u << x);
+         }
+      m |= g; /* left for the test above, h[] says they are done */
+      mov(c, S, g, reg(h[q]));
+      for (int x = 0; x < 4; x++)
+         if (g >> x & 1)
+            h[x] = S;
+      l->w[l->in_else][r] |= g;
+   }
+   return S;
+}
+/* Branch L's shadows into the register they stand for, as it is seen from the
+ * branch around it: the then part's where its condition holds, the else
+ * part's elsewhere */
+static void
+merge(struct cc *c, int L)
+{
+   struct level *l = &c->lv[L];
+   const Src P = neg(one(reg(l->p_then), 0));
+   for (int r = 0; r < c->nreal; r++) {
+      const unsigned wt = l->w[0][r], we = l->in_else ? l->w[1][r] : 0;
+      int tv[4], ev[4], t;
+      unsigned all = wt | we;
+      if (!all)
+         continue;
+      for (int q = 0; q < 4; q++)
+         if (all >> q & 1) {
+            const int par = holder(c, r, q, L);
+            tv[q] = wt >> q & 1 ? l->s[0][r] : par;
+            ev[q] = we >> q & 1 ? l->s[1][r] : par;
+         }
+      if (L) {
+         t = shadow(c, L - 1, r);
+         c->lv[L - 1].w[c->lv[L - 1].in_else][r] |= all;
+      } else
+         t = r;
+      while (all) {
+         const int q = __builtin_ctz(all);
+         unsigned g = 0;
+         for (int x = q; x < 4; x++)
+            if (all >> x & 1 && tv[x] == tv[q] && ev[x] == ev[q])
+               g |= 1 << x;
+         all &= ~g;
+         put(c, ALU, SEL, t, g, P, reg(tv[q]), reg(ev[q]));
+      }
+   }
+   for (int k = 0; k < 2; k++) {
+      memset(l->s[k], 0, c->nreal * sizeof *l->s[k]);
+      memset(l->w[k], 0, c->nreal);
+   }
+}
+static void
+merge_all(struct cc *c) /* before a loop or a break: every register as it is */
+{
+   for (int L = c->npred - 1; L >= 0; L--)
+      merge(c, L);
+}
+
 static void
 instruction(struct cc *c, const struct tgsi_full_instruction *t)
 {
@@ -442,12 +564,15 @@ instruction(struct cc *c, const struct tgsi_full_instruction *t)
    const int ns = t->Instruction.NumSrcRegs;
    const bool tex = t->Instruction.Texture;
    const int nop = ns - (tex ? 1 : 0);
-   if (nop > 0)
-      a = operand(c, &t->Src[0]);
-   if (nop > 1)
-      b = operand(c, &t->Src[1]);
-   if (nop > 2)
-      d = operand(c, &t->Src[2]);
+   for (int k = 0; k < nop && k < 3; k++) {
+      unsigned used = 0; /* components of the register, after the swizzle */
+      if (op == TGSI_OPCODE_KILL_IF)
+         for (int x = 0; x < 4; x++)
+            used |= 1 << tgsi_util_get_full_src_register_swizzle(&t->Src[k], x);
+      else
+         used = tgsi_util_get_inst_usage_mask(t, k);
+      *(k == 0 ? &a : k == 1 ? &b : &d) = operand(c, &t->Src[k], used);
+   }
    if (c->npred)
       P = one(reg(c->pred[c->npred - 1]), 0);
    const Src ONE = lit(1), ZERO = lit(0), T = c->npred ? P : ONE;
@@ -463,6 +588,14 @@ instruction(struct cc *c, const struct tgsi_full_instruction *t)
          put(c, ALU, MUL, p, 1, one(a, 0), P, none);
       else
          mov(c, p, 1, one(a, 0));
+      struct level *l = &c->lv[c->npred];
+      *l = (struct level){.p_then = p};
+      for (int k = 0; k < 2; k++) {
+         l->s[k] = calloc(c->nreal, sizeof *l->s[k]);
+         l->w[k] = calloc(c->nreal, 1);
+         if (!l->s[k] || !l->w[k])
+            BAD(c, "memory");
+      }
       c->pred[c->npred++] = p;
       return;
    }
@@ -474,24 +607,43 @@ instruction(struct cc *c, const struct tgsi_full_instruction *t)
              neg(P));
       else
          put(c, ALU, SGE, p, 1, neg(P), ZERO, none);
+      c->lv[c->npred].in_else = true;
       c->pred[c->npred++] = p;
       return;
    }
-   case TGSI_OPCODE_ENDIF:
+   case TGSI_OPCODE_ENDIF: {
+      struct level *l = &c->lv[c->npred - 1];
+      if (c->fail)
+         return;
+      merge(c, c->npred - 1);
+      for (int k = 0; k < 2; k++) {
+         free(l->s[k]);
+         free(l->w[k]);
+         l->s[k] = NULL;
+         l->w[k] = NULL;
+      }
       c->npred--;
       return;
+   }
    case TGSI_OPCODE_BGNLOOP:
       if (c->loops++) {
          BAD(c, "a loop inside a loop");
          return;
       }
+      if (c->npred) { /* a write in the loop is carried to its next round */
+         merge_all(c);
+         c->noshadow = true;
+      }
       put(c, LOOP, 0, -1, 0, none, none, none)->n = 255;
       return;
    case TGSI_OPCODE_ENDLOOP:
       c->loops--;
+      c->noshadow = false;
       put(c, ENDLOOP, 0, -1, 0, none, none, none);
       return;
    case TGSI_OPCODE_BRK:
+      if (c->npred && !c->noshadow)
+         merge_all(c); /* a pixel that leaves runs nothing up to the loop's end */
       put(c, BRK, MAX_, -1, 0, T, T, none)->dup = true;
       return;
    case TGSI_OPCODE_KILL:
@@ -534,7 +686,14 @@ instruction(struct cc *c, const struct tgsi_full_instruction *t)
    }
    const bool guard =
       c->npred && !(o->File == TGSI_FILE_TEMPORARY && c->where[o->Index] >= 0);
-   const int D = guard ? tmp(c) : real;
+   int D = real;
+   if (guard && c->noshadow)
+      D = tmp(c);
+   else if (guard) {
+      struct level *l = &c->lv[c->npred - 1];
+      D = shadow(c, c->npred - 1, real);
+      l->w[l->in_else][real] |= m;
+   }
 #define OUT(op, a, b, d) put(c, ALU, op, D, m, a, b, d)->sat = sat
 #define SC(op, a)        put(c, SCL, op, D, m, a, none, none)->sat = sat
 #define X(s)             one(s, 0)
@@ -711,7 +870,7 @@ instruction(struct cc *c, const struct tgsi_full_instruction *t)
       else
          BAD(c, "%s", tgsi_get_opcode_name(op));
    }
-   if (guard)
+   if (guard && c->noshadow)
       put(c, ALU, SEL, real, m, neg(P), reg(D), reg(real));
 }
 
@@ -1828,7 +1987,7 @@ mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,
    memset(p, 0, sizeof *p);
    tgsi_scan_shader(tokens, &info);
    c.ntemp = info.file_max[TGSI_FILE_TEMPORARY] + 1;
-   c.regs = R_TEMP + c.ntemp;
+   c.regs = c.nreal = R_TEMP + c.ntemp;
    c.nimm = info.immediate_count;
    if (c.regs > MAXR / 2) {
       BAD(&c, "too many temporaries");
@@ -2005,6 +2164,11 @@ mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,
    free(c.i);
    free(c.where);
    free(c.imm);
+   for (int L = 0; L < 32; L++)
+      for (int k = 0; k < 2; k++) {
+         free(c.lv[L].s[k]);
+         free(c.lv[L].w[k]);
+      }
    if (c.fail) {
       char e[96];
       memcpy(e, p->error, 96);

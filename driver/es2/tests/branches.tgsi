@@ -1,0 +1,113 @@
+Branches that the random programs of shaders.py do not make, for test_compiler.py: what a branch writes reaches the
+register through a shadow and one selection at its end (mf_compile.c, merge()).
+
+@@ BEGIN loop_inside_a_branch
+FRAG
+DCL IN[0], GENERIC[0], PERSPECTIVE
+DCL IN[1], GENERIC[1], PERSPECTIVE
+DCL IN[2], GENERIC[2], PERSPECTIVE
+IMM[0] FLT32 {0.0000, 1.0000, 2.0000, 3.0000}
+IMM[1] FLT32 {0.5000, 0.2500, -1.0000, 0.7500}
+  0: MOV TEMP[0], IN[0]
+  1: MOV TEMP[1], IN[1]
+  2: SLT TEMP[2].x, IN[2].xxxx, IMM[1].xxxx
+  3: UIF TEMP[2].xxxx :0
+  4: MUL TEMP[0].xy, TEMP[0], IMM[1].yyyy
+  5: MOV TEMP[3].x, IMM[0].xxxx
+  6: BGNLOOP :0
+  7: SGE TEMP[4].x, TEMP[3].xxxx, IMM[0].zzzz
+  8: UIF TEMP[4].xxxx :0
+  9: BRK
+ 10: ENDIF
+ 11: ADD TEMP[0], TEMP[0], TEMP[1].wzyx
+ 12: MUL TEMP[1].x, TEMP[1].xxxx, IMM[1].wwww
+ 13: ADD TEMP[3].x, TEMP[3].xxxx, IMM[0].yyyy
+ 14: ENDLOOP :0
+ 15: ADD TEMP[0].zw, TEMP[0], TEMP[1].xxxx
+ 16: ELSE :0
+ 17: MUL TEMP[0].x, TEMP[0].yyyy, IMM[1].zzzz
+ 18: ENDIF
+ 19: MAD_SAT OUT[0], TEMP[0], IMM[1].yyyy, TEMP[1]
+ 20: END
+@@ END
+
+@@ BEGIN break_after_writes_in_a_branch
+FRAG
+DCL IN[0], GENERIC[0], PERSPECTIVE
+DCL IN[1], GENERIC[1], PERSPECTIVE
+DCL IN[2], GENERIC[2], PERSPECTIVE
+IMM[0] FLT32 {0.0000, 1.0000, 2.0000, 3.0000}
+IMM[1] FLT32 {0.5000, 0.2500, -1.0000, 0.7500}
+  0: MOV TEMP[0], IN[0]
+  1: MOV TEMP[1], IN[1]
+  2: MOV TEMP[3].x, IMM[0].xxxx
+  3: BGNLOOP :0
+  4: ADD TEMP[0], TEMP[0], TEMP[1]
+  5: SLT TEMP[2].x, IN[2].xxxx, TEMP[0].xxxx
+  6: UIF TEMP[2].xxxx :0
+  7: MUL TEMP[0], TEMP[0], IMM[1].xxxx
+  8: MOV TEMP[1].y, IMM[1].zzzz
+  9: BRK
+ 10: ENDIF
+ 11: SGE TEMP[4].x, TEMP[3].xxxx, IMM[0].wwww
+ 12: UIF TEMP[4].xxxx :0
+ 13: BRK
+ 14: ENDIF
+ 15: ADD TEMP[3].x, TEMP[3].xxxx, IMM[0].yyyy
+ 16: ENDLOOP :0
+ 17: MAD_SAT OUT[0], TEMP[0], IMM[1].yyyy, TEMP[1]
+ 18: END
+@@ END
+
+@@ BEGIN parts_of_a_register_in_nested_branches
+FRAG
+DCL IN[0], GENERIC[0], PERSPECTIVE
+DCL IN[1], GENERIC[1], PERSPECTIVE
+DCL IN[2], GENERIC[2], PERSPECTIVE
+IMM[0] FLT32 {0.0000, 1.0000, 2.0000, 3.0000}
+IMM[1] FLT32 {0.5000, 0.2500, -1.0000, 0.7500}
+  0: MOV TEMP[0], IN[0]
+  1: SLT TEMP[2].x, IN[1].xxxx, IMM[1].xxxx
+  2: UIF TEMP[2].xxxx :0
+  3: MOV TEMP[0].x, IN[2].yyyy
+  4: SLT TEMP[3].x, IN[1].yyyy, IMM[1].xxxx
+  5: UIF TEMP[3].xxxx :0
+  6: MOV TEMP[0].y, IN[2].zzzz
+  7: ADD TEMP[0], TEMP[0], TEMP[0].yxwz
+  8: ELSE :0
+  9: MUL TEMP[0].zw, TEMP[0].xxyy, IMM[1].wwww
+ 10: ENDIF
+ 11: ADD TEMP[0].w, TEMP[0].wwww, TEMP[0].xxxx
+ 12: ELSE :0
+ 13: MOV TEMP[0].z, IN[2].xxxx
+ 14: SLT TEMP[3].x, IN[1].zzzz, IMM[1].xxxx
+ 15: UIF TEMP[3].xxxx :0
+ 16: ADD TEMP[0].xz, TEMP[0].zzxx, IN[1]
+ 17: ENDIF
+ 18: ENDIF
+ 19: MOV_SAT OUT[0], TEMP[0]
+ 20: END
+@@ END
+
+@@ BEGIN the_colour_and_a_discard_in_both_parts
+FRAG
+DCL IN[0], GENERIC[0], PERSPECTIVE
+DCL IN[1], GENERIC[1], PERSPECTIVE
+DCL IN[2], GENERIC[2], PERSPECTIVE
+IMM[0] FLT32 {0.0000, 1.0000, 2.0000, 3.0000}
+IMM[1] FLT32 {0.5000, 0.2500, -1.0000, 0.7500}
+  0: MOV TEMP[0], IN[0]
+  1: SLT TEMP[2].x, IN[1].xxxx, IMM[1].xxxx
+  2: UIF TEMP[2].xxxx :0
+  3: MOV_SAT OUT[0], IN[2]
+  4: ADD TEMP[1].x, IN[1].yyyy, IMM[1].zzzz
+  5: KILL_IF TEMP[1].xxxx
+  6: MUL TEMP[0].xy, TEMP[0], IN[2]
+  7: ELSE :0
+  8: MUL_SAT OUT[0].xyz, TEMP[0], IN[1]
+  9: SLT TEMP[1].x, IN[2].wwww, IMM[1].yyyy
+ 10: KILL_IF -TEMP[1].xxxx
+ 11: ENDIF
+ 12: MAD_SAT OUT[0].w, TEMP[0].yyyy, IMM[1].xxxx, TEMP[0].xxxx
+ 13: END
+@@ END

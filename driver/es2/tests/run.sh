@@ -6,7 +6,8 @@
 #
 # 1. The shader compiler: random fragment programs compiled by mf_compile.c (mf_compile_test) run on the ES2 profile's
 #    Python model and agree with Mesa's TGSI run on a floating-point interpreter (test_compiler.py), without and with
-#    the dot product of a core of level 3, and with varyings that are 1 all over the draw.
+#    the dot product of a core of level 3, and with varyings that are 1 all over the draw. branches.tgsi adds branches
+#    that the random programs do not make.
 # 2. The scenes: scenes.c draws each scene with the driver on the C model of the core (PND_ES2_GPU=model); each
 #    picture must have its recorded SHA-256 (check_scenes.py, goldens.json). The same scenes drawn by softpipe are
 #    compared with them for information (compare.py).
@@ -19,7 +20,7 @@ docker run --rm -u "$(id -u):$(id -g)" -e N="${SHADERS:-300}" -v "$W:/w" -v "$RE
     "${PND_IMAGE:-pinedra-arm}" bash -e -c '
 H=/w/es2/host; T=/repo/driver/es2/tests; bad=0
 echo "== The shader compiler against the model"
-python3 -B $T/test_compiler.py $H/mf_compile_test --random=$N --folds=$N || bad=1
+python3 -B $T/test_compiler.py $H/mf_compile_test $T/branches.tgsi --random=$N --folds=$N || bad=1
 echo "== The same with the dot product (level 3)"
 python3 -B $T/test_compiler.py $H/mf_compile_test --random=$N --folds=$N --dot || bad=1
 echo "== The same with varyings that are 1 all over the draw"
