@@ -161,6 +161,8 @@ struct mf_batch {
    int32_t (*xy)[2];
    uint16_t *tri, *renamed;
    uint8_t *bare;
+   uint8_t *cross; /* a draw with clipping: the kept triangles that cross a plane */
+   uint8_t *used;  /* a draw with clipping: the vertices that the others use */
    unsigned tri_room, soa_room, mask_room, elts_room, map_room,
       turn; /* mask: the clip planes a vertex is beyond */
    unsigned n, tris, nout, pos, step, mode, from_size, base;
@@ -403,8 +405,13 @@ void mf_direct_corner(const struct mf_batch *, unsigned v, int output,
 void mf_direct_light(struct mf_context *, const uint16_t *t, unsigned tris);
 bool mf_direct_seen(struct mf_batch *, const uint16_t *t, unsigned cull);
 unsigned mf_direct_used(struct mf_batch *, uint16_t *t, unsigned n);
+unsigned mf_direct_used_some(struct mf_batch *, const uint16_t *t,
+                             const uint8_t *cross, unsigned n);
+void mf_direct_renamed(const struct mf_batch *, const uint16_t *t, uint16_t *o,
+                       unsigned n);
 void mf_direct_vertices(const struct mf_batch *, const struct mf_prog *,
-                        const int *src, uint8_t *, unsigned bytes, bool used);
+                        const int *src, uint8_t *, unsigned bytes,
+                        const uint8_t *used);
 bool mf_direct_within(const struct mf_batch *, int output, unsigned comp,
                       float lo, float hi);
 void mf_direct_clip(struct mf_context *, const uint16_t *tri, unsigned n);

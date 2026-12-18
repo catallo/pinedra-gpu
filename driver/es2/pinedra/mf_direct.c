@@ -225,6 +225,8 @@ room(struct mf_batch *b, unsigned floats, unsigned n, unsigned count)
       b->renamed = MALLOC(b->mask_room * 2);
       FREE(b->need);
       b->need = MALLOC(b->mask_room);
+      FREE(b->used);
+      b->used = MALLOC(b->mask_room);
    }
    if (b->elts_room < count) {
       FREE(b->elts);
@@ -470,7 +472,7 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
    b->listed = listed;
    b->nin = nin;
    room(b, DIV_ROUND_UP(n, 4) * b->step, n, 0);
-   if (!b->soa || !b->mask || !b->xy || !b->renamed || !b->need)
+   if (!b->soa || !b->mask || !b->xy || !b->renamed || !b->need || !b->used)
       return no(c, "memory");
 
    float *in, *out;
@@ -658,18 +660,50 @@ mf_direct_used(struct mf_batch *b, uint16_t *t, unsigned n)
    return k;
 }
 
-/* its vertices for a program, all or those used. src: the shader's output for
- * each varying, or -1. May write up to 12 bytes past the last */
+/* The same for a draw with clipping, whose mask holds the planes: the vertices
+ * that the n triangles which do not cross a plane use, marked in used, and
+ * their new numbers in renamed. The triangles keep the old ones (the clipper
+ * and the tests read the shader's outputs by them): mf_direct_renamed() gives
+ * the GPU's */
+unsigned
+mf_direct_used_some(struct mf_batch *b, const uint16_t *t, const uint8_t *cross,
+                    unsigned n)
+{
+   unsigned k = 0;
+   memset(b->used, 0, b->n);
+   for (unsigned i = 0; i < n; i++)
+      if (!cross[i])
+         b->used[t[3 * i]] = b->used[t[3 * i + 1]] = b->used[t[3 * i + 2]] = 1;
+   for (unsigned v = 0; v < b->n; v++) {
+      b->renamed[v] = k;
+      k += b->used[v];
+   }
+   return k;
+}
+
+/* n indices with mf_direct_used_some()'s numbers */
+void
+mf_direct_renamed(const struct mf_batch *b, const uint16_t *t, uint16_t *o,
+                  unsigned n)
+{
+   for (unsigned i = 0; i < n; i++)
+      o[i] = b->renamed[t[i]];
+}
+
+/* its vertices for a program, all (used NULL) or those marked in used. src:
+ * the shader's output for each varying, or -1. May write up to 12 bytes past
+ * the last */
 void
 mf_direct_vertices(const struct mf_batch *b, const struct mf_prog *p,
-                   const int *src, uint8_t *o, unsigned bytes, bool used)
+                   const int *src, uint8_t *o, unsigned bytes,
+                   const uint8_t *used)
 {
    const float *s = b->soa;
    for (unsigned v = 0; v < b->n; v += 4, s += b->step) {
-      if (used) {
+      if (used && v + 4 <= b->n) {
          uint32_t m;
-         memcpy(&m, b->mask + v, 4);
-         if (v + 4 <= b->n && !m)
+         memcpy(&m, used + v, 4);
+         if (!m)
             continue;
       }
       float t[4][4 + 4 * 8 + 4];
@@ -694,7 +728,7 @@ mf_direct_vertices(const struct mf_batch *b, const struct mf_prog *p,
          at += p->var[k].comps;
       }
       for (unsigned l = 0; l < MIN2(4, b->n - v); l++) {
-         if (used && !b->mask[v + l])
+         if (used && !used[v + l])
             continue;
          for (unsigned k = 0; k < at; k += 4)
             vst1q_f32((float *)o + k, vld1q_f32(t[l] + k));
@@ -815,9 +849,21 @@ mf_direct_used(struct mf_batch *b, uint16_t *t, unsigned n)
 {
    return b->n;
 }
+unsigned
+mf_direct_used_some(struct mf_batch *b, const uint16_t *t, const uint8_t *cross,
+                    unsigned n)
+{
+   return b->n;
+}
+void
+mf_direct_renamed(const struct mf_batch *b, const uint16_t *t, uint16_t *o,
+                  unsigned n)
+{
+}
 void
 mf_direct_vertices(const struct mf_batch *b, const struct mf_prog *p,
-                   const int *src, uint8_t *o, unsigned bytes, bool used)
+                   const int *src, uint8_t *o, unsigned bytes,
+                   const uint8_t *used)
 {
 }
 bool
@@ -841,6 +887,8 @@ mf_direct_free(struct mf_batch *b)
    FREE(b->need);
    FREE(b->tri);
    FREE(b->bare);
+   FREE(b->cross);
+   FREE(b->used);
    FREE(b->elts);
    FREE(b->list);
    FREE(b->map);

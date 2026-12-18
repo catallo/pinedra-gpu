@@ -1565,37 +1565,52 @@ direct(struct mf_context *c, const struct pipe_draw_info *info,
    if (b->tri_room < n) {
       FREE(b->tri);
       FREE(b->bare);
+      FREE(b->cross);
       b->tri_room = n + n / 2;
       b->tri = MALLOC(b->tri_room * 6);
       b->bare = MALLOC(b->tri_room);
-      if (!b->tri || !b->bare) {
+      b->cross = MALLOC(b->tri_room);
+      if (!b->tri || !b->bare || !b->cross) {
          b->tri_room = 0;
          return false;
       }
    }
    uint16_t *const t = b->tri;
    mf_direct_indices(b, t);
-   if (b->clipped)
-      mf_direct_light(c, t, n);
+   unsigned total = n, used = 0;
+   if (b->clipped) {
+      /* Those beyond a plane are left out, those across one kept for the
+       * clipper, the others kept if they reach a pixel: then only the kept
+       * ones' vertices are lit, and only those of the ones not clipped sent */
+      total = 0;
+      for (unsigned j = 0; j < n; j++) {
+         const uint16_t *i = t + 3 * j;
+         const uint8_t m0 = b->mask[i[0]], m1 = b->mask[i[1]],
+                       m2 = b->mask[i[2]];
+         if (m0 & m1 & m2)
+            continue;
+         const bool x = (m0 | m1 | m2) != 0;
+         if (!x && !mf_direct_seen(b, i, cull))
+            continue;
+         if (total != j)
+            memcpy(t + 3 * total, i, 6);
+         b->cross[total++] = x;
+      }
+      mf_direct_light(c, t, total);
+      used = mf_direct_used_some(b, t, b->cross, total);
+   }
    struct mf_variant *w = NULL;
    struct bare z;
    bool can = false;
-   while (at < n) { /* the next ones that need no clipping, or the next that do.
-                       Those that reach no pixel are left out */
+   while (at < total) { /* the next ones that need no clipping, or the next
+                           that do. Those that reach no pixel are left out */
       const unsigned from = at;
       unsigned kept = 0;
       int kind = -1;
-      for (; at < n; at++) {
+      for (; at < total; at++) {
          const uint16_t *i = t + 3 * at;
-         int x = 0;
-         if (b->clipped) {
-            const uint8_t m0 = b->mask[i[0]], m1 = b->mask[i[1]],
-                          m2 = b->mask[i[2]];
-            if (m0 & m1 & m2)
-               continue;
-            x = (m0 | m1 | m2) != 0;
-         }
-         if (!x && !mf_direct_seen(b, i, cull))
+         const int x = b->clipped && b->cross[at];
+         if (!b->clipped && !mf_direct_seen(b, i, cull))
             continue;
          if (kind < 0)
             kind = x;
@@ -1656,7 +1671,7 @@ direct(struct mf_context *c, const struct pipe_draw_info *info,
       }
 #undef AREA
       const unsigned m =
-         b->clipped ? b->n : mf_direct_used(b, t + 3 * from, 3 * kept);
+         b->clipped ? used : mf_direct_used(b, t + 3 * from, 3 * kept);
       for (unsigned k = 0, e; k < kept; k = e) {
          e = some ? k + 1 : kept;
          while (e < kept && b->bare[e] == b->bare[k])
@@ -1675,12 +1690,17 @@ direct(struct mf_context *c, const struct pipe_draw_info *info,
             va[less] = vertices(c, m, bytes);
             seq[less] = c->seq;
             mf_direct_vertices(b, p, src, c->screen->mem + va[less], bytes,
-                               !b->clipped); /* they differ in what they read */
+                               b->clipped ? b->used : b->mask); /* they differ
+                                                in what they read */
             b->had += b->n;
             b->sent += m;
          }
          const uint32_t ia = arena(c, tris * 6);
-         memcpy(c->screen->mem + ia, t + 3 * (from + k), tris * 6);
+         if (b->clipped)
+            mf_direct_renamed(b, t + 3 * (from + k),
+                              (uint16_t *)(c->screen->mem + ia), tris * 3);
+         else
+            memcpy(c->screen->mem + ia, t + 3 * (from + k), tris * 6);
          word(c, P_DRAW << 24 | (VARYINGS + p->varyings) << 16);
          word(c, va[less]);
          word(c, tris * 3);
@@ -1689,8 +1709,8 @@ direct(struct mf_context *c, const struct pipe_draw_info *info,
              c->fb.cbufs[0] && mf_resource(c->fb.cbufs[0]->texture)->dt)
             c->whole = scaled(c, t + 3 * (from + k), tris, src);
          if (c->screen->trace)
-            note(c, c->screen->mem + va[less], bytes, t + 3 * (from + k),
-                 tris * 3);
+            note(c, c->screen->mem + va[less], bytes,
+                 (const uint16_t *)(c->screen->mem + ia), tris * 3);
       }
    }
    if (c->screen->direct == 2 && b->seen >= 1000000) {
