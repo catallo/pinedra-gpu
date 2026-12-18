@@ -420,7 +420,10 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
          return no(c, "indices out of range");
       n = hi - lo + 1;
       first = lo + d->index_bias;
-      listed = n > 2 * count + 16 || n > 65535;
+      /* more vertices between the least and the greatest index than indices:
+       * only those used (a range of twice as many shaded 3.4 vertices a
+       * triangle in Celeste's merged mountain, against 0.95) */
+      listed = n > count + 16 || n > 65535;
       if (listed) {
          room(b, 0, 0, count);
          if (b->map_room < n) {
