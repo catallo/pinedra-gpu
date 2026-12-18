@@ -29,9 +29,12 @@ enum {
    TMP,
    IMM,
    CST,
-   REL
+   REL,
+   ROW = REL + 4
 }; /* the files; a value is one component of a register: file << 12 | index * 4
-      + component. REL to REL + 3: the uniform at ADDR[0].x to .w + index */
+      + component. REL to REL + 3: the uniform at ADDR[0].x to .w + index. ROW
+      << 12 | index * 4: the whole uniform in q0 to q7, for a multiply by one of
+      its components */
 #define MAX_IN  16
 #define MAX_OUT 32
 #define MAX_TMP 64
@@ -177,10 +180,10 @@ evict(struct gen *g, int q)
    g->r[q].dirty = false;
 }
 static int
-take(struct gen *g) /* a register for a new value, locked */
+take_below(struct gen *g, int n) /* a register for a new value, locked */
 {
    int b = -1;
-   for (int q = 0; q < 16; q++) {
+   for (int q = 0; q < n; q++) {
       if (g->r[q].lock)
          continue;
       if (g->r[q].key < 0) {
@@ -198,6 +201,11 @@ take(struct gen *g) /* a register for a new value, locked */
    g->r[b].lock = 1;
    g->r[b].age = ++g->tick;
    return b;
+}
+static int
+take(struct gen *g)
+{
+   return take_below(g, 16);
 }
 static void
 drop(struct gen *g, int q)
@@ -322,6 +330,46 @@ src(struct gen *g, const struct tgsi_full_src_register *s, int chan)
       q = d;
    }
    return q;
+}
+/* A uniform's component as a scalar: the whole uniform in one of q0 to q7, its
+ * d register and lane in *m as a by-scalar operand's M:Vm; -1 if the source is
+ * not a plain uniform. A multiply by it is the multiply by its copy in every
+ * lane, bit for bit */
+static int
+row(struct gen *g, const struct tgsi_full_src_register *s, int chan, int *m)
+{
+   const struct tgsi_src_register *r = &s->Register;
+   if (r->File != TGSI_FILE_CONSTANT || r->Indirect || r->Absolute ||
+       r->Negate || r->Index < 0 || r->Index >= 1024 ||
+       (r->Dimension && (s->Dimension.Indirect || s->Dimension.Index)))
+      return -1;
+   const int c = tgsi_util_get_full_src_register_swizzle(s, chan),
+             k = ROW << 12 | r->Index * 4;
+   int q;
+   for (q = 0; q < 8; q++)
+      if (g->r[q].key == k)
+         break;
+   if (q < 8) {
+      g->r[q].lock++;
+      g->r[q].age = ++g->tick;
+   } else {
+      q = take_below(g, 8);
+      g->r[q].key = k;
+      const unsigned o = r->Index * 16;
+      g->cbytes = MAX2(g->cbytes, o + 16);
+      address(g, 2, 5, o);
+      put(g, 0xF4200ACF | 2 << 16 | vd(q));
+   }
+   const int d = 2 * q + (c >> 1);
+   *m = (c & 1) << 5 | d;
+   return q;
+}
+#define VMULS 0xF3A00940u
+#define VMLAS 0xF3A00140u
+static void
+by(struct gen *g, uint32_t op, int d, int n, int m)
+{
+   put(g, op | vd(d) | (2 * n & 15) << 16 | (n >> 3) << 7 | m);
 }
 static bool
 constant(const struct tgsi_full_src_register *s)
@@ -553,6 +601,20 @@ instruction(struct gen *g, const struct tgsi_full_instruction *i)
    case TGSI_OPCODE_MAD:
       COMPONENTS
       {
+         int m, x = -1, y = 0;
+         if (o != TGSI_OPCODE_ADD) {
+            x = row(g, &i->Src[0], c, &m);
+            if (x < 0)
+               x = row(g, &i->Src[y = 1], c, &m);
+         }
+         if (x >= 0) {
+            a = src(g, &i->Src[!y], c);
+            t[c] = take(g);
+            by(g, VMULS, t[c], a, m);
+            drop(g, a);
+            drop(g, x);
+            continue;
+         }
          a = src(g, &i->Src[0], c);
          b = src(g, &i->Src[1], c);
          t[c] = take(g);
@@ -589,6 +651,16 @@ instruction(struct gen *g, const struct tgsi_full_instruction *i)
       n = o == TGSI_OPCODE_DP2 ? 2 : o == TGSI_OPCODE_DP3 ? 3 : 4;
       t[0] = take(g);
       for (int c = 0; c < n; c++) {
+         int m, x = row(g, &i->Src[1], c, &m), y = 1;
+         if (x < 0)
+            x = row(g, &i->Src[y = 0], c, &m);
+         if (x >= 0) {
+            a = src(g, &i->Src[!y], c);
+            by(g, c ? VMLAS : VMULS, t[0], a, m);
+            drop(g, a);
+            drop(g, x);
+            continue;
+         }
          a = src(g, &i->Src[0], c);
          b = src(g, &i->Src[1], c);
          op3(g, c ? VMLA : VMUL, t[0], a, b);
