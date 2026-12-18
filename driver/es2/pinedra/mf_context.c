@@ -359,6 +359,34 @@ enum {
    LESS_DEPTH = 16
 }; /* textures of one texel; only the last instruction; no pixel passes the
       depth test; a scissor of one pixel; depth not stored */
+/* the colour has no alpha: X8, or RGB565 kept as 32 bits while drawn to. Its
+   alpha stays 255 in the GPU's memory, which samplers read: mf_alpha_255() */
+static bool
+opaque_target(const struct mf_context *c)
+{
+   const struct pipe_surface *s = c->fb.nr_cbufs ? c->fb.cbufs[0] : NULL;
+   return s && (mf_no_alpha(s->format) || mf_no_alpha(s->texture->format));
+}
+/* The colour's old contents do not matter: its tiles start with colour 0, or
+ * without alpha, which must stay 255, with a clear to (0, 0, 0, 1) */
+static void
+fresh_color(struct mf_context *c)
+{
+   if (!opaque_target(c) || c->states + 2 > MF_MAX_STATES) {
+      c->full_color = !opaque_target(c); /* else loaded */
+      return;
+   }
+   c->full_color = true;
+   reg(c, CLEAR_COLOR, 0xFF000000);
+   reg(c, COLOR_MASK, 15);
+   reg(c, SCISSOR_MIN, 0);
+   reg(c, SCISSOR_MAX, c->fb.width | c->fb.height << 16);
+   if (c->changed) {
+      c->states++;
+      c->changed = false;
+   }
+   word(c, P_CLEAR << 24 | 1 << 16);
+}
 static void
 ending(struct mf_context *c)
 {
@@ -536,10 +564,9 @@ begin(struct mf_context *c)
    memset(c->tex_known, 0, sizeof c->tex_known);
    use(c, r);
    r->written = c->seq;
-   if (cs && r->blank) {
+   const bool blank = cs && r->blank;
+   if (blank)
       r->blank = false;
-      c->full_color = true;
-   }
    uint32_t a = mf_level(r, level, layer, &st);
    if (z) {
       use(c, z);
@@ -556,6 +583,8 @@ begin(struct mf_context *c)
    c->deep = c->depth_dead = false;
    if (zaddr)
       c->depth_at = zaddr;
+   if (blank)
+      fresh_color(c);
    return true;
 }
 
@@ -577,9 +606,14 @@ variant(struct mf_context *c)
          continue;
       const uint8_t z[4] = {v->swizzle_r, v->swizzle_g, v->swizzle_b,
                             v->swizzle_a};
+      /* a 1 is the texel's alpha where the GPU reads 255 there, which the
+         instruction gives at no cost; else a 1 is an instruction of its own */
+      const bool ones = mf_alpha_255(mf_resource(v->texture));
       for (int k = 0; k < 4; k++)
          key.swz[i][k] =
-            z[k] == 3 && mf_alpha_from_program(v->format) ? 5 : MIN2(z[k], 5);
+            z[k] == 5 && ones ? 3
+            : z[k] == 3 && mf_x8(v->format) && !ones ? 5
+                                                      : MIN2(z[k], 5);
       key.depth[i] = mf_is_depth(v->texture->format);
       if (!s || v->texture->target == PIPE_TEXTURE_CUBE ||
           (util_is_power_of_two_nonzero(v->texture->width0) &&
@@ -924,7 +958,7 @@ state(struct mf_context *c, unsigned bytes)
    reg(c, BLEND, blend(c->blend, na, false, c->screen->minmax));
    reg(c, BLEND_ALPHA, blend(c->blend, na, true, c->screen->minmax));
    reg(c, BLEND_COLOR, rgba(c->blend_color.color));
-   reg(c, COLOR_MASK, c->blend->rt[0].colormask);
+   reg(c, COLOR_MASK, c->blend->rt[0].colormask & (opaque_target(c) ? 7 : 15));
    if (c->changed) {
       c->states++;
       c->changed = false;
@@ -967,7 +1001,9 @@ clear(struct pipe_context *p, unsigned buffers,
       !x0 && !y0 && x1 == c->fb.width && y1 == c->fb.height && !c->drawn;
    if (buffers & PIPE_CLEAR_COLOR0 && c->fb.cbufs[0]) {
       m |= 1;
-      reg(c, CLEAR_COLOR, rgba(color->f));
+      float f[4] = {color->f[0], color->f[1], color->f[2],
+                    opaque_target(c) ? 1 : color->f[3]};
+      reg(c, CLEAR_COLOR, rgba(f));
       reg(c, COLOR_MASK, 15);
       if (full)
          c->full_color = true;
@@ -2116,8 +2152,8 @@ invalidate(struct pipe_context *p, struct pipe_resource *t)
          c->depth_dead = true;
    } else if (c->open && c->fb.nr_cbufs && c->fb.cbufs[0] &&
               c->fb.cbufs[0]->texture == t) {
-      if (!c->drawn)
-         c->full_color = true;
+      if (!c->drawn && !c->full_color)
+         fresh_color(c);
    } else
       r->blank = true;
 }

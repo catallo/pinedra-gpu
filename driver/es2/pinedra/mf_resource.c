@@ -222,6 +222,10 @@ copy(struct mf_screen *s, const struct mf_resource *r, unsigned level,
    const bool coded = util_format_is_srgb(r->base.format);
    unsigned stride, cpp = r->cpp, bw = cpp == 4 ? 4 : 8, bh = cpp == 1 ? 8 : 4;
    uint8_t *base = s->mem + mf_level(r, level, layer, &stride);
+   if (write && mf_x8(r->base.format))
+      for (int y = 0; y < h; y++)
+         for (int x = 0; x < w; x++)
+            p[(size_t)y * pitch + x * 4 + 3] = 255; /* see mf_x8() */
    const bool swap = (r->base.format == PIPE_FORMAT_R8G8B8A8_UNORM ||
                       r->base.format == PIPE_FORMAT_R8G8B8A8_SRGB ||
                       util_format_is_compressed(r->base.format)) == r->rows;

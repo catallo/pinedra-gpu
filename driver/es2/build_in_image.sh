@@ -79,6 +79,8 @@ if [ $WHAT != arm ]; then
         -L$O/lib -lEGL -lGLESv2 -lm
     gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/depth.c -o $O/depth \
         -L$O/lib -lEGL -lGLESv2 -lm
+    gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/alpha.c -o $O/alpha \
+        -L$O/lib -lEGL -lGLESv2 -lm
     gcc -O2 -DHAVE_PTHREAD -DHAVE_STRUCT_TIMESPEC -D_GNU_SOURCE -DHAVE_ENDIAN_H -DUTIL_ARCH_LITTLE_ENDIAN=1 \
         -DUTIL_ARCH_BIG_ENDIAN=0 -I$D -I$S/include -I$S/src -I$S/src/gallium/include -I$S/src/gallium/auxiliary \
         -I$B/src /repo/driver/es2/tests/mf_compile_test.c $D/mf_compile.c -o $O/mf_compile_test \

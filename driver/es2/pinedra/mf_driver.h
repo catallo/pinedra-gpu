@@ -407,12 +407,21 @@ mf_no_alpha(enum pipe_format f)
    return f == PIPE_FORMAT_B8G8R8X8_UNORM || f == PIPE_FORMAT_B8G8R8X8_SRGB ||
           f == PIPE_FORMAT_B5G6R5_UNORM;
 }
-/* a texel of the format needs its alpha set to 1 by the program: the GPU reads
-   alpha 255 from RGB565 itself, but X8 is whatever is stored there */
+/* the format's fourth byte is X: see mf_alpha_255() */
 static inline bool
-mf_alpha_from_program(enum pipe_format f)
+mf_x8(enum pipe_format f)
 {
    return f == PIPE_FORMAT_B8G8R8X8_UNORM || f == PIPE_FORMAT_B8G8R8X8_SRGB;
+}
+/* the GPU reads alpha 255 from every texel: tex_decode.sv for RGB565 and L8;
+   X8, and RGB565 in rows (drawn to), whose fourth byte the driver keeps 255
+   (copy(), and draws and clears to them: opaque_target()); DXT1 without alpha,
+   kept decoded */
+static inline bool
+mf_alpha_255(const struct mf_resource *r)
+{
+   return r->fmt == FMT_565 || r->fmt == FMT_L8 || mf_x8(r->base.format) ||
+          r->base.format == PIPE_FORMAT_DXT1_RGB;
 }
 void mf_layout(struct mf_context *, struct mf_resource *, bool rows,
                unsigned pitch, uint64_t lost);

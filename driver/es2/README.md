@@ -11,7 +11,7 @@ the GL core's; each program's start script chooses its library by the path it se
 | `pinedra/` | The Gallium driver, in Mesa's style. `mf_screen.c` the screen and its capabilities, `mf_context.c` the state and the frames, `mf_compile.c` the fragment-program compiler, `mf_vs.c` the vertex shaders on the CPU, `mf_direct.c` the triangles' fast path, `mf_resource.c` textures and buffers, `mf_thread.c` the driver thread, `mf_hw.c` the core through `dev.c` |
 | `hook.py` | Adds the driver to Mesa's tree, and the changes it needs in Mesa itself: array indices without integers, a pbuffer as the screen, faster vertex fetching, the draw module's guard band with GL's depth range |
 | `build.sh` | Downloads Mesa 21.3.9 (checked against its SHA-256) and builds it with the driver in the `pinedra-arm` image, for the MiSTer and for the PC |
-| `tests/` | The checks on the PC build: `run.sh`, the compiler against the model (`test_compiler.py`, `shaders.py`, `tgsi.py`, `mf_compile_test.c`) and the scenes (`scenes.c`, `compare.py`), the scaler (`scaler.c`), depth and stencil loaded and kept (`depth.c`) |
+| `tests/` | The checks on the PC build: `run.sh`, the compiler against the model (`test_compiler.py`, `shaders.py`, `tgsi.py`, `mf_compile_test.c`) and the scenes (`scenes.c`, `compare.py`), the scaler (`scaler.c`), depth and stencil loaded and kept (`depth.c`), the alpha of RGB textures (`alpha.c`) |
 
 ## Building
 

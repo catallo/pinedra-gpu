@@ -56,6 +56,12 @@ while read -r w c rest; do
     [ "$got" = "$want" ] || { echo "$c: depth ${got:-neither}, expected ${want:-neither}"; bad=1; }
 done < /tmp/depth.log
 [ $n = 5 ] || { echo "the depth cases gave $n results, not 5"; bad=1; }
+echo "== The alpha of RGB textures, which the programs no longer set: 255 however they were written"
+n=0
+while read -r w c a; do
+    n=$((n + 1)); [ "$a" = 255 ] || { echo "$c: alpha $a, expected 255"; bad=1; }
+done < <(GALLIUM_DRIVER=pinedra PND_ES2_GPU=model $H/alpha 2> /dev/null | grep "^case ")
+[ $n = 7 ] || { echo "the alpha cases gave $n results, not 7"; bad=1; }
 echo "== For information: the same scenes against softpipe, whose rules differ in places (lines, 16-bit targets)"
 python3 -B $T/compare.py /w/es2/scenes/pinedra /w/es2/scenes/softpipe 99 || true
 exit $bad
