@@ -15,6 +15,8 @@ struct mf_hw *mf_hw_open(
    struct mf_hw_info *,
    const char **why); /* NULL: no such core, or another program has it */
 void mf_hw_close(struct mf_hw *);
+int mf_hw_area(struct mf_hw *); /* the CRT visible area the core's OSD chose:
+                                   percent, 0 for the whole screen */
 void
 mf_hw_part(struct mf_hw *, const uint32_t *words,
            unsigned n); /* without a fence: the rest of the frame follows */

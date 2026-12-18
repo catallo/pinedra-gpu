@@ -136,6 +136,11 @@ bad:
    mf_hw_close(h);
    return NULL;
 }
+int
+mf_hw_area(struct mf_hw *h)
+{
+   return dev_osd_area(h->d);
+}
 void
 mf_hw_close(struct mf_hw *h)
 {

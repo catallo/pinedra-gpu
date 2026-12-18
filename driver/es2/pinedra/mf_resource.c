@@ -14,6 +14,7 @@
 #include "util/u_memory.h"
 #include "util/u_surface.h"
 #include "util/u_transfer.h"
+#include "pinedra_area.h"
 
 bool
 mf_gpu_format(enum pipe_format f, uint8_t *fmt, uint8_t *cpp)
@@ -294,8 +295,8 @@ mf_layout(struct mf_context *c, struct mf_resource *r, bool rows,
    uint8_t *t[6 * MF_LEVELS];
    uint32_t old = r->addr, was = r->bytes, size;
    const unsigned apart = r->pitch;
-   if ((r->rows == rows && r->pitch == pitch) || r->cpp == 1)
-      return;
+   if ((r->rows == rows && r->pitch == pitch) || r->cpp == 1 || r->frame_w)
+      return; /* a window in a framebuffer keeps its place: mf_frame() */
    if (r->used == c->seq)
       mf_flush(c);
    mf_wait(c->screen, r->busy);
@@ -363,6 +364,49 @@ mf_replace_storage(struct pipe_context *c, struct pipe_resource *to,
    drop(old);
    util_idalloc_mt_free(&mf_screen(c->screen)->buffer_ids, id);
 }
+/* The screen's framebuffer for a window of w x h (fw, fh), as the OpenGL
+   driver's area_layout() gives it (driver/src/gl_state.c), for the analog
+   output, which spreads any framebuffer over the whole 4:3 screen:
+   - A window of the CRT's visible area (PND_SAFE, else the core's OSD), 640 x
+     480 or 320 x 240 reduced by it (the start script passes it): that size,
+     the window unscaled in its middle, black around it.
+   - A window wider than 4:3 (16:9: 640 x 360, 320 x 180), at most 640 wide: a
+     4:3 framebuffer of its width, black above and below. PND_WIDE=0: none.
+   - A window on end, at most 480 lines: a 4:3 framebuffer of its height, black
+     at the sides. PND_PORTRAIT=0: none.
+   HDMI's scaler keeps the shape too: it fits the framebuffer by its size. The
+   window is drawn where it lies in the framebuffer (frame_off; rows the
+   framebuffer's pitch apart, its left edge on 16 pixels, the GPU's 64 bytes),
+   so the program's viewport, scissor and reads stay its own and nothing more
+   is drawn; the borders are black once, when the memory is taken. The core
+   shows the whole framebuffer: screen() in mf_screen.c.
+   PND_240P=1: a framebuffer of 640 x 480 is shown as 640 x 240, every second
+   line, which a 15 kHz CRT shows without interlace. Unlike the OpenGL driver
+   the program's 480 lines are all drawn. Not done here: a 640 x 480 window
+   drawn reduced into the area (the OpenGL driver's fallback). Returns whether
+   the window is not the framebuffer as it is shown. */
+static bool
+mf_frame(const struct mf_screen *s, unsigned w, unsigned h, unsigned *fw,
+         unsigned *fh)
+{
+   *fw = w, *fh = h;
+   if (!s->hw)
+      return false;
+   bool area = false;
+   for (unsigned k = 1; k <= 2 && pnd_area_on(s->area) && !area; k++)
+      if (w == (unsigned)pnd_area_len(PND_AREA_W / k, s->area) &&
+          h == (unsigned)pnd_area_len(PND_AREA_H / k, s->area))
+         *fw = PND_AREA_W / k, *fh = PND_AREA_H / k, area = true;
+   if (area)
+      ;
+   else if (s->wide && w * 3 > h * 4 && w <= PND_AREA_W)
+      *fh = (w * 3 / 4 + 1) & ~1u;
+   else if (s->portrait && h > w && h <= PND_AREA_H)
+      *fw = (h * 4 / 3 + 1) & ~1u;
+   return *fw != w || *fh != h ||
+          (s->half && *fw == PND_AREA_W && *fh == PND_AREA_H);
+}
+
 static struct pipe_resource *
 create_front(struct pipe_screen *ps, const struct pipe_resource *t,
              const void *front)
@@ -406,6 +450,14 @@ create_front(struct pipe_screen *ps, const struct pipe_resource *t,
                                               &r->dt_stride);
       if (!r->dt)
          goto bad;
+      unsigned fw, fh;
+      if (r->cpp == 4 && t->last_level == 0 && t->array_size == 1 &&
+          mf_frame(s, t->width0, t->height0, &fw, &fh)) {
+         r->frame_w = fw, r->frame_h = fh;
+         r->pitch = align(fw, 16) * 4;
+         r->frame_off = (fh - t->height0) / 2 * r->pitch +
+                        ((fw - t->width0) / 2 & ~15u) * 4;
+      }
    }
    for (int rows = 0; rows < (r->cpp == 4 ? 2 : 1); rows++) {
       uint64_t n = 0;
@@ -413,10 +465,13 @@ create_front(struct pipe_screen *ps, const struct pipe_resource *t,
          n += level_bytes(r, l, rows, &st);
       r->bytes = MAX2(r->bytes, n * t->array_size);
    }
+   if (r->frame_w)
+      r->bytes = r->frame_h * r->pitch;
    r->addr = mf_alloc(s, r->bytes);
    if (!r->addr)
       goto bad;
    memset(s->mem + r->addr, 0, r->bytes);
+   r->addr += r->frame_off;
    return &r->base;
 bad:
    fprintf(stderr, "pinedra: no memory for %s, %u x %u, %u levels, %u bytes\n",
@@ -458,10 +513,10 @@ destroy(struct pipe_screen *ps, struct pipe_resource *p)
       if (r->tc.buffer_id_unique)
          util_idalloc_mt_free(&s->buffer_ids, r->tc.buffer_id_unique);
    } else
-      mf_free(s, r->addr, r->bytes);
+      mf_free(s, mf_frame_start(r, r->addr), r->bytes);
    threaded_resource_deinit(p);
    for (int k = 0; k < 2; k++)
-      mf_free(s, r->other[k], r->bytes);
+      mf_free(s, mf_frame_start(r, r->other[k]), r->bytes);
    FREE(r->packed);
    FREE(r);
 }

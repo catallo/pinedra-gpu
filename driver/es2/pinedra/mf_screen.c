@@ -448,20 +448,27 @@ format_ok(struct pipe_screen *s, enum pipe_format f, enum pipe_texture_target t,
    OFFSCREEN. This is the picture's last frame (sent), or else one that draws
    nothing. Such a one costs time: its end waits for the frame before, and only
    then the core begins with the next picture's triangles. The next picture is
-   drawn elsewhere, since the screen goes on reading this one. */
+   drawn elsewhere, since the screen goes on reading this one. A window in a
+   framebuffer of its own (mf_frame() in mf_resource.c) always gets such a
+   frame: it names the whole framebuffer, and with PND_240P every second line
+   of 640 x 480. */
 static void
 screen(struct mf_screen *s, struct mf_resource *t, uint32_t sent)
 {
-   unsigned stride;
-   const uint32_t a = mf_level(t, 0, 0, &stride),
-                  w[5] = {7u << 24, a, t->base.width0 | t->base.height0 << 16,
-                          stride, 4u << 24};
+   unsigned stride, width = t->base.width0, height = t->base.height0;
+   uint32_t a = mf_level(t, 0, 0, &stride);
+   if (t->frame_w) {
+      a = mf_frame_start(t, a), width = t->frame_w, height = t->frame_h;
+      if (s->half && width == 640 && height == 480)
+         height /= 2, stride *= 2;
+   }
+   const uint32_t w[5] = {7u << 24, a, width | height << 16, stride, 4u << 24};
    const uint32_t before = s->picture;
    s->picture = sent ? sent : mf_run(s, w, 5);
    mf_wait(s, before);
    if (s->vsync)
       mf_hw_vsync(s->hw);
-   mf_hw_shown(s->hw, t->base.width0, t->base.height0,
+   mf_hw_shown(s->hw, width, height,
                stride); /* the GPU is at most one picture behind */
    if (!s->overflow && mf_hw_overflow(s->hw)) {
       s->overflow = true;
@@ -470,8 +477,14 @@ screen(struct mf_screen *s, struct mf_resource *t, uint32_t sent)
    }
    t->shown = !t->dt;
    for (int k = 0; k < 2; k++)
-      if (!t->other[k] && !(t->other[k] = mf_alloc(s, t->bytes)))
-         return;
+      if (!t->other[k]) {
+         const uint32_t m = mf_alloc(s, t->bytes);
+         if (!m)
+            return;
+         if (t->frame_w) /* the borders black */
+            memset(s->mem + m, 0, t->bytes);
+         t->other[k] = m + t->frame_off;
+      }
    if (t->shown)
       return; /* the program may read it again: it moves in begin() */
    mf_turn(t);
@@ -483,7 +496,8 @@ screen(struct mf_screen *s, struct mf_resource *t, uint32_t sent)
 static struct mf_resource *
 instead(struct mf_screen *s, struct mf_context *c, struct mf_resource *t)
 {
-   if (!s->scaler || !c || !c->open || t->used != c->seq || !c->whole ||
+   if (!s->scaler || t->frame_w || !c || !c->open || t->used != c->seq ||
+       !c->whole ||
        c->draws != 1 || c->given || !c->full_color || !c->fb.nr_cbufs ||
        !c->fb.cbufs[0] || c->fb.cbufs[0]->texture != &t->base)
       return t;
@@ -503,7 +517,7 @@ finish_picture(struct mf_screen *s, struct mf_context *c,
    uint32_t sent = 0;
    if (c && c->open && t->used == c->seq) {
       const unsigned w = r->width0, h = r->height0;
-      c->show = s->hw && shown && !s->trace && c->fb.nr_cbufs &&
+      c->show = s->hw && shown && !s->trace && !t->frame_w && c->fb.nr_cbufs &&
                 c->fb.cbufs[0] && c->fb.cbufs[0]->texture == r &&
                 c->fb.width == w && c->fb.height == h && w <= MF_MAX_SIDE &&
                 h <= MF_MAX_SIDE &&
@@ -723,6 +737,10 @@ mf_create_screen(struct sw_winsys *w)
                   middle of a frame */
    s->threaded = debug_get_bool_option("PND_ES2_THREAD", false);
    s->scaler = debug_get_num_option("PND_ES2_SCALER", 0);
+   s->area = debug_get_num_option("PND_SAFE", s->hw ? mf_hw_area(s->hw) : 0);
+   s->half = debug_get_num_option("PND_240P", 0) > 0;
+   s->wide = debug_get_bool_option("PND_WIDE", true);
+   s->portrait = debug_get_bool_option("PND_PORTRAIT", true);
    slab_create_parent(&s->transfers, sizeof(struct threaded_transfer), 16);
    util_idalloc_mt_init_tc(&s->buffer_ids);
    mtx_init(&s->lock, mtx_plain);

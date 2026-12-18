@@ -500,6 +500,11 @@ begin(struct mf_context *c)
       mf_level(z, zs->u.tex.level, zs->u.tex.first_layer, &zst);
       if (st != zst)
          mf_layout(c, st < zst ? r : z, true, MAX2(st, zst), 0);
+   } else if (z && r->frame_w && !z->dt) { /* depth at a window's pitch in
+                                              its framebuffer */
+      mf_level(z, zs->u.tex.level, zs->u.tex.first_layer, &zst);
+      if (zst != r->pitch)
+         mf_layout(c, z, true, r->pitch, 0);
    }
    c->open = true;
    if (c->arena_next || c->arena_used > c->arena_size / 4) {

@@ -51,6 +51,8 @@ struct mf_screen {
    struct mf_hw *hw;
    bool debug, stats, vsync, sync, overflow, dot, astc, minmax;
    int parts, trace, less, direct, plain, dump, scaler;
+   int area;                  /* the CRT's visible area, percent (pinedra_area.h) */
+   bool half, wide, portrait; /* PND_240P, PND_WIDE, PND_PORTRAIT: mf_frame() */
    uint64_t seq, runs, ns, shown, last_show;
    bool threaded;
    struct slab_parent_pool transfers;
@@ -91,6 +93,10 @@ struct mf_resource {
                             submissions once they are on their way */
    struct sw_displaytarget *dt;
    unsigned dt_stride;
+   uint32_t frame_off;
+   uint16_t frame_w, frame_h; /* a window in a framebuffer of its own (frame_w 0:
+                                 the window is the framebuffer), frame_off bytes
+                                 from its start: mf_frame() */
    uint32_t other[2];
    bool blank; /* the screen: two more places, taken in turn; blank: what is in
                   it does not matter */
@@ -101,6 +107,11 @@ struct mf_resource {
                        holds them decoded */
 };
 void mf_plain(struct mf_screen *, struct mf_resource *);
+static inline uint32_t
+mf_frame_start(const struct mf_resource *r, uint32_t a)
+{
+   return a ? a - r->frame_off : 0;
+} /* the memory's start of one of a window's places (addr, other) */
 struct mf_store {
    struct pipe_reference ref;
 }; /* two buffers can have one for a while: replace_storage() */
