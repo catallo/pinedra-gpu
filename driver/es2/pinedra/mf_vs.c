@@ -47,10 +47,11 @@ struct mem {
    struct call {
       float a[4], b[4], r[4];
    } call[4];
-}; /* vecs: how many uniforms there are */
+}; /* vecs: how many uniforms there are. out: the outputs of the draw module's
+      path (mf_vs_run); mf_direct.c gives each run its own place for them */
 struct mf_vs_code {
    struct mem *mem;
-   void (*run)(struct mem *, const float *);
+   void (*run)(struct mem *, const float *constants, float *out);
    size_t size;
    unsigned nin, nout, cbytes;
    uint32_t reads;
@@ -137,24 +138,31 @@ address(struct gen *g, int d, int base, unsigned off)
       put(g, 0xE0800000 | base << 16 | d << 12 | d);
    }
 }
+/* r4: struct mem, r5: the uniforms, r6: their number, r7: the outputs, each
+ * [component][vertex] */
 static unsigned
 offset(int key)
 {
-   static const unsigned at[] = {
-      offsetof(struct mem, in), offsetof(struct mem, out),
-      offsetof(struct mem, tmp), offsetof(struct mem, imm)};
+   static const unsigned at[] = {offsetof(struct mem, in), 0,
+                                 offsetof(struct mem, tmp),
+                                 offsetof(struct mem, imm)};
    return at[key >> 12] + (key & 0xFFF) * 16;
 }
-static void
-ld(struct gen *g, int q, unsigned off)
+static int
+base(int key)
 {
-   address(g, 2, 4, off);
+   return key >> 12 == OUT ? 7 : 4;
+}
+static void
+ld(struct gen *g, int q, int b, unsigned off)
+{
+   address(g, 2, b, off);
    put(g, 0xF4200ACF | 2 << 16 | vd(q));
 }
 static void
-st(struct gen *g, int q, unsigned off)
+st(struct gen *g, int q, int b, unsigned off)
 {
-   address(g, 2, 4, off);
+   address(g, 2, b, off);
    put(g, 0xF4000ACF | 2 << 16 | vd(q));
 }
 
@@ -164,7 +172,7 @@ evict(struct gen *g, int q)
    int k = g->r[q].key;
    if (k >= 0 && g->r[q].dirty &&
        !(k >> 12 == TMP && g->last[k & 0xFFF] < g->ip))
-      st(g, q, offset(k));
+      st(g, q, base(k), offset(k));
    g->r[q].key = -1;
    g->r[q].dirty = false;
 }
@@ -300,7 +308,7 @@ src(struct gen *g, const struct tgsi_full_src_register *s, int chan)
          address(g, 2, 5, o);
          put(g, 0xF4A00CAF | 2 << 16 | vd(q));
       } else
-         ld(g, q, offset(k));
+         ld(g, q, base(k), offset(k));
    }
    if (r->Absolute || r->Negate) {
       int d = take(g), m = q;
@@ -461,7 +469,7 @@ EACH(f_lg2, logf(a) * 1.442695f) EACH(f_sin, sinf(a)) EACH(f_cos, cosf(a))
          unsigned o = offsetof(struct mem, call) + c * sizeof(struct call);
          for (int k = 0; k < i->Instruction.NumSrcRegs; k++) {
             int s = src(g, &i->Src[k], c);
-            st(g, s, o + k * 16);
+            st(g, s, 4, o + k * 16);
             drop(g, s);
          }
       }
@@ -477,7 +485,7 @@ EACH(f_lg2, logf(a) * 1.442695f) EACH(f_sin, sinf(a)) EACH(f_cos, cosf(a))
    for (int c = 0; c < 4; c++)
       if (w >> c & 1) {
          t[c] = take(g);
-         ld(g, t[c],
+         ld(g, t[c], 4,
             offsetof(struct mem, call) + c * sizeof(struct call) +
                offsetof(struct call, r));
       }
@@ -524,7 +532,7 @@ instruction(struct gen *g, const struct tgsi_full_instruction *i)
       }
       COMPONENTS
       {
-         st(g, t[c], offsetof(struct mem, addr) + c * 16);
+         st(g, t[c], 4, offsetof(struct mem, addr) + c * 16);
          drop(g, t[c]);
          for (int q = 0; q < 16; q++)
             if (g->r[q].key >> 12 == REL + c)
@@ -806,14 +814,17 @@ mf_vs_compile(const struct tgsi_token *tokens,
       ip++;
    }
    tgsi_parse_free(&p);
-   put(g, 0xE92D4070);
+   put(g, 0xE92D41F0);
    put(g, 0xED2D8B10);
    put(g, 0xE1A04000);
    put(g, 0xE1A05001);
+   put(g, 0xE1A07002);
    put(g,
        0xE5946000 |
-          offsetof(struct mem, vecs)); /* push {r4-r6, lr}; vpush {d8-d15}; mov
-                                          r4, r0; mov r5, r1; ldr r6, [r4, #] */
+          offsetof(struct mem, vecs)); /* push {r4-r8, lr}; vpush {d8-d15}; mov
+                                          r4, r0; mov r5, r1; mov r7, r2; ldr
+                                          r6, [r4, #]. r8 only keeps the stack
+                                          aligned to 8 for the calls */
    tgsi_parse_init(&p, tokens);
    while (!tgsi_parse_end_of_tokens(&p) && !g->bad) {
       tgsi_parse_token(&p);
@@ -841,8 +852,19 @@ mf_vs_compile(const struct tgsi_token *tokens,
    for (int q = 0; q < 16; q++)
       if (g->r[q].key >> 12 == OUT)
          evict(g, q);
+   /* components that the shader does not write are 0, as they were in
+    * mem->out; the lean one leaves the outputs it does not write at all to
+    * the whole one */
+   int z = -1;
+   for (unsigned o = 0; o < info->num_outputs && o < MAX_OUT && !g->bad; o++)
+      for (int c = 0; c < 4; c++)
+         if (!(g->outmask[o] >> c & 1) && (!dead || g->outmask[o])) {
+            if (z < 0)
+               z = zero(g);
+            st(g, z, 7, (o * 4 + c) * 16);
+         }
    put(g, 0xECBD8B10);
-   put(g, 0xE8BD8070); /* vpop {d8-d15}; pop {r4-r6, pc} */
+   put(g, 0xE8BD81F0); /* vpop {d8-d15}; pop {r4-r8, pc} */
    if (!g->bad) {
       v->size = align(g->n * 4, 4096);
       void *m = mmap(NULL, v->size, PROT_READ | PROT_WRITE,
@@ -856,7 +878,7 @@ mf_vs_compile(const struct tgsi_token *tokens,
             fail(g, "memory");
          } else {
             __builtin___clear_cache(m, (char *)m + g->n * 4);
-            v->run = (void (*)(struct mem *, const float *))m;
+            v->run = (void (*)(struct mem *, const float *, float *))m;
          }
       }
    }
@@ -918,7 +940,7 @@ mf_vs_run(struct mf_vs_code *v, const float (*input)[4], float (*output)[4],
          for (unsigned k = 0; k < 4; k++)
             vst1q_f32(m->in[s][k], q[k]);
       }
-      v->run(m, constants);
+      v->run(m, constants, m->out[0][0]);
       for (unsigned s = 0; s < v->nout; s++) {
          for (unsigned k = 0; k < 4; k++)
             q[k] = vld1q_f32(m->out[s][k]);
@@ -945,19 +967,18 @@ mf_vs_ready(struct mf_vs *v, unsigned bytes)
 {
    return mf_vs_fits(v->code, bytes);
 }
-void
-mf_vs_places(struct mf_vs *v, bool lean, float **in, float **out)
+float *
+mf_vs_places(struct mf_vs *v, bool lean)
 {
-   struct mem *m = (lean ? v->lean : v->code)->mem;
-   *in = m->in[0][0];
-   *out = m->out[0][0];
+   return (lean ? v->lean : v->code)->mem->in[0][0];
 }
 void
-mf_vs_four(struct mf_vs *v, bool lean, const float *constants, unsigned bytes)
+mf_vs_four(struct mf_vs *v, bool lean, const float *constants, unsigned bytes,
+           float *out)
 {
    const struct mf_vs_code *k = lean ? v->lean : v->code;
    k->mem->vecs = bytes / 16;
-   k->run(k->mem, constants);
+   k->run(k->mem, constants, out);
 }
 bool
 mf_vs_lean(struct mf_vs *v, uint32_t *inputs)
@@ -1004,8 +1025,7 @@ mf_vs_mask(const struct mf_vs_code *v, unsigned s)
 }
 /* not ARM: the interpreter, so that mf_direct.c can be tested on other machines
  */
-static __thread float four_in[16][4][4],
-   four_out[PIPE_MAX_SHADER_OUTPUTS][4][4];
+static __thread float four_in[16][4][4];
 bool
 mf_vs_ready(struct mf_vs *v, unsigned bytes)
 {
@@ -1018,15 +1038,15 @@ mf_vs_lean(struct mf_vs *v, uint32_t *inputs)
    return true;
 } /* the whole shader, but then only the position is kept: what uses another
      output too early shows */
-void
-mf_vs_places(struct mf_vs *v, bool lean, float **in, float **out)
+float *
+mf_vs_places(struct mf_vs *v, bool lean)
 {
    v->draw->prepare(v->draw, v->draw->draw);
-   *in = four_in[0][0];
-   *out = four_out[0][0];
+   return four_in[0][0];
 }
 void
-mf_vs_four(struct mf_vs *v, bool lean, const float *constants, unsigned bytes)
+mf_vs_four(struct mf_vs *v, bool lean, const float *constants, unsigned bytes,
+           float *out)
 {
    float a[4][16][4], b[4][PIPE_MAX_SHADER_OUTPUTS][4];
    const void *k[PIPE_MAX_CONSTANT_BUFFERS] = {constants};
@@ -1038,13 +1058,11 @@ mf_vs_four(struct mf_vs *v, bool lean, const float *constants, unsigned bytes)
             a[l][i][c] = four_in[i][c][l];
    v->draw->run_linear(v->draw, (const float (*)[4])a, (float (*)[4])b, k, ks,
                        4, sizeof a[0], sizeof b[0], NULL);
-   for (int l = 0; l < 4; l++)
-      for (unsigned i = 0; i < s->num_outputs; i++)
+   for (unsigned i = 0; i < s->num_outputs; i++)
+      if (!lean || s->output_semantic_name[i] == TGSI_SEMANTIC_POSITION)
          for (int c = 0; c < 4; c++)
-            four_out[i][c][l] =
-               lean && s->output_semantic_name[i] != TGSI_SEMANTIC_POSITION
-                  ? NAN
-                  : b[l][i][c];
+            for (int l = 0; l < 4; l++)
+               out[16 * i + 4 * c + l] = b[l][i][c];
 }
 #endif
 

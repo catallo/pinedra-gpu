@@ -237,9 +237,11 @@ room(struct mf_batch *b, unsigned floats, unsigned n, unsigned count)
    }
 }
 
-/* four vertices from the program's buffers through the shader */
+/* four vertices from the program's buffers through the shader, its outputs
+ * straight into their place in the batch */
 static inline void
-four(struct mf_context *c, unsigned v, bool lean, uint32_t inputs, float *in)
+four(struct mf_context *c, unsigned v, bool lean, uint32_t inputs, float *in,
+     float *out)
 {
    const struct mf_batch *b = &c->batch;
    uint32_t e[4];
@@ -254,7 +256,7 @@ four(struct mf_context *c, unsigned v, bool lean, uint32_t inputs, float *in)
             s[l] = b->at[i].p + (size_t)e[l] * b->at[i].stride;
          fetch(in + 16 * i, &b->at[i], s);
       }
-   mf_vs_four(c->vs, lean, c->cb[0].data, c->cb[0].size);
+   mf_vs_four(c->vs, lean, c->cb[0].data, c->cb[0].size, out);
 }
 static void
 same(const struct mf_batch *b, float *in)
@@ -265,14 +267,6 @@ same(const struct mf_batch *b, float *in)
          fetch(in + 16 * i, &b->at[i], s);
       }
 }
-static inline void
-keep(float *o, const float *out)
-{
-   const float32x4x4_t q = {{vld1q_f32(out), vld1q_f32(out + 4),
-                             vld1q_f32(out + 8), vld1q_f32(out + 12)}};
-   for (int j = 0; j < 4; j++)
-      vst1q_f32(o + 4 * j, q.val[j]);
-}
 
 /* The shader for the vertices that triangles use, where mf_direct_shade() gave
    only the positions: of a closed model half the triangles face away, and
@@ -282,7 +276,6 @@ void
 mf_direct_light(struct mf_context *c, const uint16_t *t, unsigned tris)
 {
    struct mf_batch *b = &c->batch;
-   float *in, *out;
    if (!b->late)
       return;
    for (const uint16_t *const end = t + 3 * tris; t < end; t += 3) {
@@ -291,15 +284,13 @@ mf_direct_light(struct mf_context *c, const uint16_t *t, unsigned tris)
       for (int k = 0; k < 3; k++)
          b->need[t[k] / 4] |= 1;
    }
-   mf_vs_places(c->vs, false, &in, &out);
+   float *const in = mf_vs_places(c->vs, false);
    same(b, in);
    for (unsigned v = 0; v < b->n; v += 4)
       if (b->need[v / 4] == 1) {
-         four(c, v, false, ~0u, in);
+         four(c, v, false, ~0u, in, b->soa + v / 4 * b->step + 16);
          b->need[v / 4] = 2;
          b->lit += 4;
-         for (unsigned k = 0; k < b->nout; k++)
-            keep(b->soa + v / 4 * b->step + 16 * (k + 1), out + 16 * k);
       }
 }
 
@@ -478,10 +469,9 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
    if (!b->soa || !b->mask || !b->xy || !b->renamed || !b->need || !b->used)
       return no(c, "memory");
 
-   float *in, *out;
    uint32_t reads = ~0u;
    const bool late = b->late = n >= 16 && mf_vs_lean(c->vs, &reads);
-   mf_vs_places(c->vs, late, &in, &out);
+   float *const in = mf_vs_places(c->vs, late);
    same(b, in);
    if (late)
       memset(b->need, 0, DIV_ROUND_UP(n, 4));
@@ -502,11 +492,8 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
    float *o = b->soa;
    uint8_t any = 0, every = 255;
    for (unsigned v = 0; v < n; v += 4, o += b->step) {
-      four(c, v, late, reads, in);
-      if (!late)
-         for (unsigned k = 0; k < nout; k++)
-            keep(o + 16 * (k + 1), out + 16 * k);
-      const float *p = out + 16 * pos;
+      four(c, v, late, reads, in, o + 16);
+      const float *p = o + 16 + 16 * pos;
       const float32x4_t x = vld1q_f32(p), y = vld1q_f32(p + 4),
                         z = vld1q_f32(p + 8), w = vld1q_f32(p + 12);
       /* not a number: outside, so the comparisons are for inside */

@@ -145,9 +145,10 @@ struct mf_vs {
    struct mf_vs_code *code, *lean;
 }; /* lean: gives the position only. NULL if that saves little */
 bool mf_vs_ready(struct mf_vs *, unsigned const_bytes);
-void mf_vs_places(struct mf_vs *, bool lean, float **in, float **out);
+float *mf_vs_places(struct mf_vs *, bool lean); /* where the inputs go */
 void mf_vs_four(struct mf_vs *, bool lean, const float *constants,
-                unsigned bytes);
+                unsigned bytes, float *out); /* out: each output as
+                                                [component][vertex] */
 bool mf_vs_lean(
    struct mf_vs *,
    uint32_t *inputs); /* is there a lean one, and which inputs does it read */
