@@ -571,7 +571,7 @@ variant(struct mf_context *c)
                             v->swizzle_a};
       for (int k = 0; k < 4; k++)
          key.swz[i][k] =
-            z[k] == 3 && mf_no_alpha(v->format) ? 5 : MIN2(z[k], 5);
+            z[k] == 3 && mf_alpha_from_program(v->format) ? 5 : MIN2(z[k], 5);
       key.depth[i] = mf_is_depth(v->texture->format);
       if (!s || v->texture->target == PIPE_TEXTURE_CUBE ||
           (util_is_power_of_two_nonzero(v->texture->width0) &&

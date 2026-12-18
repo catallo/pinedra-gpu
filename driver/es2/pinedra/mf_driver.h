@@ -399,6 +399,13 @@ mf_no_alpha(enum pipe_format f)
    return f == PIPE_FORMAT_B8G8R8X8_UNORM || f == PIPE_FORMAT_B8G8R8X8_SRGB ||
           f == PIPE_FORMAT_B5G6R5_UNORM;
 }
+/* a texel of the format needs its alpha set to 1 by the program: the GPU reads
+   alpha 255 from RGB565 itself, but X8 is whatever is stored there */
+static inline bool
+mf_alpha_from_program(enum pipe_format f)
+{
+   return f == PIPE_FORMAT_B8G8R8X8_UNORM || f == PIPE_FORMAT_B8G8R8X8_SRGB;
+}
 void mf_layout(struct mf_context *, struct mf_resource *, bool rows,
                unsigned pitch, uint64_t lost);
 /* mf_context.c */
