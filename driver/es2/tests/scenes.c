@@ -405,6 +405,34 @@ static void s_viewport_sides(void)
     glDrawArrays(GL_POINTS, 0, 3);
     glViewport(0, 0, W, H);
 }
+/* OpenGL ES 1.1's user clip plane (glClipPlanef, as Neverball's reflections use it), in a context of its own:
+ * triangles inside, beyond and across the plane, one of them with w of 2. ES 1.1's calls through eglGetProcAddress */
+static void s_es1_clip_plane(void)
+{
+    void (*clip)(GLenum, const float *) = (void (*)(GLenum, const float *))eglGetProcAddress("glClipPlanef");
+    void (*vp)(GLint, GLenum, GLsizei, const void *) =
+        (void (*)(GLint, GLenum, GLsizei, const void *))eglGetProcAddress("glVertexPointer");
+    void (*cp)(GLint, GLenum, GLsizei, const void *) =
+        (void (*)(GLint, GLenum, GLsizei, const void *))eglGetProcAddress("glColorPointer");
+    void (*ecs)(GLenum) = (void (*)(GLenum))eglGetProcAddress("glEnableClientState");
+    const float plane[4] = {1, -.5f, 0, .1f};
+    clip(0x3000 /* GL_CLIP_PLANE0 */, plane);
+    glEnable(0x3000);
+    const float p[] = {-.9f, -.9f, 0, 1,   .9f, -.8f, 0, 1,    0, .9f, 0, 1,        /* across */
+                       -.9f, .2f, 0, 1,    -.5f, .9f, 0, 1,    -.8f, .9f, 0, 1,     /* beyond */
+                       .5f, -.9f, 0, 1,    .9f, -.9f, 0, 1,    .9f, -.4f, 0, 1,     /* inside */
+                       -1.2f, -1.6f, .2f, 2, 1.6f, 1.4f, .2f, 2, -1.4f, 1.6f, .2f, 2}; /* across, w 2 */
+    const float col[] = {1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, 0, 1,
+                         0, 1, 1, 1, 0, 1, 1, 1, 0, 1, 1, 1, .5f, .5f, 1, 1, 1, .5f, .5f, 1, .5f, 1, .5f, 1};
+    vp(4, GL_FLOAT, 0, p);
+    cp(4, GL_FLOAT, 0, col);
+    ecs(0x8074 /* GL_VERTEX_ARRAY */);
+    ecs(0x8076 /* GL_COLOR_ARRAY */);
+    glDrawArrays(GL_TRIANGLES, 0, 9);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE);
+    glDrawArrays(GL_TRIANGLES, 9, 3);
+}
 static void s_mask(void)
 {
     prog("void main() { gl_FragColor = v; }");
@@ -1199,6 +1227,7 @@ static const struct {
          S(blend),
          S(scissor_clipped),
          S(viewport_sides),
+         S(es1_clip_plane),
          S(mask),
          S(depth),
          S(depth_range),
@@ -1242,7 +1271,7 @@ int main(int c, char **v)
     const EGLint ca[] = {EGL_SURFACE_TYPE,
                          EGL_PBUFFER_BIT,
                          EGL_RENDERABLE_TYPE,
-                         EGL_OPENGL_ES2_BIT,
+                         EGL_OPENGL_ES_BIT | EGL_OPENGL_ES2_BIT,
                          EGL_RED_SIZE,
                          8,
                          EGL_GREEN_SIZE,
@@ -1256,7 +1285,8 @@ int main(int c, char **v)
                          EGL_STENCIL_SIZE,
                          8,
                          EGL_NONE},
-                 sa[] = {EGL_WIDTH, W, EGL_HEIGHT, H, EGL_NONE}, xa[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
+                 sa[] = {EGL_WIDTH, W, EGL_HEIGHT, H, EGL_NONE}, xa[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE},
+                 x1[] = {EGL_CONTEXT_CLIENT_VERSION, 1, EGL_NONE};
     if (!eglChooseConfig(d, ca, &g, 1, &n) || !n) {
         printf("no config\n");
         return 1;
@@ -1266,7 +1296,8 @@ int main(int c, char **v)
     for (unsigned i = 0; i < sizeof A / sizeof *A; i++) {
         if (c > 2 && strcmp(v[2], A[i].n))
             continue;
-        EGLContext x = eglCreateContext(d, g, EGL_NO_CONTEXT, xa);
+        /* (a scene es1_*: an OpenGL ES 1.1 context) */
+        EGLContext x = eglCreateContext(d, g, EGL_NO_CONTEXT, strncmp(A[i].n, "es1_", 4) ? xa : x1);
         if (!x || !eglMakeCurrent(d, s, s, x)) {
             printf("no context\n");
             return 1;

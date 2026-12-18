@@ -183,6 +183,10 @@ struct mf_batch {
 
 struct mf_context {
    struct pipe_context base;
+   /* PND_ES2_DIRECT=3: why mf_direct_shade() left the last draw to Mesa
+    * (NULL: it did not), and the triangles Mesa's clipper took */
+   const char *why;
+   unsigned long long clip_tris;
    struct mf_frames *frames;
    struct mf_screen *screen;
    struct draw_context *draw;

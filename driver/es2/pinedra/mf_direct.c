@@ -187,7 +187,8 @@ no(struct mf_context *c, const char *why)
 {
    static const char *told[24];
    unsigned i = 0;
-   if (c->screen->direct < 2)
+   c->why = why;
+   if (c->screen->direct != 2)
       return false;
    while (i < 24 && told[i] && told[i] != why)
       i++;
@@ -315,6 +316,7 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
    const void *elts = NULL;
    if (!c->screen->direct)
       return false;
+   c->why = NULL;
    if (!mf_triangles(info->mode, 12))
       return no(c, "points and lines");
    if (!mf_triangles(info->mode, count)) {
@@ -328,7 +330,12 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
        r->fill_back != PIPE_POLYGON_MODE_FILL || r->flatshade ||
        r->flatshade_first || r->poly_stipple_enable || r->clamp_vertex_color)
       return no(c, "unfilled or flat polygons");
-   if (r->clip_plane_enable || !r->depth_clip_near || !r->depth_clip_far ||
+   /* GL's user clip planes on the position (glClipPlane: Neverball's
+    * reflections), the first two: bits 6 and 7 of a vertex's mask, as the draw
+    * module's */
+   if (r->clip_plane_enable & ~3u)
+      return no(c, "more than two clip planes");
+   if (!r->depth_clip_near || !r->depth_clip_far ||
        s->num_written_clipdistance || s->num_written_culldistance ||
        s->writes_clipvertex || s->writes_edgeflag || s->writes_viewport_index)
       return no(c, "special clipping");
@@ -482,8 +489,13 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
    const bool half = r->clip_halfz;
    /* at the sides the draw module's planes: with its guard band twice as far */
    const float32x4_t far = vdupq_n_f32(c->guard ? .5f : 1);
+   const unsigned ucp = r->clip_plane_enable;
+   float32x4_t up[2][4];
+   for (unsigned k = 0; k < 2; k++)
+      for (int j = 0; j < 4; j++)
+         up[k][j] = vdupq_n_f32(c->clip.ucp[k][j]);
    float *o = b->soa;
-   uint8_t any = 0, every = 63;
+   uint8_t any = 0, every = 255;
    for (unsigned v = 0; v < n; v += 4, o += b->step) {
       four(c, v, late, reads, in);
       if (!late)
@@ -500,17 +512,30 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
                        i3 = vcgeq_f32(vaddq_f32(yf, w), zero),
                        i4 = vcgeq_f32(half ? z : vaddq_f32(z, w), zero),
                        i5 = vcgeq_f32(vsubq_f32(w, z), zero);
-      const uint32x4_t in6 = vandq_u32(
+      uint32x4_t in6 = vandq_u32(
          vandq_u32(vandq_u32(i0, i1), vandq_u32(i2, i3)), vandq_u32(i4, i5));
+      /* a user plane: the draw module's dot4, in its order */
+      uint32x4_t iu[2] = {vdupq_n_u32(~0u), vdupq_n_u32(~0u)};
+      for (unsigned k = 0; k < 2; k++)
+         if (ucp >> k & 1) {
+            const float32x4_t d = vaddq_f32(
+               vaddq_f32(vaddq_f32(vmulq_f32(x, up[k][0]), vmulq_f32(y, up[k][1])),
+                         vmulq_f32(z, up[k][2])),
+               vmulq_f32(w, up[k][3]));
+            iu[k] = vcgeq_f32(d, zero);
+            in6 = vandq_u32(in6, iu[k]);
+         }
       if (all(in6)) {
          memset(b->mask + v, 0, 4);
          every = 0;
       } else {
 #define BIT(m, k) vbicq_u32(vdupq_n_u32(1 << k), m)
          uint32_t t[4];
-         vst1q_u32(t, vorrq_u32(vorrq_u32(vorrq_u32(BIT(i0, 0), BIT(i1, 1)),
-                                          vorrq_u32(BIT(i2, 2), BIT(i3, 3))),
-                                vorrq_u32(BIT(i4, 4), BIT(i5, 5))));
+         vst1q_u32(t, vorrq_u32(
+                         vorrq_u32(vorrq_u32(BIT(i0, 0), BIT(i1, 1)),
+                                   vorrq_u32(BIT(i2, 2), BIT(i3, 3))),
+                         vorrq_u32(vorrq_u32(BIT(i4, 4), BIT(i5, 5)),
+                                   vorrq_u32(BIT(iu[0], 6), BIT(iu[1], 7)))));
 #undef BIT
          for (int l = 0; l < 4; l++) {
             b->mask[v + l] = t[l];
@@ -711,6 +736,7 @@ mf_direct_clip(struct mf_context *c, const uint16_t *tri, unsigned n)
                               {0, -far, 0, 1}, {0, far, 0, 1},
                               {0, 0, 1, 1},    {0, 0, -1, 1}};
    memcpy(draw->plane, plane, sizeof plane);
+   c->clip_tris += n;
    if (half)
       draw->plane[4][3] = 0;
    draw_prepare_shader_outputs(draw);

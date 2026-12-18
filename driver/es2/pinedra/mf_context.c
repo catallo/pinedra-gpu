@@ -1708,6 +1708,34 @@ direct(struct mf_context *c, const struct pipe_draw_info *info,
    return true;
 }
 
+/* PND_ES2_DIRECT=3: draws and vertices by the way they went (the direct path, or
+ * Mesa's and why), a line for every 2,000,000 vertices */
+static void
+count_way(struct mf_context *c, const char *way, unsigned verts)
+{
+   static struct {
+      const char *way;
+      unsigned long long draws, verts;
+   } t[32];
+   static unsigned long long all;
+   unsigned i = 0;
+   while (i < 31 && t[i].way && t[i].way != way)
+      i++;
+   t[i].way = way;
+   t[i].draws++;
+   t[i].verts += verts;
+   all += verts;
+   if (all < 2000000)
+      return;
+   fprintf(stderr, "pinedra ways: of %llu vertices", all);
+   for (i = 0; i < 32 && t[i].way; i++)
+      fprintf(stderr, "%s %s %llu (%llu draws)", i ? ";" : ":", t[i].way,
+              t[i].verts, t[i].draws);
+   fprintf(stderr, "; %llu triangles clipped\n", c->clip_tris);
+   memset(t, 0, sizeof t);
+   all = c->clip_tris = 0;
+}
+
 static void
 draw(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
      const struct pipe_draw_indirect_info *ind,
@@ -1733,10 +1761,17 @@ draw(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
       draw_set_driver_clipping(c->draw, false, false, guard, false);
    }
    if (direct(c, info, d)) {
+      if (c->screen->direct == 3)
+         count_way(c, "direct", d[0].count);
       if (c->screen->trace == 2)
          mf_flush(c);
       return;
    }
+   if (c->screen->direct == 3 &&
+       !(d[0].count > MF_PIECE &&
+         (info->mode == PIPE_PRIM_TRIANGLES || info->mode == PIPE_PRIM_QUADS) &&
+         !info->primitive_restart))
+      count_way(c, c->why ? c->why : "a shader output", d[0].count);
    if (d[0].count > MF_PIECE &&
        (info->mode == PIPE_PRIM_TRIANGLES || info->mode == PIPE_PRIM_QUADS) &&
        !info->primitive_restart &&
