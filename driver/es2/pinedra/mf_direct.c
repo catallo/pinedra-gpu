@@ -286,11 +286,13 @@ room(struct mf_batch *b, unsigned floats, unsigned n, unsigned count)
 enum { F3, F2, F4, U8, OTHER, KINDS };
 struct kinds {
    uint8_t n[KINDS], i[KINDS][MAX_ATTR];
+   int first; /* an attribute whose vertices four() preloads, or -1 */
 };
 static void
 varying(const struct mf_batch *b, uint32_t inputs, struct kinds *g, float *in)
 {
    memset(g->n, 0, sizeof g->n);
+   g->first = -1;
    for (unsigned i = 0; i < b->nin; i++)
       if (b->at[i].stride && inputs >> i & 1) {
          float *const d = in + 16 * i;
@@ -315,6 +317,8 @@ varying(const struct mf_batch *b, uint32_t inputs, struct kinds *g, float *in)
             k = OTHER;
          }
          g->i[k][g->n[k]++] = i;
+         if (g->first < 0)
+            g->first = i;
       }
 }
 static inline void
@@ -323,6 +327,18 @@ four(struct mf_context *c, unsigned v, bool lean, const struct kinds *g,
 {
    const struct mf_batch *b = &c->batch;
    uint32_t e[4];
+   /* the vertices two groups on into the cache while these are loaded: they
+    * are where the indices say, which the A9 does not foresee. As the
+    * attributes of a vertex are mostly in one buffer, those of one attribute */
+   if (g->first >= 0 && v + 8 < b->n) {
+      const struct mf_attr *a = &b->at[g->first];
+#pragma GCC unroll 4
+      for (unsigned l = 0; l < 4; l++) {
+         const unsigned k = MIN2(v + 8 + l, b->n - 1);
+         __builtin_prefetch(
+            a->p + (size_t)(b->listed ? b->list[k] : b->first + k) * a->stride);
+      }
+   }
 #pragma GCC unroll 4
    for (unsigned l = 0; l < 4; l++) {
       const unsigned k = MIN2(v + l, b->n - 1);
