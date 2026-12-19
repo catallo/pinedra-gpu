@@ -664,17 +664,19 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
                        i5 = vcgeq_f32(vsubq_f32(w, z), zero);
       uint32x4_t in6 = vandq_u32(
          vandq_u32(vandq_u32(i0, i1), vandq_u32(i2, i3)), vandq_u32(i4, i5));
-      /* a user plane: the draw module's dot4, in its order */
-      uint32x4_t iu[2] = {vdupq_n_u32(~0u), vdupq_n_u32(~0u)};
-      for (unsigned k = 0; k < 2; k++)
-         if (ucp >> k & 1) {
-            const float32x4_t d = vaddq_f32(
-               vaddq_f32(vaddq_f32(vmulq_f32(x, up[k][0]), vmulq_f32(y, up[k][1])),
-                         vmulq_f32(z, up[k][2])),
-               vmulq_f32(w, up[k][3]));
-            iu[k] = vcgeq_f32(d, zero);
-            in6 = vandq_u32(in6, iu[k]);
-         }
+      /* a user plane: the draw module's dot4, in its order. Two values, not an
+       * array, and only for a draw with one: as an array on the stack, with a
+       * branch for each plane, a tenth of this loop's time without any */
+      uint32x4_t iu0 = vdupq_n_u32(~0u), iu1 = iu0;
+#define USER(k)                                                                   vcgeq_f32(vaddq_f32(vaddq_f32(vaddq_f32(vmulq_f32(x, up[k][0]),                                                            vmulq_f32(y, up[k][1])),                                                 vmulq_f32(z, up[k][2])),                                                 vmulq_f32(w, up[k][3])),                                                  zero)
+      if (ucp) {
+         if (ucp & 1)
+            iu0 = USER(0);
+         if (ucp & 2)
+            iu1 = USER(1);
+         in6 = vandq_u32(in6, vandq_u32(iu0, iu1));
+      }
+#undef USER
       if (all(in6)) {
          memset(b->mask + v, 0, 4);
          every = 0;
@@ -685,7 +687,7 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
                          vorrq_u32(vorrq_u32(BIT(i0, 0), BIT(i1, 1)),
                                    vorrq_u32(BIT(i2, 2), BIT(i3, 3))),
                          vorrq_u32(vorrq_u32(BIT(i4, 4), BIT(i5, 5)),
-                                   vorrq_u32(BIT(iu[0], 6), BIT(iu[1], 7)))));
+                                   vorrq_u32(BIT(iu0, 6), BIT(iu1, 7)))));
 #undef BIT
 #pragma GCC unroll 4
          for (int l = 0; l < 4; l++) {
