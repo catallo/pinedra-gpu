@@ -227,7 +227,7 @@ struct mf_context {
    /* PND_ES2_DIRECT=3: why mf_direct_shade() left the last draw to Mesa
     * (NULL: it did not), and the triangles Mesa's clipper took */
    const char *why;
-   unsigned long long clip_tris;
+   unsigned long long clip_tris, clip_plane[8], clip_sides;
    struct mf_frames *frames;
    struct mf_screen *screen;
    struct draw_context *draw;

@@ -1832,9 +1832,14 @@ count_way(struct mf_context *c, const char *way, unsigned verts)
    for (i = 0; i < 32 && t[i].way; i++)
       fprintf(stderr, "%s %s %llu (%llu draws)", i ? ";" : ":", t[i].way,
               t[i].verts, t[i].draws);
-   fprintf(stderr, "; %llu triangles clipped\n", c->clip_tris);
+   fprintf(stderr, "; %llu triangles clipped, %llu only at the sides; planes",
+           c->clip_tris, c->clip_sides);
+   for (int k = 0; k < 8; k++)
+      fprintf(stderr, " %llu", c->clip_plane[k]);
+   fprintf(stderr, "\n");
    memset(t, 0, sizeof t);
-   all = c->clip_tris = 0;
+   memset(c->clip_plane, 0, sizeof c->clip_plane);
+   all = c->clip_tris = c->clip_sides = 0;
 }
 
 static void

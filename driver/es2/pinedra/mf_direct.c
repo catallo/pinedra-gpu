@@ -439,6 +439,18 @@ mf_direct_light(struct mf_context *c, const uint16_t *t, unsigned tris)
       }
 }
 
+/* How far beyond the viewport, at the sides, a triangle needs no clipping: in
+ * its draws (c->guard), as far as the GPU's guard band takes positions
+ * (±8192 pixels, SPEC F3), less the margin set_viewport() keeps; else up to the
+ * viewport's edge. The plane is x <= w / g (and y, with the other axis's) */
+static float
+guard(const struct mf_context *c, int axis)
+{
+   const float s = fabsf(c->viewport.scale[axis]),
+               t = fabsf(c->viewport.translate[axis]);
+   return c->guard ? s / (8000 - t) : 1;
+}
+
 /* Fills c->batch. False: the draw module's turn, nothing has been done */
 bool
 mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
@@ -629,8 +641,7 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
                      magic = vdupq_n_f32(12582912);
    const int32x4_t mbits = vdupq_n_s32(0x4B400000);
    const bool half = r->clip_halfz;
-   /* at the sides the draw module's planes: with its guard band twice as far */
-   const float32x4_t far = vdupq_n_f32(c->guard ? .5f : 1);
+   const float32x4_t gx = vdupq_n_f32(guard(c, 0)), gy = vdupq_n_f32(guard(c, 1));
    const unsigned ucp = r->clip_plane_enable;
    float32x4_t up[2][4];
    for (unsigned k = 0; k < 2; k++)
@@ -644,7 +655,7 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
       const float32x4_t x = vld1q_f32(p), y = vld1q_f32(p + 4),
                         z = vld1q_f32(p + 8), w = vld1q_f32(p + 12);
       /* not a number: outside, so the comparisons are for inside */
-      const float32x4_t xf = vmulq_f32(x, far), yf = vmulq_f32(y, far);
+      const float32x4_t xf = vmulq_f32(x, gx), yf = vmulq_f32(y, gy);
       const uint32x4_t i0 = vcgeq_f32(vsubq_f32(w, xf), zero),
                        i1 = vcgeq_f32(vaddq_f32(xf, w), zero),
                        i2 = vcgeq_f32(vsubq_f32(w, yf), zero),
@@ -1005,12 +1016,21 @@ mf_direct_clip(struct mf_context *c, const uint16_t *tri, unsigned n)
    struct draw_context *draw = c->draw;
    const bool half = c->rast->draw.clip_halfz;
    const float *sc = c->viewport.scale, *tr = c->viewport.translate;
-   const float far = c->guard ? .5f : 1; /* as in mf_direct_shade() */
-   const float plane[6][4] = {{-far, 0, 0, 1}, {far, 0, 0, 1},
-                              {0, -far, 0, 1}, {0, far, 0, 1},
-                              {0, 0, 1, 1},    {0, 0, -1, 1}};
+   const float gx = guard(c, 0), gy = guard(c, 1); /* as mf_direct_shade() */
+   const float plane[6][4] = {{-gx, 0, 0, 1}, {gx, 0, 0, 1},
+                              {0, -gy, 0, 1}, {0, gy, 0, 1},
+                              {0, 0, 1, 1},   {0, 0, -1, 1}};
+   float kept[6][4]; /* the draw module's own, for its draws */
+   memcpy(kept, draw->plane, sizeof kept);
    memcpy(draw->plane, plane, sizeof plane);
    c->clip_tris += n;
+   for (unsigned t = 0; t < n; t++) {
+      const unsigned m = b->mask[tri[3 * t]] | b->mask[tri[3 * t + 1]] |
+                         b->mask[tri[3 * t + 2]];
+      for (int k = 0; k < 8; k++)
+         c->clip_plane[k] += m >> k & 1;
+      c->clip_sides += !(m & ~0xFu);
+   }
    if (half)
       draw->plane[4][3] = 0;
    draw_prepare_shader_outputs(draw);
@@ -1022,7 +1042,7 @@ mf_direct_clip(struct mf_context *c, const uint16_t *tri, unsigned n)
       ushort e[768];
       unsigned length = 3 * k;
       if (!m)
-         return;
+         break;
       for (unsigned i = 0; i < 3 * k; i++) {
          struct vertex_header *h = (struct vertex_header *)(m + i * stride);
          const unsigned v = tri[3 * from + i];
@@ -1059,6 +1079,7 @@ mf_direct_clip(struct mf_context *c, const uint16_t *tri, unsigned n)
       draw_flush(draw);
       FREE(m);
    }
+   memcpy(draw->plane, kept, sizeof kept);
 }
 #else
 bool
