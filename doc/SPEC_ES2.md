@@ -240,6 +240,10 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 - **Identity:** control word 0x10 `[31:0]` is **"PES2"** in place of "PNDR". Each driver so refuses the other
   core. `[63:32]`, the level, starts at 1 for the profile. Level 2 added the derivatives of §3.2; on level 1 they give
   1 / x and 1 / sqrt(abs(x)). Level 3 added the dot product of §3.2; on level 2 it gives a derivative. Level 4 added MIN and MAX blending (§6); before it, equation 3 gives `D·fd − S·fs`. The version at 0x58 is as in the GL core.
+  The level is the profile's driver's alone. What the core shares with the GL core has the GL core's level of the
+  shared files it was built with, its interface level, and that is what every other program asks for (`CORE.md` §6,
+  "Levels"): 21 at levels 1 to 4. A build with newer shared files raises the profile's level too, and writes the
+  interface level at 0xC0.
 - **Macro:** **`PND_ES2`**, in the way of `PND_CLK125`. The project's file list chooses the modules, and the
   macro only the instances that differ in name or ports. That is one: `core_top` in `fpga/own/pinedra_top.sv`, with
   `ES2` = 1, `VERSION` = 2 and the name of the setup program. With the macro in `Pinedra.qsf`, as

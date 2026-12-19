@@ -235,6 +235,7 @@ little-endian.
 | 0x68 | host | options the ARM holds (level 16): [15:0] values, [31:16] which of the option word's bits 15:0 are held, while [63:32] is `0x444C4F48` ("HOLD"); anything else: none. While a held bit differs from its value, the core asks the framework to take its option word with that bit set (`doc/FRAMEWORK_INTERFACE.md` section 23; main then reads the word back, command 0x29), once and then not again for 41 us. Taken at every poll, written 0 after reset as 0x60. The daemon holds bits 6:1, Pinedra Collection's analog video settings, for the collection |
 | 0x70 | host | the refresh a program asks for (identity level 18, core 1.4.0; §7, "Refresh set by a program"): the table's entries for 480p [15:0], 480i [31:16], 240p [47:32] and 576i [63:48], each [8:0] periods of the 25 MHz video clock added to every line and [15:9] lines added to every field, two's complement |
 | 0x78 | host | ... 288p's entry [15:0], and [63:32] `0x4E414353` ("SCAN") for both words; anything else: every mode's own timing. Taken at every poll, from the next field on. The core writes 0 to both after reset, as to 0x60: a program's rate leaves with its core. A program writes the tag last (and clears it first), so no table half written is taken |
+| 0xC0 | core | the interface level ("Levels", below), written after reset with 0x10. Planned, no core writes it yet: the GL core from identity level 22, a variant's core from the level its own list names. [15:0] the interface level, [31:16] the core's own level (0x10 [47:32]), [63:32] the core's tag (0x10 [31:0]). A program takes [15:0] only while the two other fields repeat the word at 0x10: an older core does not write the word, and the memory keeps what the core loaded before left there |
 | 0x100 | host | frame descriptor used by `tools/core/run_frame.py` |
 | 0x140 | core | fence word of that descriptor |
 | 0x180 | core | frame descriptor of the last `FRAME_END` (§1), written once the frame before it has finished rendering |
@@ -252,6 +253,75 @@ has nothing to do. The values present after reset are recorded, not acted
 on, so nothing left in DDR by an earlier session starts work; only the
 position (0x48) is taken at once, so a core load shows the picture where
 it was.
+
+**Levels: what a core says of itself, and who asks for what.** A core
+says two things about itself. A program asks for the one that is meant
+for it, and never for the other.
+
+- **The tag and the level** (0x10). The tag names the variant: "PNDR" is
+  the GL core, "PES2" the OpenGL ES 2 profile's (`doc/SPEC_ES2.md` §8,
+  which also has the rule for a new tag). The level counts what that
+  variant draws with, and each variant counts from 1. Only the variant's
+  own driver asks for it: the driver refuses a core with another tag, and
+  the level tells it what it may send.
+- **The interface level.** The cores share what this document and
+  `doc/FRAMEWORK_INTERFACE.md` describe: the memory map, the ring and the
+  bin heap, this control block's words for the daemon, the OSD and the
+  screen (0x30 [63:33], 0x48 to 0x78, 0x2008 to 0x2018), the input ring,
+  and behind them the framework with its OSD lines, pads and video
+  outputs. The interface level says how far these go. It counts in the GL
+  core's levels, so the list at 0x10 is its list (that list's clauses on
+  drawing are the GL core's alone). The GL core's interface level is its
+  own level. A variant's is the GL level of the shared files it was built
+  with: 21 in the ES2 profile's core at its levels 1 to 4.
+
+Why two numbers: Pinedra Collection's daemon offered the OSD's "Quit to
+Pinedra Collection" from level 17 of the word at 0x14. The ES2 profile's
+core has that line in its OSD and all that it needs, and says 1 to 4
+there, so its games had a line that did nothing.
+
+| Who | Asks for | Where |
+|---|---|---|
+| a variant's driver, for what it draws | the tag and the level | `dev_open` and `dev_open_es2`, `dev_es2_level` (`driver/src/dev.h`) |
+| a driver, for the shared parts (the bin heap's layout, the display word, the 15 kHz lines) | the interface level | `dev_core_version` |
+| Pinedra Collection, its daemon and start scripts, the tools, every other program | the interface level, and never the word at 0x14 by itself | `core_interface` in Pinedra Collection's `ports/launcher/pinedrad.sh` |
+
+A program finds the interface level in this order:
+
+1. The word at 0xC0, where its [63:32] and [31:16] repeat the tag and the
+   level of 0x10: the interface level is its [15:0].
+2. Else by the tag. "PNDR": the level at 0x10. "PES2": 21, whatever its
+   level.
+3. Else 0: a tag the program does not know, on a core that does not say.
+   The program then asks that core for nothing that came with a level.
+
+Step 2's table holds the cores that do not write the word, and it gets no
+new rows: a core with a new tag writes the word from its first level, and
+every program that follows this order knows it without a change.
+
+What raises which number:
+
+- A change in the shared parts that a program can see raises the GL core's
+  level and gets its clause in the list at 0x10, as before.
+- A variant built with those files has that interface level, and raises
+  its own level with it. A tag and a level so name one interface level: the
+  word at 0xC0 that another build left in memory is never taken for this
+  core's, and a table by tag and level stays possible.
+- A change that only the variant's driver sees raises the variant's level
+  alone.
+- A level adds. A program asks for "at least N". Where a level changes
+  what an earlier one meant (14 did, for the bin heap), its clause says
+  what a program of the earlier one has to do.
+
+Built (2026-12-20): the two numbers, and step 2's table, in the daemon
+(Pinedra Collection after 0.43.1) and in the drivers' device layer, whose
+`PND_ES2_SHARED` is the 21 of the ES2 cores that do not write the word.
+That constant is never raised: a driver with a higher one would ask an
+older core for what it does not have. Planned: the word at 0xC0, which
+`cmd_proc.sv` writes beside 0x10 from a parameter that `core_top.sv` sets
+for every variant, with the GL core's level 22 and the ES2 profile's next
+one, and `dev.c` reading it as step 1 says. The daemon reads it already.
+SPEC D55.
 
 **Command ring (SPEC §7.1).** A new epoch starts a ring session: the core
 reads `CMD_BASE`, `CMD_SIZE`, `BIN_BASE` and `BIN_SIZE`, sets every

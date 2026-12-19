@@ -65,7 +65,10 @@ uint32_t dev_core_version(const pnd_dev *d);
  * heartbeat, the bin heap, the OSD's words) is that of the GL core's identity level PND_ES2_SHARED, the level of
  * the shared parts it was built with, and dev_core_version gives that on it. dev_open refuses the ES2 core as
  * before; dev_open_es2 opens it, without the copy thread, and returns NULL where there is no such core or no
- * session starts (the reason on stderr), where dev_open ends the program. Emulated: the newest level, 0xFFFF. */
+ * session starts (the reason on stderr), where dev_open ends the program. Emulated: the newest level, 0xFFFF.
+ * PND_ES2_SHARED is the interface level (doc/CORE.md §6, "Levels") of the ES2 cores that do not write theirs at
+ * 0xC0, levels 1 to 4. It is never raised: a driver with a higher one would ask an older core for what it does
+ * not have. A core with newer shared files says so in that word. */
 #define PND_ES2_TAG 0x32534550u        /* "PES2" */
 #define PND_ES2_SHARED 21u
 pnd_dev *dev_open_es2(int emulate);
