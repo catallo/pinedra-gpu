@@ -590,6 +590,31 @@ mf_direct_indices(const struct mf_batch *b, uint16_t *o)
 #define E1(k)   (((const uint8_t *)b->from)[k] - b->base)
 #define E2(k)   (((const uint16_t *)b->from)[k] - b->base)
 #define E4(k)   (((const uint32_t *)b->from)[k] - b->base)
+#ifdef __arm__
+   /* a list of triangles: its indices less the base, eight at a time; the
+    * same 16 bits as E2 and E4 give */
+   if (b->mode == PIPE_PRIM_TRIANGLES && (b->from_size == 2 || b->from_size == 4)) {
+      const unsigned n = 3 * b->tris;
+      unsigned k = 0;
+      if (b->from_size == 2) {
+         const uint16_t *f = b->from;
+         const uint16x8_t base = vdupq_n_u16(b->base);
+         for (; k + 8 <= n; k += 8, o += 8)
+            vst1q_u16(o, vsubq_u16(vld1q_u16(f + k), base));
+         for (; k < n; k++)
+            *o++ = E2(k);
+      } else {
+         const uint32_t *f = b->from;
+         const uint32x4_t base = vdupq_n_u32(b->base);
+         for (; k + 8 <= n; k += 8, o += 8)
+            vst1q_u16(o, vcombine_u16(vmovn_u32(vsubq_u32(vld1q_u32(f + k), base)),
+                                      vmovn_u32(vsubq_u32(vld1q_u32(f + k + 4), base))));
+         for (; k < n; k++)
+            *o++ = E4(k);
+      }
+      return;
+   }
+#endif
    if (b->from_size == 2) {
       TRIS(E2)
    } else if (!b->from_size) {
