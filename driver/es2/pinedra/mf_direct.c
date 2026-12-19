@@ -5,8 +5,9 @@
  * plain (points, lines, restarted strips, flat shading, user clip planes,
  * shaders with loops) returns false and goes the long way through Mesa.
  * Triangles that cross a clip plane go to Mesa's clipper, in their place
- * between the others. The results equal the draw module's in every bit, but for
- * numbers below 1.2e-38. */
+ * between the others. The results differ from the draw module's in 1/w (NEON's
+ * estimate), in the side planes (the GPU's guard band) and below 1.2e-38, so a
+ * build without NEON draws a few scenes otherwise (tests/goldens_nodirect.json). */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

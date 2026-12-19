@@ -9,8 +9,8 @@
 #    the dot product of a core of level 3, and with varyings that are 1 all over the draw. branches.tgsi adds branches
 #    that the random programs do not make.
 # 2. The scenes: scenes.c draws each scene with the driver on the C model of the core (PND_ES2_GPU=model); each
-#    picture must have its recorded SHA-256 (check_scenes.py, goldens.json). The same scenes drawn by softpipe are
-#    compared with them for information (compare.py).
+#    picture must have its recorded SHA-256 (check_scenes.py, goldens.json; without NEON, goldens_nodirect.json over
+#    it). The same scenes drawn by softpipe are compared with them for information (compare.py).
 # SHADERS=N sets the number of random programs of each kind (default 300). PND_IMAGE names another image.
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
