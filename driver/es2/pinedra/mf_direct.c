@@ -546,6 +546,8 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
          const uint16_t *e = elts;
          uint16x8_t l = vdupq_n_u16(0xFFFF), h = vdupq_n_u16(0);
          for (; i + 8 <= count; i += 8) {
+            __builtin_prefetch(e + i + 128); /* 256 bytes on: the indices are
+                                                read here first, from memory */
             const uint16x8_t v = vld1q_u16(e + i);
             l = vminq_u16(l, v);
             h = vmaxq_u16(h, v);
