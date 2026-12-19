@@ -1019,6 +1019,23 @@ mf_direct_renamed(const struct mf_batch *b, const uint16_t *t, uint16_t *o,
                continue;                                                       \
          }                                                                     \
          const unsigned m = MIN2(4, b->n - v);                                 \
+         if (v + 8 < b->n) {                                                   \
+            /* the lines read here of the group after next: the batch is past  \
+             * the L1 by now, and these loads were most of the time */          \
+            const float *t = s + 2 * b->step;                                  \
+            __builtin_prefetch(t);                                             \
+            __builtin_prefetch(t + 8);                                         \
+            if (c0 && r[0] >= 0) {                                             \
+               __builtin_prefetch(t + 16 * (r[0] + 1));                        \
+               if (c0 > 2)                                                     \
+                  __builtin_prefetch(t + 16 * (r[0] + 1) + 8);                 \
+            }                                                                  \
+            if (c1 && r[1] >= 0) {                                             \
+               __builtin_prefetch(t + 16 * (r[1] + 1));                        \
+               if (c1 > 2)                                                     \
+                  __builtin_prefetch(t + 16 * (r[1] + 1) + 8);                 \
+            }                                                                  \
+         }                                                                     \
          p0 = vld1q_f32(s);                                                    \
          p1 = vld1q_f32(s + 4);                                                \
          p2 = vld1q_f32(s + 8);                                                \
