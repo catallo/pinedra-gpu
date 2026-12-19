@@ -58,10 +58,12 @@ struct mf_vs_code {
    size_t size;
    unsigned nin, nout, cbytes;
    uint32_t reads;
-   uint8_t outmask[MAX_OUT];
+   uint8_t outmask[MAX_OUT],
+      defined[MAX_OUT]; /* the components the code stores, written or 0 */
 };
 
 struct gen {
+   uint8_t defined[MAX_OUT];
    uint32_t *c;
    unsigned n;
    const char *bad;
@@ -1035,17 +1037,25 @@ mf_vs_compile(const struct tgsi_token *tokens,
    for (int q = 0; q < 16; q++)
       if (g->r[q].key >> 12 == OUT)
          evict(g, q);
-   /* components that the shader does not write are 0, as they were in
-    * mem->out; the lean one leaves the outputs it does not write at all to
-    * the whole one */
+   /* components that the shader does not write are 0: in mem->out they stay
+    * as they were made, and the readers of a batch take them as 0 by
+    * mf_vs_written(), so only the position's are stored, which the position
+    * work reads whole. Stored at every group, they cost 0.2 to 0.4 ms a frame
+    * in Celeste's menus. The lean one leaves the outputs it does not write at
+    * all to the whole one, and stores as before */
    int z = -1;
-   for (unsigned o = 0; o < info->num_outputs && o < MAX_OUT && !g->bad; o++)
-      for (int c = 0; c < 4; c++)
-         if (!(g->outmask[o] >> c & 1) && (!dead || g->outmask[o])) {
-            if (z < 0)
-               z = zero(g);
-            st(g, z, 7, (o * 4 + c) * 16);
-         }
+   for (unsigned o = 0; o < info->num_outputs && o < MAX_OUT && !g->bad; o++) {
+      const bool keep =
+         dead || info->output_semantic_name[o] == TGSI_SEMANTIC_POSITION;
+      g->defined[o] = keep ? 0xF : g->outmask[o];
+      if (keep)
+         for (int c = 0; c < 4; c++)
+            if (!(g->outmask[o] >> c & 1) && (!dead || g->outmask[o])) {
+               if (z < 0)
+                  z = zero(g);
+               st(g, z, 7, (o * 4 + c) * 16);
+            }
+   }
    put(g, 0xECBD8B10);
    put(g, 0xE8BD81F0); /* vpop {d8-d15}; pop {r4-r8, pc} */
    if (!g->bad) {
@@ -1069,6 +1079,7 @@ mf_vs_compile(const struct tgsi_token *tokens,
    v->nout = info->num_outputs;
    v->cbytes = g->cbytes;
    memcpy(v->outmask, g->outmask, sizeof v->outmask);
+   memcpy(v->defined, g->defined, sizeof v->defined);
    *why = g->bad;
    if (g->bad) {
       os_free_aligned(v->mem);
@@ -1136,6 +1147,11 @@ mf_vs_run(struct mf_vs_code *v, const float (*input)[4], float (*output)[4],
       input = (const void *)((const char *)input + 4 * is);
       output = (void *)((char *)output + 4 * os);
    }
+}
+unsigned
+mf_vs_written(const struct mf_vs *v, unsigned output)
+{
+   return v->code && output < MAX_OUT ? v->code->defined[output] : 0xF;
 }
 static unsigned
 mf_vs_mask(const struct mf_vs_code *v, unsigned slot)
@@ -1205,6 +1221,11 @@ static unsigned
 mf_vs_mask(const struct mf_vs_code *v, unsigned s)
 {
    return 0;
+}
+unsigned
+mf_vs_written(const struct mf_vs *v, unsigned output)
+{
+   return 0xF; /* the interpreter stores every component */
 }
 /* not ARM: the interpreter, so that mf_direct.c can be tested on other machines
  */

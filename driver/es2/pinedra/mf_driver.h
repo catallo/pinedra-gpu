@@ -165,6 +165,10 @@ struct mf_vs {
 }; /* lean: gives the position only. NULL if that saves little */
 bool mf_vs_ready(struct mf_vs *, unsigned const_bytes);
 float *mf_vs_places(struct mf_vs *, bool lean); /* where the inputs go */
+unsigned mf_vs_written(const struct mf_vs *,
+                       unsigned output); /* the components the whole shader
+                                            stores at mf_vs_four(): the others
+                                            are 0 */
 void mf_vs_four(struct mf_vs *, bool lean, const float *constants,
                 unsigned bytes, float *out); /* out: each output as
                                                 [component][vertex] */
@@ -205,6 +209,7 @@ struct mf_batch {
    unsigned tri_room, soa_room, mask_room, elts_room, map_room,
       turn; /* mask: the clip planes a vertex is beyond */
    unsigned n, tris, nout, pos, step, mode, from_size, base;
+   uint8_t written[PIPE_MAX_SHADER_OUTPUTS]; /* mf_vs_written(), each output */
    const void *from;
    bool clipped;
    int edge[4]; /* the viewport's pixels: from x, y, up to x, y without those */
