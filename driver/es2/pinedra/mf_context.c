@@ -2174,11 +2174,37 @@ invalidate(struct pipe_context *p, struct pipe_resource *t)
    } else
       r->blank = true;
 }
+/* two surfaces of one level and the same layers of a texture, in one format,
+   are the same target: the frame that draws there goes on (the overlay's at the
+   swap, mf_overlay.c, names the window anew) */
+static bool
+same_surface(const struct pipe_surface *a, const struct pipe_surface *b)
+{
+   return a == b ||
+          (a && b && a->texture == b->texture && a->format == b->format &&
+           a->nr_samples == b->nr_samples &&
+           a->u.tex.level == b->u.tex.level &&
+           a->u.tex.first_layer == b->u.tex.first_layer &&
+           a->u.tex.last_layer == b->u.tex.last_layer);
+}
+static bool
+same_fb(const struct pipe_framebuffer_state *a,
+        const struct pipe_framebuffer_state *b)
+{
+   if (a->width != b->width || a->height != b->height ||
+       a->samples != b->samples || a->layers != b->layers ||
+       a->nr_cbufs != b->nr_cbufs || !same_surface(a->zsbuf, b->zsbuf))
+      return false;
+   for (unsigned i = 0; i < a->nr_cbufs; i++)
+      if (!same_surface(a->cbufs[i], b->cbufs[i]))
+         return false;
+   return true;
+}
 static void
 set_fb(struct pipe_context *p, const struct pipe_framebuffer_state *f)
 {
    struct mf_context *c = mf_context(p);
-   if (util_framebuffer_state_equal(&c->fb, f))
+   if (same_fb(&c->fb, f))
       return;
    mf_flush(c);
    util_copy_framebuffer_state(&c->fb, f);
@@ -2343,6 +2369,7 @@ static void
 destroy(struct pipe_context *p)
 {
    struct mf_context *c = mf_context(p);
+   mf_overlay_free(c);
    mf_flush(c);
    if (c->blitter)
       util_blitter_destroy(c->blitter);

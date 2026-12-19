@@ -74,6 +74,9 @@ struct mf_screen {
    bool half, wide, portrait; /* PND_240P, PND_WIDE, PND_PORTRAIT: mf_frame() */
    uint64_t seq, runs, ns, shown, last_show;
    bool threaded;
+   int thread_tid;    /* PND_ES2_THREAD: the driver's thread (its CPU time: mf_overlay.c) */
+   uint64_t waited_ns; /* the program's thread waiting for the GPU, the screen or
+                          the driver's thread: the overlay's late frames */
    struct slab_parent_pool transfers;
    struct util_idalloc_mt
       buffer_ids; /* PND_ES2_THREAD: Mesa's threaded context in front of ours */
@@ -238,6 +241,7 @@ struct mf_context {
    struct draw_context *draw;
    struct vbuf_render render;
    struct blitter_context *blitter;
+   struct mf_overlay *overlay; /* mf_overlay.c, while it shows */
    /* state */
    struct mf_fs *fs;
    struct mf_vs *vs;
@@ -498,4 +502,9 @@ bool mf_thread_later(
       struct mf_screen *, struct mf_context *,
       struct pipe_resource *)); /* false: not threaded, call it yourself */
 void mf_frames_free(struct mf_frames *);
+struct mf_context *mf_unwrap(struct pipe_context *); /* ours behind a context
+                                                        from mf_thread() */
+/* mf_overlay.c */
+void mf_overlay_init(struct pipe_screen *);
+void mf_overlay_free(struct mf_context *);
 #endif

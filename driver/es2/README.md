@@ -8,8 +8,8 @@ the GL core's; each program's start script chooses its library by the path it se
 
 | Path | What it holds |
 |---|---|
-| `pinedra/` | The Gallium driver, in Mesa's style. `mf_screen.c` the screen and its capabilities, `mf_context.c` the state and the frames, `mf_compile.c` the fragment-program compiler, `mf_vs.c` the vertex shaders on the CPU, `mf_direct.c` the triangles' fast path, `mf_resource.c` textures and buffers, `mf_thread.c` the driver thread, `mf_hw.c` the core through `dev.c` |
-| `hook.py` | Adds the driver to Mesa's tree, and the changes it needs in Mesa itself: array indices without integers, a pbuffer as the screen, faster vertex fetching, the draw module's guard band with GL's depth range |
+| `pinedra/` | The Gallium driver, in Mesa's style. `mf_screen.c` the screen and its capabilities, `mf_context.c` the state and the frames, `mf_compile.c` the fragment-program compiler, `mf_vs.c` the vertex shaders on the CPU, `mf_direct.c` the triangles' fast path, `mf_resource.c` textures and buffers, `mf_thread.c` the driver thread, `mf_overlay.c` the performance overlay (the GL driver's `hud_core.c`), `mf_hw.c` the core through `dev.c` |
+| `hook.py` | Adds the driver to Mesa's tree, and the changes it needs in Mesa itself: array indices without integers, a pbuffer as the screen (with the overlay at its swap), faster vertex fetching, the draw module's guard band with GL's depth range |
 | `build.sh` | Downloads Mesa 21.3.9 (checked against its SHA-256) and builds it with the driver in the `pinedra-arm` image, for the MiSTer and for the PC |
 | `tests/` | The checks on the PC build: `run.sh`, the compiler against the model (`test_compiler.py`, `shaders.py`, `tgsi.py`, `mf_compile_test.c`) and the scenes (`scenes.c`, `compare.py`), the scaler (`scaler.c`), depth and stencil loaded and kept (`depth.c`), the alpha of RGB textures (`alpha.c`) |
 
@@ -54,6 +54,7 @@ results.
 
 | Variable | Meaning |
 |---|---|
+| `PND_HUD=1`, `5` | Pinedra's performance overlay at the top right, as the GL driver's (`driver/src/hud_core.c`): frames a second, the frame's time, the CPU's, the driver thread's (`DRV`, with `PND_ES2_THREAD=1`) and the GPU's time a frame, a graph of the last frames; `5` with Linux's figures (each CPU's load, the clock, the memory). Without it, Pinedra Collection's Performance overlay for its games (`all.cfg`'s `overlay=`); Alt + Print Screen steps it through compact, detailed and off. Drawn at `eglSwapBuffers` into the program's frame (`mf_overlay.c`); no notices (`2`) |
 | `PND_ES2_THREAD=1` | The driver in a thread of its own on the second CPU, for games with many vertices. `PND_ES2_THREAD_CPU`, `PND_ES2_THREAD_NICE`: its CPU and priority (1, -10) |
 | `PND_ES2_VSYNC=0` | Do not wait for the screen's refresh |
 | `PND_ES2_SCALER=1` | Leave enlarging to the core's scaler: a window's picture that is one whole texture, drawn before by the program, enlarged by a whole number with the nearest pixel, is not drawn; the screen shows the texture. Saves 3.4 ms at 640 x 360. The picture is the same while MiSTer's video filter is off (nearest pixels) and the window has the screen's ratio as before; with a filter, or on the analog output, the size changes between such pictures and drawn ones. `2` also says why a picture does not qualify. Off by default |
