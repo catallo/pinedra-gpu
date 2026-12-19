@@ -8,10 +8,11 @@ mkdir -p $E
 # the release, unpacked once and patched by hook.py (it changes each file only once)
 if [ ! -f $S/.unpacked ]; then rm -rf $S; tar xf /w/$MESA.tar.xz -C $E; touch $S/.unpacked; fi
 python3 -B /repo/driver/es2/hook.py $S
-# the driver, the device layer and the C model: copied where they changed, so that ninja rebuilds only those
+# the driver, the device layer, the overlay (hud_core.c) and the C model: copied where they changed, so that ninja rebuilds only those
 python3 -B /repo/model/es2_c/gen_tables.py $E/tables.h.new
 mkdir -p $D
-for f in /repo/driver/es2/pinedra/* /repo/driver/src/dev.c /repo/driver/src/dev.h /repo/driver/include/pinedra_area.h /repo/model/es2_c/pnd_es2.c \
+for f in /repo/driver/es2/pinedra/* /repo/driver/src/dev.c /repo/driver/src/dev.h /repo/driver/src/hud_core.c \
+         /repo/driver/src/hud_core.h /repo/driver/src/hud_font.h /repo/driver/include/pinedra_area.h /repo/model/es2_c/pnd_es2.c \
          /repo/model/es2_c/pnd_es2.h $E/tables.h.new; do
     n=${f##*/}; n=${n%.new}; cmp -s $f $D/$n || cp $f $D/$n
 done
@@ -80,6 +81,8 @@ if [ $WHAT != arm ]; then
     gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/depth.c -o $O/depth \
         -L$O/lib -lEGL -lGLESv2 -lm
     gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/alpha.c -o $O/alpha \
+        -L$O/lib -lEGL -lGLESv2 -lm
+    gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/overlay.c -o $O/overlay \
         -L$O/lib -lEGL -lGLESv2 -lm
     gcc -O2 -DHAVE_PTHREAD -DHAVE_STRUCT_TIMESPEC -D_GNU_SOURCE -DHAVE_ENDIAN_H -DUTIL_ARCH_LITTLE_ENDIAN=1 \
         -DUTIL_ARCH_BIG_ENDIAN=0 -I$D -I$S/include -I$S/src -I$S/src/gallium/include -I$S/src/gallium/auxiliary \

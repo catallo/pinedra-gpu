@@ -11,6 +11,9 @@
 # 2. The scenes: scenes.c draws each scene with the driver on the C model of the core (PND_ES2_GPU=model); each
 #    picture must have its recorded SHA-256 (check_scenes.py, goldens.json; without NEON, goldens_nodirect.json over
 #    it). The same scenes drawn by softpipe are compared with them for information (compare.py).
+# 3. The pictures left to the scaler, depth and stencil loaded and kept, the alpha of RGB textures, and Pinedra's
+#    performance overlay at the swap (overlay.c, check_overlay.py): the program's next frame as without it, the panel
+#    at the top right and nothing else changed, its draws in the program's frame.
 # SHADERS=N sets the number of random programs of each kind (default 300). PND_IMAGE names another image.
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -62,6 +65,20 @@ while read -r w c a; do
     n=$((n + 1)); [ "$a" = 255 ] || { echo "$c: alpha $a, expected 255"; bad=1; }
 done < <(GALLIUM_DRIVER=pinedra PND_ES2_GPU=model $H/alpha 2> /dev/null | grep "^case ")
 [ $n = 7 ] || { echo "the alpha cases gave $n results, not 7"; bad=1; }
+echo "== The performance overlay at the swap (PND_HUD=1 and 5, PND_ES2_THREAD=1)"
+O=/w/es2/overlay; rm -rf $O; mkdir -p $O/off $O/on $O/det $O/thr
+export GALLIUM_DRIVER=pinedra PND_ES2_GPU=model
+$H/overlay $O/off || bad=1
+PND_HUD=1 $H/overlay $O/on || bad=1
+PND_HUD=5 $H/overlay $O/det || bad=1
+PND_HUD=1 PND_ES2_THREAD=1 $H/overlay $O/thr || bad=1
+python3 -B $T/check_overlay.py $O/off $O/on $O/det || bad=1
+python3 -B $T/check_overlay.py $O/off $O/thr || bad=1
+# its draws join the frame the program drew: the core gets as many frames as without it
+a=$(PND_ES2_TRACE=1 $H/overlay - 6 2>&1 | grep -c "^pinedra pass" || true)
+b=$(PND_HUD=1 PND_ES2_TRACE=1 $H/overlay - 6 2>&1 | grep -c "^pinedra pass" || true)
+[ "$a" = 6 ] && [ "$b" = 6 ] || { echo "frames for the core: $a without the overlay, $b with it, expected 6"; bad=1; }
+unset GALLIUM_DRIVER PND_ES2_GPU
 echo "== For information: the same scenes against softpipe, whose rules differ in places (lines, 16-bit targets)"
 python3 -B $T/compare.py /w/es2/scenes/pinedra /w/es2/scenes/softpipe 99 || true
 exit $bad

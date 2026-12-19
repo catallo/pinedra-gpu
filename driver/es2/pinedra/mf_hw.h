@@ -36,4 +36,6 @@ void mf_hw_status(struct mf_hw *, uint32_t *frames,
                                         cycles of the last one, at 100 MHz */
 bool
 mf_hw_overflow(struct mf_hw *); /* the bin heap was too small since the start */
+struct pnd_dev *mf_hw_dev(struct mf_hw *); /* the device layer's (dev.h): the
+                                              overlay reads the core with it */
 #endif

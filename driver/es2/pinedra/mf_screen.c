@@ -57,10 +57,13 @@ mf_wait(struct mf_screen *s, uint32_t number)
 {
    if (done(s, number))
       return;
-   const uint64_t t = s->stats ? os_time_get_nano() : 0;
+   const uint64_t t = os_time_get_nano();
    mf_hw_wait(s->hw, number);
+   const uint64_t d = os_time_get_nano() - t;
    if (s->stats)
-      s->ns += os_time_get_nano() - t;
+      s->ns += d;
+   if (!s->threaded) /* else the driver's thread waits, not the program's */
+      __atomic_fetch_add(&s->waited_ns, d, __ATOMIC_RELAXED);
 }
 
 /* Memory that is freed stays as it is until the GPU is done with everything it
@@ -466,8 +469,13 @@ screen(struct mf_screen *s, struct mf_resource *t, uint32_t sent)
    const uint32_t before = s->picture;
    s->picture = sent ? sent : mf_run(s, w, 5);
    mf_wait(s, before);
-   if (s->vsync)
+   if (s->vsync) {
+      const uint64_t t = os_time_get_nano();
       mf_hw_vsync(s->hw);
+      if (!s->threaded)
+         __atomic_fetch_add(&s->waited_ns, os_time_get_nano() - t,
+                            __ATOMIC_RELAXED);
+   }
    mf_hw_shown(s->hw, width, height,
                stride); /* the GPU is at most one picture behind */
    if (!s->overflow && mf_hw_overflow(s->hw)) {
@@ -778,5 +786,6 @@ mf_create_screen(struct sw_winsys *w)
    b->fence_finish = fence_finish;
    b->get_timestamp = timestamp;
    mf_init_screen_resources(b);
+   mf_overlay_init(b);
    return b;
 }
