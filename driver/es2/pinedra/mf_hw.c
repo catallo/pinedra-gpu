@@ -106,6 +106,11 @@ mf_hw_overflow(struct mf_hw *h)
 {
    return dev_bin_overflow(h->d);
 }
+struct pnd_dev *
+mf_hw_dev(struct mf_hw *h)
+{
+   return h->d;
+}
 
 struct mf_hw *
 mf_hw_open(struct mf_hw_info *i, const char **why)

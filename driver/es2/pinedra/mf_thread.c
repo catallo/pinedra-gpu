@@ -12,6 +12,7 @@
 #include <unistd.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
+#include "util/os_time.h"
 #include "mf_driver.h"
 
 enum {
@@ -28,7 +29,8 @@ struct mf_frames {
 static void
 start(void *data) /* the thread's first work */
 {
-   const struct mf_screen *s = data;
+   struct mf_screen *s = data;
+   __atomic_store_n(&s->thread_tid, (int)syscall(SYS_gettid), __ATOMIC_RELAXED);
    if (!s->hw)
       return; /* on a PC there is no reason to choose */
    const int cpu = debug_get_num_option("PND_ES2_THREAD_CPU", 1),
@@ -143,10 +145,20 @@ mf_thread_later(struct pipe_context *p, struct pipe_resource *r,
    flush(p, NULL, 0);
    mtx_lock(&q->lock);
    q->asked++;
-   while (q->asked - q->shown > AHEAD)
-      cnd_wait(&q->change, &q->lock);
+   if (q->asked - q->shown > AHEAD) {
+      const uint64_t t = os_time_get_nano();
+      while (q->asked - q->shown > AHEAD)
+         cnd_wait(&q->change, &q->lock);
+      __atomic_fetch_add(&c->screen->waited_ns, os_time_get_nano() - t,
+                         __ATOMIC_RELAXED);
+   }
    mtx_unlock(&q->lock);
    return true;
+}
+struct mf_context *
+mf_unwrap(struct pipe_context *p)
+{
+   return mf_context(p->flush == flush ? threaded_context(p)->pipe : p);
 }
 void
 mf_frames_free(struct mf_frames *q)

@@ -114,6 +114,7 @@ def change(f, a, b):
 # A MiSTer has no window system. There a pbuffer of the platforms surfaceless and device is the screen: eglSwapBuffers,
 # which does nothing for pbuffers, gives it to the driver. flush_frontbuffer gets a box then, and none after a glFlush.
 # The driver tells a finished picture from one in the making by that.
+# Before the frame is flushed, a screen's pnd_overlay (Pinedra's performance overlay, below) draws over it.
 change(
     "src/egl/main/eglapi.c",
     "   if (surf->Type != EGL_WINDOW_BIT)\n      RETURN_EGL_EVAL(disp, EGL_TRUE);\n\n   /* From the EGL 1.5 spec:\n    *\n    *    If eglSwapBuffers is called",
@@ -136,7 +137,39 @@ for p in "surfaceless", "device":
 change(
     "src/gallium/frontends/dri/drisw.c",
     "   ptex = drawable->textures[ST_ATTACHMENT_BACK_LEFT];\n\n   if (ptex) {\n      if (ctx->pp)\n",
-    "   ptex = drawable->textures[ST_ATTACHMENT_BACK_LEFT];\n\n   if (!ptex && drawable->textures[ST_ATTACHMENT_FRONT_LEFT]) {       /* a pbuffer as the screen */\n      struct pipe_box all;\n      u_box_2d(0, 0, dPriv->w, dPriv->h, &all);\n      ctx->st->flush(ctx->st, ST_FLUSH_FRONT, NULL, NULL, NULL);\n      drisw_present_texture(ctx->st->pipe, dPriv, drawable->textures[ST_ATTACHMENT_FRONT_LEFT], &all);\n      return;\n   }\n\n   if (ptex) {\n      if (ctx->pp)\n",
+    "   ptex = drawable->textures[ST_ATTACHMENT_BACK_LEFT];\n\n   if (!ptex && drawable->textures[ST_ATTACHMENT_FRONT_LEFT]) {       /* a pbuffer as the screen */\n      struct pipe_box all;\n      u_box_2d(0, 0, dPriv->w, dPriv->h, &all);\n"
+    "      if (ctx->st->pipe->screen->pnd_overlay)\n"
+    "         ctx->st->pipe->screen->pnd_overlay(ctx->st->pipe->screen, ctx->st, ctx->st->cso_context,\n"
+    "                                            drawable->textures[ST_ATTACHMENT_FRONT_LEFT],\n"
+    "                                            drawable->textures[ST_ATTACHMENT_DEPTH_STENCIL]);\n"
+    "      ctx->st->flush(ctx->st, ST_FLUSH_FRONT, NULL, NULL, NULL);\n      drisw_present_texture(ctx->st->pipe, dPriv, drawable->textures[ST_ATTACHMENT_FRONT_LEFT], &all);\n      return;\n   }\n\n   if (ptex) {\n      if (ctx->pp)\n",
+)
+
+# Pinedra's performance overlay (mf_overlay.c) over the picture at eglSwapBuffers, as Mesa's own HUD is drawn for a
+# window: a screen's pnd_overlay, which the driver sets, gets the frontend's cso context (the state it sets is saved and
+# put back through it) and the pbuffer's colour and depth before the frame is flushed (the pbuffer's swap, above).
+change(
+    "src/gallium/include/pipe/p_screen.h",
+    "struct pipe_screen {\n",
+    "struct st_context_iface;\nstruct cso_context;\n\nstruct pipe_screen {\n"
+    "   /** Pinedra's overlay at eglSwapBuffers, before the frame is flushed; NULL for other drivers */\n"
+    "   void (*pnd_overlay)(struct pipe_screen *, struct st_context_iface *, struct cso_context *,\n"
+    "                       struct pipe_resource *color, struct pipe_resource *depth);\n\n",
+)
+
+# On a PC the pbuffer of the platforms surfaceless and device has no loader that takes the picture (putImage, putImage2
+# are NULL), and a swap there ended the program; it now goes on (the checks swap: tests/overlay.c).
+change(
+    "src/gallium/frontends/dri/drisw.c",
+    "   loader->putImage(dPriv, __DRI_SWRAST_IMAGE_OP_SWAP,",
+    "   if (loader->putImage) /* none for a pbuffer of surfaceless and device: nowhere to go */\n"
+    "   loader->putImage(dPriv, __DRI_SWRAST_IMAGE_OP_SWAP,",
+)
+change(
+    "src/gallium/frontends/dri/drisw.c",
+    "   loader->putImage2(dPriv, __DRI_SWRAST_IMAGE_OP_SWAP,",
+    "   if (loader->putImage2)\n"
+    "   loader->putImage2(dPriv, __DRI_SWRAST_IMAGE_OP_SWAP,",
 )
 
 # OpenGL 2.1 wants occlusion queries and sRGB textures. The GPU does not count pixels: GL then reports 0 bits, and ES
