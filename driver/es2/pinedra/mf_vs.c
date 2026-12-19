@@ -451,6 +451,93 @@ commit_all(struct gen *g, const struct tgsi_full_instruction *i,
          commit(g, &i->Dst[0], i->Instruction.Saturate, c, t[c]);
 }
 
+/* Dot products one after another that do not read each other's results (the
+ * rows of a matrix times a vector): their multiplications interleaved, so each
+ * vmla does not wait for the one before it. Each sum is the same operations in
+ * the same order as alone */
+static void instruction(struct gen *, const struct tgsi_full_instruction *);
+static bool
+dots(const struct tgsi_full_instruction *i)
+{
+   const unsigned o = i->Instruction.Opcode;
+   return (o == TGSI_OPCODE_DP2 || o == TGSI_OPCODE_DP3 ||
+           o == TGSI_OPCODE_DP4) &&
+          i->Instruction.NumDstRegs == 1 && !i->Dst[0].Register.Indirect &&
+          (i->Dst[0].Register.File == TGSI_FILE_TEMPORARY ||
+           i->Dst[0].Register.File == TGSI_FILE_OUTPUT);
+}
+static bool
+apart(const struct tgsi_full_instruction *run, int n,
+      const struct tgsi_full_instruction *i)
+{
+   for (int j = 0; j < n; j++) {
+      const struct tgsi_dst_register *d = &run[j].Dst[0].Register;
+      if (d->File == i->Dst[0].Register.File &&
+          d->Index == i->Dst[0].Register.Index)
+         return false;
+      for (int k = 0; k < 2; k++) {
+         const struct tgsi_src_register *r = &i->Src[k].Register;
+         if (r->File == d->File && (r->Index == d->Index || r->Indirect))
+            return false;
+      }
+   }
+   return true;
+}
+static int
+take_high(struct gen *g)
+{
+   for (int q = 15; q >= 8; q--)
+      if (!g->r[q].lock && g->r[q].key < 0) {
+         g->r[q].lock = 1;
+         g->r[q].age = ++g->tick;
+         return q;
+      }
+   return take(g);
+}
+static void
+dot_run(struct gen *g, const struct tgsi_full_instruction *run, int nrun,
+        int ip)
+{
+   if (nrun == 1) {
+      const int at = g->ip;
+      g->ip = ip;
+      instruction(g, run);
+      g->ip = at;
+      return;
+   }
+   const unsigned o = run[0].Instruction.Opcode;
+   const int n = o == TGSI_OPCODE_DP2 ? 2 : o == TGSI_OPCODE_DP3 ? 3 : 4,
+             at = g->ip;
+   int t[4];
+   g->ip = ip;
+   for (int j = 0; j < nrun; j++)
+      t[j] = take_high(g);
+   for (int c = 0; c < n; c++)
+      for (int j = 0; j < nrun; j++) {
+         const struct tgsi_full_instruction *i = &run[j];
+         int m, x = row(g, &i->Src[1], c, &m), y = 1, a, b;
+         if (x < 0)
+            x = row(g, &i->Src[y = 0], c, &m);
+         if (x >= 0) {
+            a = src(g, &i->Src[!y], c);
+            by(g, c ? VMLAS : VMULS, t[j], a, m);
+            drop(g, a);
+            drop(g, x);
+            continue;
+         }
+         a = src(g, &i->Src[0], c);
+         b = src(g, &i->Src[1], c);
+         op3(g, c ? VMLA : VMUL, t[j], a, b);
+         drop(g, a);
+         drop(g, b);
+      }
+   for (int j = 0; j < nrun; j++) {
+      g->ip = ip + j;
+      commit_all(g, &run[j], t[j]);
+   }
+   g->ip = at;
+}
+
 static void
 f_rcp(struct call *s)
 {
@@ -898,8 +985,30 @@ mf_vs_compile(const struct tgsi_token *tokens,
                                           r6, [r4, #]. r8 only keeps the stack
                                           aligned to 8 for the calls */
    tgsi_parse_init(&p, tokens);
+   struct tgsi_full_instruction run[4];
+   int nrun = 0, run_ip = 0;
    while (!tgsi_parse_end_of_tokens(&p) && !g->bad) {
       tgsi_parse_token(&p);
+      if (p.FullToken.Token.Type == TGSI_TOKEN_TYPE_INSTRUCTION &&
+          !(dead && dead[g->ip]) && dots(&p.FullToken.FullInstruction)) {
+         const struct tgsi_full_instruction *i = &p.FullToken.FullInstruction;
+         if (nrun && (nrun == 4 ||
+                      i->Instruction.Opcode != run[0].Instruction.Opcode ||
+                      !apart(run, nrun, i))) {
+            dot_run(g, run, nrun, run_ip);
+            nrun = 0;
+         }
+         if (!nrun)
+            run_ip = g->ip;
+         run[nrun++] = *i;
+         g->ip++;
+         continue;
+      }
+      if (nrun && !(p.FullToken.Token.Type == TGSI_TOKEN_TYPE_INSTRUCTION &&
+                    dead && dead[g->ip])) {
+         dot_run(g, run, nrun, run_ip);
+         nrun = 0;
+      }
       switch (p.FullToken.Token.Type) {
       case TGSI_TOKEN_TYPE_IMMEDIATE:
          if (ni == MAX_IMM) {
@@ -920,6 +1029,8 @@ mf_vs_compile(const struct tgsi_token *tokens,
          break;
       }
    }
+   if (nrun && !g->bad)
+      dot_run(g, run, nrun, run_ip);
    tgsi_parse_free(&p);
    for (int q = 0; q < 16; q++)
       if (g->r[q].key >> 12 == OUT)
