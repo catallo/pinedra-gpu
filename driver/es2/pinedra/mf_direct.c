@@ -722,7 +722,20 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
                     mbits)}};
       vst1q_s32((int32_t *)o, xy.val[0]);
       vst1q_s32((int32_t *)o + 4, xy.val[1]);
+#ifdef __arm__
+      {
+         /* in two fixed registers: GCC 10 puts a pair it is given for
+          * vst2q_s32() on the stack, stores and loads it back */
+         register int32x4_t xa __asm__("q8") = xy.val[0];
+         register int32x4_t xb __asm__("q9") = xy.val[1];
+         __asm__ volatile("vst2.32 {d16-d19}, [%[d]]"
+                          :
+                          : [d] "r"(b->xy[v]), "w"(xa), "w"(xb)
+                          : "memory");
+      }
+#else
       vst2q_s32(b->xy[v], xy);
+#endif
       vst1q_f32(o + 12, i);
       int32_t *oz = (int32_t *)o + 8;
 #ifdef __arm__
