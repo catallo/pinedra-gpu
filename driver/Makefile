@@ -6,8 +6,8 @@
 #
 # -ffp-contract=off: no fused multiply-adds, the arithmetic of the Python model.
 
-SRC := src/dev.c src/gl_state.c src/gl_draw.c src/gl_order.c src/gl_tex.c src/gl_fast.c src/gl_query.c src/gl_list.c src/thread.c src/entry.c src/gl_entry.c src/procs.c src/shadow.c src/buffer.c src/front.c src/hud.c src/prof.c src/gl_pixel.c
-HDR := src/dev.h src/gl_int.h src/gl_rename.h src/thread.h src/prof.h include/pinedra_gl.h
+SRC := src/dev.c src/gl_state.c src/gl_draw.c src/gl_order.c src/gl_tex.c src/gl_fast.c src/gl_query.c src/gl_list.c src/thread.c src/entry.c src/gl_entry.c src/procs.c src/shadow.c src/buffer.c src/front.c src/hud.c src/hud_core.c src/prof.c src/gl_pixel.c
+HDR := src/dev.h src/hud_core.h src/hud_font.h src/gl_int.h src/gl_rename.h src/thread.h src/prof.h include/pinedra_gl.h
 CFLAGS_COMMON := -std=gnu11 -O2 -Wall -Wextra -Wno-unused-parameter -ffp-contract=off -fno-fast-math \
                  -DPND_VERSION='"$(shell cat $(dir $(lastword $(MAKEFILE_LIST)))VERSION)"'
 
