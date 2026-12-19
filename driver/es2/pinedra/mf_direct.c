@@ -587,19 +587,19 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
       int32_t *oz = (int32_t *)o + 8;
 #ifdef __arm__
       /* z in 24 bits: 0 up to 0, 0xFFFFFF from 1 on (and 0 for not a number),
-       * else z * 16777215 to the nearest, in double as the draw module's. All
-       * four computed and chosen in NEON, without branches */
-      const int32x4_t q = vbslq_s32(vcltq_f32(wz, vdupq_n_f32(1)),
-                                    mf_roundd4(wz, 16777215),
-                                    vdupq_n_s32(0xFFFFFF));
+       * else z * 16777215 + 0.5 in float, truncated. All four in NEON: no trip
+       * to VFP, whose every switch with NEON costs the A9 about 16 cycles */
+      const int32x4_t q = vbslq_s32(
+         vcltq_f32(wz, vdupq_n_f32(1)),
+         vreinterpretq_s32_u32(vcvtq_u32_f32(
+            vaddq_f32(vmulq_f32(wz, vdupq_n_f32(16777215)), vdupq_n_f32(.5f)))),
+         vdupq_n_s32(0xFFFFFF));
       vst1q_s32(oz, vandq_s32(q, vreinterpretq_s32_u32(vcgtq_f32(wz, zero))));
 #else
       float t[4];
       vst1q_f32(t, wz);
       for (int l = 0; l < 4; l++)
-         oz[l] = t[l] > 0
-                    ? t[l] < 1 ? mf_roundd((double)t[l] * 16777215) : 0xFFFFFF
-                    : 0;
+         oz[l] = mf_depth24(t[l]);
 #endif
    }
    b->clipped = any != 0;

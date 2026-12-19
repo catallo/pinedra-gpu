@@ -17,6 +17,25 @@
 #include "util/vma.h"
 #include "mf_compile.h"
 #include "mf_hw.h"
+#include <float.h>
+
+/* a depth in 24 bits: 0 up to 0 (and for not a number or a denormal, which
+ * NEON flushes to 0), 0xFFFFFF from 1 on, else z * 16777215 + 0.5 in float,
+ * each step rounded, truncated. mf_direct_shade() computes the same in NEON */
+static inline int32_t
+mf_depth24(float z)
+{
+   if (!(z >= FLT_MIN))
+      return 0;
+   if (!(z < 1))
+      return 0xFFFFFF;
+#ifdef __arm__
+   const float m = z * 16777215.0f; /* VFPv3: no fused multiply-add */
+#else
+   volatile float m = z * 16777215.0f;
+#endif
+   return (int32_t)(uint32_t)(m + .5f);
+}
 
 enum {
    MF_UNITS = 8,

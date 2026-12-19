@@ -1156,8 +1156,7 @@ vertex(uint8_t *o, const float *f, const struct mf_prog *p)
    float *q = t.f + 4;
    t.i[0] = fix(f[0]);
    t.i[1] = fix(f[1]);
-   t.i[2] =
-      f[2] > 0 ? f[2] < 1 ? mf_roundd((double)f[2] * 16777215) : 0xFFFFFF : 0;
+   t.i[2] = mf_depth24(f[2]);
    t.f[3] = f[3];
    for (unsigned k = 0; k < p->varyings; k++) {
       const unsigned n = p->var[k].comps;
