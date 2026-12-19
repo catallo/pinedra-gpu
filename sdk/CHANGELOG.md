@@ -25,6 +25,17 @@ documentation or examples too, so a number always names one SDK. The core has it
 listed in each release's `VERSIONS` (a new core comes with a new driver version). The driver is
 still at 0.5: version 1.0.0 is the one that freezes `pinedra.h`.
 
+## 0.5.83 (2026-12-19)
+
+The start animation can be turned. The core is 1.6.3, as in 0.5.82.
+
+- A program that draws its picture turned, for a monitor that stands on its side, got Pinedra's start
+  animation lying on its side. `PND_SPLASH_TURN=90` in its start script plays the animation turned a
+  quarter clockwise (the picture's top at the screen's right edge), `270` the other way, `180` upside down
+  (`docs/06-environment.md`). The animation is laid out anew for the turned screen, not just rotated: the
+  logo fits the narrow side, and the versions stand in the turned picture's lower right corner.
+- Without the variable nothing changes.
+
 ## 0.5.82 (2026-12-18)
 
 The USB interrupt no longer takes its time from a game thread that has none to spare. The core is 1.6.3,

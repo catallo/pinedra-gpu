@@ -24,6 +24,7 @@ otherwise leave them unset.
 | `PND_ALPHA_BITS=0` | The window has no alpha, as a program made for a 16-bit screen (RGB565) expects: blending by destination alpha takes 1 (`GL_DST_ALPHA` as `GL_ONE`, `GL_ONE_MINUS_DST_ALPHA` and `GL_SRC_ALPHA_SATURATE` as `GL_ZERO`), `GL_ALPHA_BITS` is 0, `glReadPixels` gives alpha 255. Render targets keep theirs. Copies by the GPU from the window (`glCopyTexImage2D`) still take the alpha stored |
 | `PND_PRESERVE=1` / `0` | Keep the back buffer across a swap for a program that draws over its last frame without asking (`pnd_gl_preserve`). `0`: not even for one that asks |
 | `PND_SPLASH=0` / `1` | Never / always play Pinedra's start animation (default: at the first context after a core load) |
+| `PND_SPLASH_TURN=90` / `180` / `270` | Play the start animation turned, for a program that draws its picture turned for a monitor on its side (a vertical arcade game). `90`: a quarter clockwise, the picture's top at the screen's right edge. `270`: the other way. `180`: upside down. Set it in your start script (driver 0.5.83) |
 | `PND_FRAMES_AHEAD=0..2` | Frames your thread may be ahead of the driver thread (less: lower input delay, fewer frames a second). Without it the driver chooses: the fewest while the GPU is the limit or the frames wait for the screen, two otherwise |
 | `PND_CORE_AHEAD=1..2` | Frames the core may still be drawing while the next is built. Without it the driver chooses as for `PND_FRAMES_AHEAD` |
 

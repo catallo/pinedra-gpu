@@ -159,7 +159,33 @@ static void ring(v3 c, float r, float w, rgb col, float a, int seg)
 
 /* ---- the scene ----------------------------------------------------------------------------- */
 
-static int W, H;            /* framebuffer */
+static int W, H;            /* the screen the scene is laid out for: the framebuffer, turned a quarter its sides exchanged */
+static int FW, FH;          /* the framebuffer */
+
+/* The picture turned on the screen, for a title whose monitor stands turned: a vertical arcade game draws its own
+ * picture turned, and nothing in the core or behind it turns one. 90: a quarter clockwise, the picture's top at the
+ * screen's right edge (a monitor turned a quarter counter-clockwise shows it upright); 270: the other way; 180:
+ * upside down; anything else: upright. PND_SPLASH_TURN says it to the driver (splash_play). The scene is laid out
+ * for the turned screen (480 wide and 640 high in a window of 640 x 480) and turned by the projection, the last step
+ * before the viewport: a quarter turn takes pixel centres to pixel centres, so nothing is resampled. */
+static int turn;            /* quarter turns clockwise */
+
+static void splash_turn(int degrees)
+{
+    turn = degrees == 90 ? 1 : degrees == 180 ? 2 : degrees == 270 ? 3 : 0;
+}
+
+/* onto the projection, right after glLoadIdentity: the turn as the last step of all */
+static void turned(void)
+{
+    static const GLfloat q[3][16] = {
+        { 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 },    /* a quarter clockwise: up goes to the right */
+        { -1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 },
+        { 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 },    /* a quarter counter-clockwise: up goes to the left */
+    };
+    if (turn)
+        glMultMatrixf(q[turn - 1]);
+}
 static float hvis, dcam;    /* the visible height at z = 0, the camera's distance */
 static v3 cam;              /* the camera, in the world */
 
@@ -409,6 +435,7 @@ static void perspective(float push, float lift)
     float th = n * tanf(15 * PI / 180);
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
+    turned();
     glFrustum(-th * W / H, th * W / H, -th, th, n, f);
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
@@ -570,7 +597,7 @@ static void versions_draw(float t)
 {
     if (!ver_n || t < T_VER0)
         return;
-    float u = H / 480.0f, em = 13 * u, gap = 0.42f * em, m = 26 * u, step = 1.38f * em;
+    float u = FH / 480.0f, em = 13 * u, gap = 0.42f * em, m = 26 * u, step = 1.38f * em;    /* (the lines' size by the real screen's height) */
     /* the names right-aligned against the numbers' column, the block's widest line at the margin */
     float wn = 0, wv = 0;
     for (int i = 0; i < ver_n; i++) {
@@ -594,6 +621,7 @@ static void versions_draw(float t)
     blend_alpha();
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
+    turned();
     glOrtho(0, W, H, 0, -1, 1);
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
@@ -615,7 +643,7 @@ static void splash_frame(float t)
     float fade = ease_in2(phase(t, T_FADE0, DURATION));
     rgb yel = hex(C_YELLOW), wht = hex(C_WHITE);
 
-    glViewport(0, 0, W, H);
+    glViewport(0, 0, FW, FH);
     glDisable(GL_TEXTURE_2D);
     glDisable(GL_LIGHTING);
     glDisable(GL_CULL_FACE);
@@ -878,7 +906,8 @@ static void splash_frame(float t)
 
 static void splash_init(int w, int h)
 {
-    W = w, H = h;
+    FW = w, FH = h;
+    W = turn & 1 ? h : w, H = turn & 1 ? w : h;
     if (!vb)
         vb = malloc(MAXV * sizeof *vb);
     nv = 0;
@@ -1013,6 +1042,8 @@ int splash_holds_screen(void)
 void splash_play(int w, int h)
 {
     double t0 = dev_now_us(), t_pace = t0;
+    const char *tn = getenv("PND_SPLASH_TURN");
+    splash_turn(tn ? atoi(tn) : 0);
     splash_init(w, h);
     if (!vb)
         return;
