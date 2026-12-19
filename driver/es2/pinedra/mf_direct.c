@@ -277,20 +277,49 @@ room(struct mf_batch *b, unsigned floats, unsigned n, unsigned count)
 
 /* four vertices from the program's buffers through the shader, its outputs
  * straight into their place in the batch */
-/* the attributes the shader reads that differ from vertex to vertex, once a
- * draw */
-static unsigned
-varying(const struct mf_batch *b, uint32_t inputs, uint8_t *act)
+/* The attributes the shader reads that differ from vertex to vertex, sorted
+ * once a draw by their format: four() then takes each kind in a loop of its own,
+ * its loads inline, where a switch in one loop over them all jumped to a
+ * different case each time (Celeste's position, three floats, then its texture
+ * coordinates, two), and mispredicted. What the formats add, a z of 0 or a w of
+ * 1, is put in place here, once */
+enum { F3, F2, F4, U8, OTHER, KINDS };
+struct kinds {
+   uint8_t n[KINDS], i[KINDS][MAX_ATTR];
+};
+static void
+varying(const struct mf_batch *b, uint32_t inputs, struct kinds *g, float *in)
 {
-   unsigned n = 0;
+   memset(g->n, 0, sizeof g->n);
    for (unsigned i = 0; i < b->nin; i++)
-      if (b->at[i].stride && inputs >> i & 1)
-         act[n++] = i;
-   return n;
+      if (b->at[i].stride && inputs >> i & 1) {
+         float *const d = in + 16 * i;
+         int k;
+         switch (b->at[i].f) {
+         case PIPE_FORMAT_R32G32B32_FLOAT:
+            k = F3;
+            vst1q_f32(d + 12, vdupq_n_f32(1));
+            break;
+         case PIPE_FORMAT_R32G32_FLOAT:
+            k = F2;
+            vst1q_f32(d + 8, vdupq_n_f32(0));
+            vst1q_f32(d + 12, vdupq_n_f32(1));
+            break;
+         case PIPE_FORMAT_R32G32B32A32_FLOAT:
+            k = F4;
+            break;
+         case PIPE_FORMAT_R8G8B8A8_UNORM:
+            k = U8;
+            break;
+         default:
+            k = OTHER;
+         }
+         g->i[k][g->n[k]++] = i;
+      }
 }
 static inline void
-four(struct mf_context *c, unsigned v, bool lean, const uint8_t *act,
-     unsigned nact, float *in, float *out)
+four(struct mf_context *c, unsigned v, bool lean, const struct kinds *g,
+     float *in, float *out)
 {
    const struct mf_batch *b = &c->batch;
    uint32_t e[4];
@@ -299,13 +328,61 @@ four(struct mf_context *c, unsigned v, bool lean, const uint8_t *act,
       const unsigned k = MIN2(v + l, b->n - 1);
       e[l] = b->listed ? b->list[k] : b->first + k;
    }
-   for (unsigned k = 0; k < nact; k++) {
-      const struct mf_attr *a = &b->at[act[k]];
-      const uint8_t *const p = a->p;
-      const size_t st = a->stride;
-      fetch(in + 16 * act[k], a, p + e[0] * st, p + e[1] * st, p + e[2] * st,
-            p + e[3] * st);
+   const float32x4_t zero = vdupq_n_f32(0);
+#define AT(l) ((const float *)(a->p + (size_t)e[l] * a->stride))
+#define LANES(N)                                                                  v = vld##N##q_lane_f32(AT(0), v, 0);                                           v = vld##N##q_lane_f32(AT(1), v, 1);                                           v = vld##N##q_lane_f32(AT(2), v, 2);                                           v = vld##N##q_lane_f32(AT(3), v, 3)
+   for (unsigned k = 0; k < g->n[F3]; k++) {
+      const struct mf_attr *a = &b->at[g->i[F3][k]];
+      float *const d = in + 16 * g->i[F3][k];
+      float32x4x3_t v = {{zero, zero, zero}};
+      LANES(3);
+      vst1q_f32(d, v.val[0]);
+      vst1q_f32(d + 4, v.val[1]);
+      vst1q_f32(d + 8, v.val[2]);
    }
+   for (unsigned k = 0; k < g->n[F2]; k++) {
+      const struct mf_attr *a = &b->at[g->i[F2][k]];
+      float *const d = in + 16 * g->i[F2][k];
+      float32x4x2_t v = {{zero, zero}};
+      LANES(2);
+      vst1q_f32(d, v.val[0]);
+      vst1q_f32(d + 4, v.val[1]);
+   }
+   for (unsigned k = 0; k < g->n[F4]; k++) {
+      const struct mf_attr *a = &b->at[g->i[F4][k]];
+      float *const d = in + 16 * g->i[F4][k];
+      float32x4x4_t v = {{zero, zero, zero, zero}};
+      LANES(4);
+      vst1q_f32(d, v.val[0]);
+      vst1q_f32(d + 4, v.val[1]);
+      vst1q_f32(d + 8, v.val[2]);
+      vst1q_f32(d + 12, v.val[3]);
+   }
+#undef LANES
+   for (unsigned k = 0; k < g->n[U8]; k++) {
+      const struct mf_attr *a = &b->at[g->i[U8][k]];
+      float *const d = in + 16 * g->i[U8][k];
+      uint32x4_t u = vdupq_n_u32(0);
+      u = vld1q_lane_u32((const uint32_t *)AT(0), u, 0);
+      u = vld1q_lane_u32((const uint32_t *)AT(1), u, 1);
+      u = vld1q_lane_u32((const uint32_t *)AT(2), u, 2);
+      u = vld1q_lane_u32((const uint32_t *)AT(3), u, 3);
+      const uint32x4_t m = vdupq_n_u32(255);
+      const float32x4_t s = vdupq_n_f32(1.0f / 255.0f);
+      vst1q_f32(d, vmulq_f32(vcvtq_f32_u32(vandq_u32(u, m)), s));
+      vst1q_f32(d + 4,
+                vmulq_f32(vcvtq_f32_u32(vandq_u32(vshrq_n_u32(u, 8), m)), s));
+      vst1q_f32(d + 8,
+                vmulq_f32(vcvtq_f32_u32(vandq_u32(vshrq_n_u32(u, 16), m)), s));
+      vst1q_f32(d + 12, vmulq_f32(vcvtq_f32_u32(vshrq_n_u32(u, 24)), s));
+   }
+   for (unsigned k = 0; k < g->n[OTHER]; k++) {
+      const struct mf_attr *a = &b->at[g->i[OTHER][k]];
+      fetch(in + 16 * g->i[OTHER][k], a, (const uint8_t *)AT(0),
+            (const uint8_t *)AT(1), (const uint8_t *)AT(2),
+            (const uint8_t *)AT(3));
+   }
+#undef AT
    mf_vs_four(c->vs, lean, c->cb[0].data, c->cb[0].size, out);
 }
 static void
@@ -336,11 +413,11 @@ mf_direct_light(struct mf_context *c, const uint16_t *t, unsigned tris)
    }
    float *const in = mf_vs_places(c->vs, false);
    same(b, in);
-   uint8_t act[MAX_ATTR];
-   const unsigned nact = varying(b, ~0u, act);
+   struct kinds g;
+   varying(b, ~0u, &g, in);
    for (unsigned v = 0; v < b->n; v += 4)
       if (b->need[v / 4] == 1) {
-         four(c, v, false, act, nact, in, b->soa + v / 4 * b->step + 16);
+         four(c, v, false, &g, in, b->soa + v / 4 * b->step + 16);
          b->need[v / 4] = 2;
          b->lit += 4;
       }
@@ -525,8 +602,8 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
    const bool late = b->late = n >= 16 && mf_vs_lean(c->vs, &reads);
    float *const in = mf_vs_places(c->vs, late);
    same(b, in);
-   uint8_t act[MAX_ATTR];
-   const unsigned nact = varying(b, reads, act);
+   struct kinds g;
+   varying(b, reads, &g, in);
    if (late)
       memset(b->need, 0, DIV_ROUND_UP(n, 4));
    const float32x4_t zero = vdupq_n_f32(0), sx = vdupq_n_f32(sc[0]),
@@ -546,7 +623,7 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
    float *o = b->soa;
    uint8_t any = 0, every = 255;
    for (unsigned v = 0; v < n; v += 4, o += b->step) {
-      four(c, v, late, act, nact, in, o + 16);
+      four(c, v, late, &g, in, o + 16);
       const float *p = o + 16 + 16 * pos;
       const float32x4_t x = vld1q_f32(p), y = vld1q_f32(p + 4),
                         z = vld1q_f32(p + 8), w = vld1q_f32(p + 12);
