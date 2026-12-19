@@ -150,16 +150,47 @@ fetch(float *in, const struct mf_attr *a, const uint8_t *const s[4])
 #undef SHORTS
 }
 
+#ifndef __arm__
 static inline float32x4_t
-inverse(float32x4_t w) /* rounded exactly, as the draw module's */
+ftz(float32x4_t x) /* a denormal becomes a zero of its sign */
+{
+   const uint32x4_t u = vreinterpretq_u32_f32(x),
+                    tiny = vceqq_u32(vandq_u32(u, vdupq_n_u32(0x7F800000)),
+                                     vdupq_n_u32(0));
+   return vreinterpretq_f32_u32(
+      vbslq_u32(tiny, vandq_u32(u, vdupq_n_u32(0x80000000)), u));
+}
+static inline uint32x4_t
+isinf4(float32x4_t x)
+{
+   return vceqq_u32(vandq_u32(vreinterpretq_u32_f32(x), vdupq_n_u32(0x7FFFFFFF)),
+                    vdupq_n_u32(0x7F800000));
+}
+#endif
+static inline float32x4_t
+inverse(float32x4_t w)
 {
 #ifdef __arm__
-   const float32x2_t a = vget_low_f32(w), b = vget_high_f32(w);
-   const float r[4] = {1.0f / vget_lane_f32(a, 0), 1.0f / vget_lane_f32(a, 1),
-                       1.0f / vget_lane_f32(b, 0), 1.0f / vget_lane_f32(b, 1)};
-   return vld1q_f32(r);
+   /* NEON's estimate and two Newton-Raphson steps: within about an ulp of
+    * 1/w, without VFP's divisions. mf_direct_clip() takes it from the batch,
+    * so a vertex is in the same place in every triangle */
+   return mf_rcp4(w);
 #else
-   return vdivq_f32(vdupq_n_f32(1), w);
+   /* what ARMv7's NEON gives, on AArch64: denormals flushed to zero at
+    * every step, VRECPS's 2 - a * b rounded after the multiplication (AArch64's
+    * FRECPS is fused), and infinity times zero 2 */
+   const float32x4_t two = vdupq_n_f32(2);
+   w = ftz(w);
+   float32x4_t r = ftz(vrecpeq_f32(w));
+   for (int k = 0; k < 2; k++) {
+      const uint32x4_t special = vorrq_u32(
+         vandq_u32(isinf4(w), vceqq_f32(r, vdupq_n_f32(0))),
+         vandq_u32(vceqq_f32(w, vdupq_n_f32(0)), isinf4(r)));
+      const float32x4_t step =
+         vbslq_f32(special, two, ftz(vsubq_f32(two, ftz(vmulq_f32(w, r)))));
+      r = ftz(vmulq_f32(r, step));
+   }
+   return r;
 #endif
 }
 static inline bool
@@ -893,7 +924,7 @@ mf_direct_clip(struct mf_context *c, const uint16_t *tri, unsigned n)
          h->pad = 0;
          h->vertex_id = UNDEFINED_VERTEX_ID;
          if (!b->mask[v]) {
-            const float w = 1.0f / p[3];
+            const float w = b->soa[(v / 4) * b->step + 12 + v % 4];
             p[0] = p[0] * w * sc[0] + tr[0];
             p[1] = p[1] * w * sc[1] + tr[1];
             p[2] = p[2] * w * sc[2] + tr[2];
