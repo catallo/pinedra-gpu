@@ -945,6 +945,139 @@ mf_direct_renamed(const struct mf_batch *b, const uint16_t *t, uint16_t *o,
       o[i] = b->renamed[t[i]];
 }
 
+#ifdef __arm__
+/* mf_direct_vertices() for a program with at most two varyings, of c0 and c1
+ * components (0: none): each vertex straight from the registers with lane
+ * stores, in its order. No transpose, no buffer on the stack, and nothing past
+ * a vertex's end: 31 ns a 40-byte vertex write-combined, against 99 for the
+ * transpose through the stack, and 61 varying by varying (.exp/wc/vxwc.c on
+ * .62). In assembly with the registers fixed: from intrinsics GCC 10 builds
+ * each store's register tuple on the stack. Position in q8 to q11, the first
+ * varying in q12 to q15, the second in q0 to q3; lane l of q n is
+ * d(2n + l / 2)[l % 2] */
+#define PL0 "vst4.32 {d16[0],d18[0],d20[0],d22[0]}, [%[d]]!\n\t"
+#define PL1 "vst4.32 {d16[1],d18[1],d20[1],d22[1]}, [%[d]]!\n\t"
+#define PL2 "vst4.32 {d17[0],d19[0],d21[0],d23[0]}, [%[d]]!\n\t"
+#define PL3 "vst4.32 {d17[1],d19[1],d21[1],d23[1]}, [%[d]]!\n\t"
+#define A0L0 ""
+#define A0L1 ""
+#define A0L2 ""
+#define A0L3 ""
+#define A1L0 "vst1.32 {d24[0]}, [%[d]]!\n\t"
+#define A1L1 "vst1.32 {d24[1]}, [%[d]]!\n\t"
+#define A1L2 "vst1.32 {d25[0]}, [%[d]]!\n\t"
+#define A1L3 "vst1.32 {d25[1]}, [%[d]]!\n\t"
+#define A2L0 "vst2.32 {d24[0],d26[0]}, [%[d]]!\n\t"
+#define A2L1 "vst2.32 {d24[1],d26[1]}, [%[d]]!\n\t"
+#define A2L2 "vst2.32 {d25[0],d27[0]}, [%[d]]!\n\t"
+#define A2L3 "vst2.32 {d25[1],d27[1]}, [%[d]]!\n\t"
+#define A3L0 "vst3.32 {d24[0],d26[0],d28[0]}, [%[d]]!\n\t"
+#define A3L1 "vst3.32 {d24[1],d26[1],d28[1]}, [%[d]]!\n\t"
+#define A3L2 "vst3.32 {d25[0],d27[0],d29[0]}, [%[d]]!\n\t"
+#define A3L3 "vst3.32 {d25[1],d27[1],d29[1]}, [%[d]]!\n\t"
+#define A4L0 "vst4.32 {d24[0],d26[0],d28[0],d30[0]}, [%[d]]!\n\t"
+#define A4L1 "vst4.32 {d24[1],d26[1],d28[1],d30[1]}, [%[d]]!\n\t"
+#define A4L2 "vst4.32 {d25[0],d27[0],d29[0],d31[0]}, [%[d]]!\n\t"
+#define A4L3 "vst4.32 {d25[1],d27[1],d29[1],d31[1]}, [%[d]]!\n\t"
+#define E0L0 ""
+#define E0L1 ""
+#define E0L2 ""
+#define E0L3 ""
+#define E1L0 "vst1.32 {d0[0]}, [%[d]]!\n\t"
+#define E1L1 "vst1.32 {d0[1]}, [%[d]]!\n\t"
+#define E1L2 "vst1.32 {d1[0]}, [%[d]]!\n\t"
+#define E1L3 "vst1.32 {d1[1]}, [%[d]]!\n\t"
+#define E2L0 "vst2.32 {d0[0],d2[0]}, [%[d]]!\n\t"
+#define E2L1 "vst2.32 {d0[1],d2[1]}, [%[d]]!\n\t"
+#define E2L2 "vst2.32 {d1[0],d3[0]}, [%[d]]!\n\t"
+#define E2L3 "vst2.32 {d1[1],d3[1]}, [%[d]]!\n\t"
+#define E3L0 "vst3.32 {d0[0],d2[0],d4[0]}, [%[d]]!\n\t"
+#define E3L1 "vst3.32 {d0[1],d2[1],d4[1]}, [%[d]]!\n\t"
+#define E3L2 "vst3.32 {d1[0],d3[0],d5[0]}, [%[d]]!\n\t"
+#define E3L3 "vst3.32 {d1[1],d3[1],d5[1]}, [%[d]]!\n\t"
+#define E4L0 "vst4.32 {d0[0],d2[0],d4[0],d6[0]}, [%[d]]!\n\t"
+#define E4L1 "vst4.32 {d0[1],d2[1],d4[1],d6[1]}, [%[d]]!\n\t"
+#define E4L2 "vst4.32 {d1[0],d3[0],d5[0],d7[0]}, [%[d]]!\n\t"
+#define E4L3 "vst4.32 {d1[1],d3[1],d5[1],d7[1]}, [%[d]]!\n\t"
+#define LANES(c0, c1)                                                          \
+   static void lanes_##c0##c1(const struct mf_batch *b, const int *r,          \
+                              uint8_t *o, unsigned bytes, const uint8_t *used) \
+   {                                                                           \
+      const float *s = b->soa;                                                 \
+      const float32x4_t zero = vdupq_n_f32(0);                                 \
+      register float32x4_t p0 __asm__("q8"), p1 __asm__("q9"), p2 __asm__("q10"),          \
+         p3 __asm__("q11");                                                        \
+      register float32x4_t a0 __asm__("q12") = zero, a1 __asm__("q13") = zero,         \
+                           a2 __asm__("q14") = zero, a3 __asm__("q15") = zero;         \
+      register float32x4_t e0 __asm__("q0") = zero, e1 __asm__("q1") = zero,           \
+                           e2 __asm__("q2") = zero, e3 __asm__("q3") = zero;           \
+      for (unsigned v = 0; v < b->n; v += 4, s += b->step) {                   \
+         if (used && v + 4 <= b->n) {                                          \
+            uint32_t m;                                                        \
+            memcpy(&m, used + v, 4);                                           \
+            if (!m)                                                            \
+               continue;                                                       \
+         }                                                                     \
+         const unsigned m = MIN2(4, b->n - v);                                 \
+         p0 = vld1q_f32(s);                                                    \
+         p1 = vld1q_f32(s + 4);                                                \
+         p2 = vld1q_f32(s + 8);                                                \
+         p3 = vld1q_f32(s + 12);                                               \
+         if (c0 && r[0] >= 0) {                                                \
+            const float *f = s + 16 * (r[0] + 1);                              \
+            a0 = vld1q_f32(f);                                                 \
+            if (c0 > 1)                                                        \
+               a1 = vld1q_f32(f + 4);                                          \
+            if (c0 > 2)                                                        \
+               a2 = vld1q_f32(f + 8);                                          \
+            if (c0 > 3)                                                        \
+               a3 = vld1q_f32(f + 12);                                         \
+         }                                                                     \
+         if (c1 && r[1] >= 0) {                                                \
+            const float *f = s + 16 * (r[1] + 1);                              \
+            e0 = vld1q_f32(f);                                                 \
+            if (c1 > 1)                                                        \
+               e1 = vld1q_f32(f + 4);                                          \
+            if (c1 > 2)                                                        \
+               e2 = vld1q_f32(f + 8);                                          \
+            if (c1 > 3)                                                        \
+               e3 = vld1q_f32(f + 12);                                         \
+         }                                                                     \
+         VERTEX(c0, c1, 0)                                                     \
+         VERTEX(c0, c1, 1)                                                     \
+         VERTEX(c0, c1, 2)                                                     \
+         VERTEX(c0, c1, 3)                                                     \
+      }                                                                        \
+   }
+#define VERTEX(c0, c1, l)                                                      \
+   if (l < m && (!used || used[v + l])) {                                      \
+      float *d = (float *)o;                                                   \
+      __asm__ volatile(PL##l A##c0##L##l E##c1##L##l                           \
+                       : [d] "+r"(d)                                           \
+                       : "w"(p0), "w"(p1), "w"(p2), "w"(p3), "w"(a0),          \
+                         "w"(a1), "w"(a2), "w"(a3), "w"(e0), "w"(e1),          \
+                         "w"(e2), "w"(e3)                                      \
+                       : "memory");                                            \
+      o += bytes;                                                              \
+   }
+LANES(0, 0)
+LANES(1, 0) LANES(2, 0) LANES(3, 0) LANES(4, 0)
+LANES(1, 1) LANES(1, 2) LANES(1, 3) LANES(1, 4)
+LANES(2, 1) LANES(2, 2) LANES(2, 3) LANES(2, 4)
+LANES(3, 1) LANES(3, 2) LANES(3, 3) LANES(3, 4)
+LANES(4, 1) LANES(4, 2) LANES(4, 3) LANES(4, 4)
+#undef LANES
+#undef VERTEX
+static void (*const lanes_for[5][5])(const struct mf_batch *, const int *,
+                                     uint8_t *, unsigned, const uint8_t *) = {
+   {lanes_00},
+   {lanes_10, lanes_11, lanes_12, lanes_13, lanes_14},
+   {lanes_20, lanes_21, lanes_22, lanes_23, lanes_24},
+   {lanes_30, lanes_31, lanes_32, lanes_33, lanes_34},
+   {lanes_40, lanes_41, lanes_42, lanes_43, lanes_44},
+};
+#endif
+
 /* its vertices for a program, all (used NULL) or those marked in used. src:
  * the shader's output for each varying, or -1. May write up to 12 bytes past
  * the last */
@@ -953,6 +1086,15 @@ mf_direct_vertices(const struct mf_batch *b, const struct mf_prog *p,
                    const int *src, uint8_t *o, unsigned bytes,
                    const uint8_t *used)
 {
+#ifdef __arm__
+   if (p->varyings <= 2) {
+      const int r[2] = {p->varyings > 0 ? src[p->from[0]] : -1,
+                        p->varyings > 1 ? src[p->from[1]] : -1};
+      lanes_for[p->varyings > 0 ? p->var[0].comps : 0]
+               [p->varyings > 1 ? p->var[1].comps : 0](b, r, o, bytes, used);
+      return;
+   }
+#endif
    const float *s = b->soa;
    for (unsigned v = 0; v < b->n; v += 4, s += b->step) {
       if (used && v + 4 <= b->n) {
