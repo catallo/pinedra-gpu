@@ -656,6 +656,13 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
    float *o = b->soa;
    uint8_t any = 0, every = 255;
    for (unsigned v = 0; v < n; v += 4, o += b->step) {
+      /* the position's two lines of the group after next into the cache: the
+       * shader's stores then hit, and the loads of them below. All the group's
+       * lines cost more than they saved */
+      if (v + 8 < n) {
+         __builtin_prefetch(o + 2 * b->step + 16 + 16 * pos, 1);
+         __builtin_prefetch(o + 2 * b->step + 16 + 16 * pos + 8, 1);
+      }
       four(c, v, late, &g, in, o + 16);
       const float *p = o + 16 + 16 * pos;
       const float32x4_t x = vld1q_f32(p), y = vld1q_f32(p + 4),
