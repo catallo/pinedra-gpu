@@ -504,6 +504,24 @@ screen(struct mf_screen *s, struct mf_resource *t, uint32_t sent)
       return; /* the program may read it again: it moves in begin() */
    mf_turn(t);
    t->blank = true;
+   /* the next picture draws into the framebuffer of the one before last: in
+      a framebuffer of its own (frame_w) the core does not hold it while a
+      screen shows it (mf_hw_leave), so here it waits for the screen to take a
+      later one. With the frames in order that is the next refresh at most.
+      HDMI while the vertical sync follows the analog screen is not followed */
+   if (t->frame_w) {
+      const uint64_t t0 = os_time_get_nano();
+      if (mf_hw_leave(s->hw, mf_frame_start(t, t->addr))) {
+         const uint64_t d = os_time_get_nano() - t0;
+         if (!s->threaded)
+            __atomic_fetch_add(&s->waited_ns, d, __ATOMIC_RELAXED);
+         if (s->stats)
+            fprintf(stderr,
+                    "pinedra picture %llu: %.2f ms for its framebuffer to "
+                    "leave the screen\n",
+                    (unsigned long long)s->shown, d / 1e6);
+      }
+   }
 }
 
 /* is the open frame, the window's, only a texture that the scaler can show: that,

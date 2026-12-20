@@ -1133,6 +1133,13 @@ int dev_display(pnd_dev *d, uint32_t *refresh)
     return 1;
 }
 
+uint32_t dev_display_base(pnd_dev *d)
+{
+    if (d->emulate || d->version < 6)
+        return 0;
+    return reg32(d, PND_CTRL + 0x2008)[1];
+}
+
 void dev_in_order(pnd_dev *d, int on)
 {
     if (d->emulate || d->version < 6)

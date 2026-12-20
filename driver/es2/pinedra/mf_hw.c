@@ -84,6 +84,25 @@ mf_hw_vsync(struct mf_hw *h, unsigned n)
                 NULL); /* no screen, no refreshes */
    h->blank = r;
 }
+/* The core holds a frame whose framebuffer is still on a screen (doc/CORE.md
+   section 5, fb_hold in core_top.sv) by the frame's base, the one it draws at.
+   A window in a framebuffer of its own (mf_frame() in mf_resource.c) is drawn
+   at its place in the framebuffer, and the screen takes the framebuffer's
+   start: the two never match, and nothing holds the frame. The driver then
+   waits itself, before the frames of a picture go to the framebuffer that the
+   screen the vertical sync follows may still show */
+bool
+mf_hw_leave(struct mf_hw *h, uint32_t base)
+{
+   const uint64_t t = now();
+   bool waited = false;
+   while (dev_display_base(h->d) == base && now() - t < 100000000 &&
+          !dev_core_gone()) {
+      nanosleep(&(struct timespec){0, 100000}, NULL);
+      waited = true;
+   }
+   return waited;
+}
 /* frames with the vertical sync each shown, in order (doc/CORE.md section 5):
    a picture finished before the screen took the one before waits instead of
    replacing it. As the GL core's driver sets it (gl_draw.c) */

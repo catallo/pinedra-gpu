@@ -30,6 +30,10 @@ void mf_hw_vsync(struct mf_hw *,
                  unsigned n); /* waits until n refreshes of the screen began
                                  since the last call (at most 100 ms) */
 void mf_hw_in_order(struct mf_hw *, bool on); /* the core's "in order" flag */
+bool mf_hw_leave(struct mf_hw *, uint32_t base); /* waits while the screen the
+                                                   vertical sync follows shows
+                                                   the framebuffer at base (at
+                                                   most 100 ms); true: it did */
 int mf_hw_gone(void); /* 1 once the core is gone and the program was asked to
                          end */
 void mf_hw_shown(struct mf_hw *h, unsigned width, unsigned height,

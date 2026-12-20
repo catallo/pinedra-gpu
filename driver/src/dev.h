@@ -118,6 +118,9 @@ int dev_display(pnd_dev *d, uint32_t *refresh);
  * sync, a frame that finishes before the screen has taken the one before waits a refresh instead
  * of taking its place; nothing when emulated or the core has no such flag (version 5 and before) */
 void dev_in_order(pnd_dev *d, int on);
+/* the framebuffer the screen the vertical sync follows took at its last refresh (CTRL + 0x2008
+ * [63:32], doc/CORE.md §6); 0 when emulated or the core has no such word (version 5 and before) */
+uint32_t dev_display_base(pnd_dev *d);
 /* waiting for frames (variable refresh; doc/CORE.md §6, "Waiting for a frame"; core version 11): whether the core's
  * output stage can lengthen a frame until the next one is finished and the vertical sync follows
  * HDMI (the display word's bits 17 and 16; 0 before the screen's first refresh, when emulated,
