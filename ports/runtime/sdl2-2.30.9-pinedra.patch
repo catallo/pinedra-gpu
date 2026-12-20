@@ -1540,10 +1540,10 @@ index 0000000..24480b7
 +/* vi: set ts=4 sw=4 expandtab: */
 diff --git a/src/video/dummy/SDL_pinedravideo.c b/src/video/dummy/SDL_pinedravideo.c
 new file mode 100644
-index 0000000..6a7e508
+index 0000000..3a53d39
 --- /dev/null
 +++ b/src/video/dummy/SDL_pinedravideo.c
-@@ -0,0 +1,581 @@
+@@ -0,0 +1,601 @@
 +/*
 +  Simple DirectMedia Layer
 +  Copyright (C) 1997-2024 Sam Lantinga <slouken@libsdl.org>
@@ -1579,9 +1579,11 @@ index 0000000..6a7e508
 + * On the ES2 profile's core (PND_CoreES2) the context comes from EGL instead: Mesa with the ES2
 + * profile's driver (pinedra-gpu's driver/es2), whose libEGL.so.1 the program's library path finds.
 + * OpenGL ES 2.0 or 1.1 (SDL_GL_CONTEXT_PROFILE_ES) or desktop OpenGL 2.1, on Mesa's surfaceless
-+ * platform; a pbuffer of the window's size is the screen, which eglSwapBuffers shows. Nothing of
++ * platform; a pbuffer of the window's size is the screen, which eglSwapBuffers shows. The swap
++ * interval goes to the driver (pnd_es2_swap_interval), whose thread waits for the screen. Nothing of
 + * this runs on the GL core. */
 +
++#include <dlfcn.h>
 +#include <time.h>
 +
 +#include "SDL_video.h"
@@ -1647,7 +1649,12 @@ index 0000000..6a7e508
 +    void *(*GetProcAddress)(const char *name);
 +    Sint32 (*GetError)(void);
 +} egl;
-+static int own_vsync; /* SDL waits for the screen: PND_ES2_VSYNC was not set, SDL set it to 0 */
++static int own_vsync; /* SDL waits for the screen: a driver without pnd_es2_swap_interval, PND_ES2_VSYNC set to 0 */
++/* The ES2 driver's vertical sync (driver/es2, mf_screen.c), as the GL core's pnd_gl_swap_interval: its
++   thread waits where the picture goes to the screen, with the core's "in order" flag (doc/CORE.md
++   section 5) so that each picture is shown, and Pinedra Collection's PND_VSYNC over the program's choice.
++   NULL with a driver from before it: SDL waits itself after eglSwapBuffers (es2_swap) */
++static void (*es2_interval)(int interval);
 +
 +static int es2_load(_THIS, const char *path)
 +{
@@ -1657,8 +1664,10 @@ index 0000000..6a7e508
 +    if (!path) {
 +        path = "libEGL.so.1";
 +    }
-+    /* the driver's own vertical sync off, so that SDL_GL_SetSwapInterval decides (es2_swap); a start
-+       script that sets PND_ES2_VSYNC keeps its choice and SDL then does not wait */
++    /* the driver's vertical sync off until the program's interval is known (SDL_GL_SetSwapInterval,
++       or 0 with the context); a driver without pnd_es2_swap_interval keeps it off and SDL waits
++       itself (es2_swap). A start script that sets PND_ES2_VSYNC: the driver's choice until then, and
++       with an old driver throughout, SDL not waiting */
 +    /* Mesa's Gallium driver for the core unless the start script chose another (softpipe) */
 +    if (!SDL_getenv("GALLIUM_DRIVER")) {
 +        SDL_setenv("GALLIUM_DRIVER", "pinedra", 1);
@@ -1686,6 +1695,11 @@ index 0000000..6a7e508
 +        egl.lib = NULL;
 +        return SDL_SetError("pinedra: EGL of %s has no surfaceless display (error 0x%x)", path, egl.GetError());
 +    }
++    /* the driver is loaded now, RTLD_GLOBAL by Mesa's loader */
++    *(void **)&es2_interval = dlsym(RTLD_DEFAULT, "pnd_es2_swap_interval");
++    if (es2_interval) {
++        own_vsync = 0;
++    }
 +    _this->gl_config.dll_handle = egl.lib;
 +    SDL_strlcpy(_this->gl_config.driver_path, path, SDL_arraysize(_this->gl_config.driver_path));
 +    return 0;
@@ -1703,6 +1717,7 @@ index 0000000..6a7e508
 +    egl.Terminate(egl.display);
 +    SDL_UnloadObject(egl.lib);
 +    SDL_zero(egl);
++    es2_interval = NULL;
 +    _this->gl_config.dll_handle = NULL;
 +}
 +
@@ -1765,6 +1780,9 @@ index 0000000..6a7e508
 +        return NULL;
 +    }
 +    PND_Refreshes(&egl.shown);
++    if (es2_interval) {
++        es2_interval(swap_interval);
++    }
 +    return egl.context;
 +}
 +
@@ -1781,9 +1799,9 @@ index 0000000..6a7e508
 +    }
 +}
 +
-+/* the picture to the screen; then, with a swap interval of n, until n refreshes have passed since
-+   the picture before (at most 100 ms: a screen that does not refresh does not stop the program), as
-+   the driver's own vertical sync waits for one */
++/* the picture to the screen; then, with a driver without its own interval (es2_interval) and a swap
++   interval of n, until n refreshes have passed since the picture before (at most 100 ms: a screen that
++   does not refresh does not stop the program) */
 +static void es2_swap(void)
 +{
 +    Uint32 r;
@@ -2035,7 +2053,9 @@ index 0000000..6a7e508
 +{
 +    (void)_this;
 +    swap_interval = interval;
-+    if (pnd_gl_swap_interval) {
++    if (es2_interval) {
++        es2_interval(interval);
++    } else if (pnd_gl_swap_interval) {
 +        pnd_gl_swap_interval(interval);
 +    }
 +    return 0;

@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <time.h>
 #include "dev.h"
+#include "mf_rate.h"
 
 enum {
    HEAP = PND_RING + 4 * PND_RING_WORDS,
@@ -29,6 +30,7 @@ struct mf_hw {
    pnd_dev *d;
    uint32_t seq;
    uint16_t blank;
+   int in_order; /* dev_in_order as last set: 0 not yet, 1 off, 2 on */
 };
 
 static uint64_t
@@ -70,17 +72,33 @@ mf_hw_wait(struct mf_hw *h, uint32_t k)
    return !dev_core_gone();
 }
 void
-mf_hw_vsync(struct mf_hw *h)
+mf_hw_vsync(struct mf_hw *h, unsigned n)
 {
    uint32_t r = 0;
    const uint64_t t = now();
    if (!dev_display(h->d, &r))
       return;
-   while ((uint16_t)r == h->blank && now() - t < 100000000 &&
+   while ((uint16_t)(r - h->blank) < n && now() - t < 100000000 &&
           dev_display(h->d, &r))
       nanosleep(&(struct timespec){0, 100000},
                 NULL); /* no screen, no refreshes */
    h->blank = r;
+}
+/* frames with the vertical sync each shown, in order (doc/CORE.md section 5):
+   a picture finished before the screen took the one before waits instead of
+   replacing it. As the GL core's driver sets it (gl_draw.c) */
+void
+mf_hw_in_order(struct mf_hw *h, bool on)
+{
+   if (h->in_order == 1 + on)
+      return;
+   h->in_order = 1 + on;
+   dev_in_order(h->d, on);
+}
+int
+mf_hw_gone(void)
+{
+   return dev_core_gone();
 }
 void
 mf_hw_shown(struct mf_hw *h, unsigned width, unsigned height, unsigned stride)
@@ -134,6 +152,7 @@ mf_hw_open(struct mf_hw_info *i, const char **why)
    i->base = HEAP;
    i->size = HEAP_END - HEAP;
    i->level = dev_es2_level(h->d);
+   mf_rate_open(h->d); /* PND_HZ, PND_VRR, the TV's game mode */
    return h;
 bad:
    mf_hw_close(h);
@@ -149,6 +168,10 @@ mf_hw_close(struct mf_hw *h)
 {
    if (!h)
       return;
+   if (h->d && !dev_core_gone())
+      mf_rate_close();
+   if (h->d && h->in_order == 2 && !dev_core_gone())
+      dev_in_order(h->d, false); /* the next program starts without it */
    if (h->d)
       dev_close(h->d);
    free(h);

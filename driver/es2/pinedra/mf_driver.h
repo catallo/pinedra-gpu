@@ -68,7 +68,7 @@ struct mf_screen {
    mtx_t lock;
    struct pnd_es2 *gpu;
    struct mf_hw *hw;
-   bool debug, stats, vsync, sync, overflow, dot, astc, minmax;
+   bool debug, stats, sync, overflow, dot, astc, minmax;
    int parts, trace, less, direct, plain, dump, scaler;
    int area;                  /* the CRT's visible area, percent (pinedra_area.h) */
    bool half, wide, portrait; /* PND_240P, PND_WIDE, PND_PORTRAIT: mf_frame() */
@@ -77,6 +77,8 @@ struct mf_screen {
    int thread_tid;    /* PND_ES2_THREAD: the driver's thread (its CPU time: mf_overlay.c) */
    uint64_t waited_ns; /* the program's thread waiting for the GPU, the screen or
                           the driver's thread: the overlay's late frames */
+   volatile int interval; /* refreshes a picture waits for since the one before:
+                             0 none (pnd_es2_swap_interval) */
    struct slab_parent_pool transfers;
    struct util_idalloc_mt
       buffer_ids; /* PND_ES2_THREAD: Mesa's threaded context in front of ours */

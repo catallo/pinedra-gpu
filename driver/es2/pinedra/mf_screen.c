@@ -17,6 +17,10 @@
 #include "mf_compile.h"
 #include "mf_driver.h"
 #include "mf_public.h"
+#include "swap_rule.h"
+#include "mf_rate.h"
+
+static struct mf_screen *the_screen; /* one a program: pnd_es2_swap_interval */
 
 #ifdef PND_ES2_MODEL /* see meson.build. The model is under the GPL 3, so a     \
                        driver built with it is too. The MiSTer's has none of   \
@@ -469,13 +473,16 @@ screen(struct mf_screen *s, struct mf_resource *t, uint32_t sent)
    const uint32_t before = s->picture;
    s->picture = sent ? sent : mf_run(s, w, 5);
    mf_wait(s, before);
-   if (s->vsync) {
+   const int n = s->interval;
+   mf_hw_in_order(s->hw, n > 0);
+   if (n > 0) {
       const uint64_t t = os_time_get_nano();
-      mf_hw_vsync(s->hw);
+      mf_hw_vsync(s->hw, n);
       if (!s->threaded)
          __atomic_fetch_add(&s->waited_ns, os_time_get_nano() - t,
                             __ATOMIC_RELAXED);
    }
+   mf_rate_tick();
    mf_hw_shown(s->hw, width, height,
                stride); /* the GPU is at most one picture behind */
    if (!s->overflow && mf_hw_overflow(s->hw)) {
@@ -658,6 +665,8 @@ destroy(struct pipe_screen *ps)
    }
    if (s->winsys->destroy)
       s->winsys->destroy(s->winsys);
+   if (the_screen == s)
+      the_screen = NULL;
    FREE(s);
 }
 
@@ -695,6 +704,35 @@ finalize(struct pipe_screen *s, void *nir)
 #else
 #define HOME "model"
 #endif
+/* The vertical sync, as the GL core's driver has it (driver/src/glue.c,
+   pnd_gl_swap_interval): Pinedra Collection's PND_VSYNC over the program's
+   interval, and a fixed frame rate's (PND_HZ, mf_rate.c) over both unless
+   PND_VSYNC=0 (swap_rule.h); below 0, adaptive, is 1; at most 4 */
+static int
+interval(int asked)
+{
+   const int n = pnd_swap_rule(asked, getenv("PND_VSYNC"), mf_rate_hz());
+   return n < 0 ? 1 : n > 4 ? 4 : n;
+}
+/* For SDL's "pinedra" video driver (SDL_GL_SetSwapInterval), found with
+   dlsym once EGL has loaded this driver (Mesa loads it RTLD_GLOBAL): the
+   refreshes a picture waits for from the next one on, in the driver's thread
+   where it goes to the screen. PND_ES2_VSYNC gives it until then */
+PUBLIC void
+pnd_es2_swap_interval(int asked)
+{
+   if (the_screen)
+      the_screen->interval = interval(asked);
+}
+/* The GL core's driver's word that the core is gone and the program was asked
+   to end, under its name: SDL's audio driver looks for it (SDL_mraudio.c) and
+   then stops writing into the ring that the next core plays */
+PUBLIC int
+pnd_gl_core_gone(void)
+{
+   return mf_hw_gone();
+}
+
 struct pipe_screen *
 mf_create_screen(struct sw_winsys *w)
 {
@@ -704,7 +742,7 @@ mf_create_screen(struct sw_winsys *w)
    s->size = debug_get_num_option("PND_ES2_MB", 256) << 20;
    s->debug = debug_get_bool_option("PND_ES2_DEBUG", false);
    s->stats = debug_get_bool_option("PND_ES2_STATS", false);
-   s->vsync = debug_get_bool_option("PND_ES2_VSYNC", true);
+   s->interval = interval(debug_get_num_option("PND_ES2_VSYNC", 1));
    s->sync = debug_get_bool_option("PND_ES2_SYNC", false);
    s->trace = debug_get_num_option("PND_ES2_TRACE", 0);
    s->dump = debug_get_num_option("PND_ES2_DUMP", -1);
@@ -787,5 +825,6 @@ mf_create_screen(struct sw_winsys *w)
    b->get_timestamp = timestamp;
    mf_init_screen_resources(b);
    mf_overlay_init(b);
+   the_screen = s;
    return b;
 }

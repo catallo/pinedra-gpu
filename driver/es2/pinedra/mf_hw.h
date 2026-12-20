@@ -26,8 +26,12 @@ mf_hw_submit(struct mf_hw *, const uint32_t *words,
 bool mf_hw_wait(struct mf_hw *,
                 uint32_t number); /* false: the GPU does not answer */
 bool mf_hw_done(struct mf_hw *, uint32_t number);
-void mf_hw_vsync(struct mf_hw *); /* waits for a refresh of the screen, if none
-                                     came since the last call */
+void mf_hw_vsync(struct mf_hw *,
+                 unsigned n); /* waits until n refreshes of the screen began
+                                 since the last call (at most 100 ms) */
+void mf_hw_in_order(struct mf_hw *, bool on); /* the core's "in order" flag */
+int mf_hw_gone(void); /* 1 once the core is gone and the program was asked to
+                         end */
 void mf_hw_shown(struct mf_hw *h, unsigned width, unsigned height,
                  unsigned stride);     /* notes the size of the pictures for
                                           programs that read the screen */
