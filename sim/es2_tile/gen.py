@@ -288,13 +288,13 @@ def textures():
     return s
 
 
-def plain(on, load=False, sigs=False):
+def plain(on, load=False, sigs=False, z=False):
     """600 x 450 cleared; with the clear map (`on`), its colour in memory where most bits are set. Small triangles in some
     tiles, a clear of another colour over a block of whole tiles, so tiles kept, written plain and drawn alternate.
     `load`: no clear of the whole target and no DISCARD, so the tiles are loaded, or filled with the map's colour.
-    `sigs`: signatures in the map, 90 % of them those the frame gives"""
+    `sigs`: signatures in the map, 90 % of them those the frame gives. `z`: depth loaded too (LOAD_DEPTH)"""
     r = random.Random(5)
-    w, h = 600, 450
+    w, h = (256, 160) if z else (600, 450)  # with depth: within the depth buffer's room
     nx, ny = (w + 31) // 32, (h + 31) // 32
     s = Scene(w, h)
     s.gpu = Capture(s.mem)
@@ -321,13 +321,17 @@ def plain(on, load=False, sigs=False):
     for _ in range(60):
         x, y = r.uniform(0, w), r.uniform(0, h)
         s.draw([(x, y, 0.5, 1.0, (1, 0, 0, 1)), (x + 9, y, 0.5, 1.0, (0, 1, 0, 1)), (x + 4, y + 9, 0.5, 1.0, (0, 0, 1, 1))])
-    s.end(0 if load else DISCARD)
+    if z:
+        for y in range(h):
+            s.mem.write(ZB + y * align(w * 4, 64), r.randbytes(4 * w))
+    s.end((0 if load else DISCARD) | (LOAD_DEPTH if z else 0))
     return s
 
 
 if __name__ == "__main__":
-    if sys.argv[1] in ("plain", "plain0", "plainload", "plainsig", "plainsigload"):
-        s = plain(sys.argv[1] != "plain0", sys.argv[1].endswith("load"), "sig" in sys.argv[1])
+    if sys.argv[1] in ("plain", "plain0", "plainload", "plainsig", "plainsigload", "plainloadz"):
+        a = sys.argv[1]
+        s = plain(a != "plain0", "load" in a, "sig" in a, a.endswith("z"))
     elif sys.argv[1] in ("picture", "textures"):
         s = picture() if sys.argv[1] == "picture" else textures()
     else:

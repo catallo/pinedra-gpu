@@ -323,6 +323,7 @@ module tile_renderer #(
     logic [$clog2(FD):0] fifo_count [2];
     // direct-port drive
     logic        dir_mode;
+    logic [31:0] ld_sc;                      // a load of depth alone: the colour it writes (the start value)
     logic        dir_we [2], dir_keep;       // dir_keep: the write leaves the colour
     logic [9:0]  dir_raddr, dir_waddr;
     logic [31:0] dir_color [2], dir_zs [2];
@@ -823,7 +824,7 @@ module tile_renderer #(
                         logic [31:0] c;            // (Verilator 5.032 loses a write with the call inside the ?:)
                         c = fb_to_rgba(ld_q[32*i +: 32]);
                         dir_we[i]    <= 1'b1;
-                        dir_color[i] <= ld_z ? 32'd0 : c;
+                        dir_color[i] <= ld_z ? ld_sc : c;   // depth alone: the colour is the start value
                         dir_zs[i]    <= ld_z ? ld_q[32*i +: 32] : 32'h00FF_FFFF;
                     end
                     dir_keep <= ld_z && ld_c;
@@ -977,13 +978,13 @@ module tile_renderer #(
             lz = load_z && !(whole && r_cmask[2:1] == 2'b11 && regs[3][4] && regs[6][31:24] == 8'hFF);
             fill = !lc && !lz;
             // the area outside the framebuffer that the scissor may leave out is never written out
-            sv = clear_merge(mf ? resolve(cm_color) : 32'd0, 32'h00FF_FFFF, whole ? r_cmask : 3'b000, regs[24],
+            sv = clear_merge(mf ? fb_to_rgba(cm_color) : 32'd0, 32'h00FF_FFFF, whole ? r_cmask : 3'b000, regs[24],
                              regs[12][3:0], regs[3][4], regs[25][23:0], regs[26][7:0], regs[6][31:24]);
             cur_buf <= !cur_buf;
             g_cur[!cur_buf] <= g_cur[!cur_buf] + 10'd1;
             ez_inc[!cur_buf] <= 1'b0;
             g_color[!cur_buf] <= sv[31:0]; g_zs[!cur_buf] <= sv[63:32];
-            ld_c <= lc; ld_z <= !lc; ld_zn <= lz;
+            ld_c <= lc; ld_z <= !lc; ld_zn <= lz; ld_sc <= sv[31:0];
             pristine <= fill;
             if (fill) begin
                 loaded <= 1'b1;
