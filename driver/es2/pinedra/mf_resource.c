@@ -365,6 +365,11 @@ mf_replace_storage(struct pipe_context *c, struct pipe_resource *to,
    pipe_reference(NULL, &b->store->ref);
    a->store = b->store;
    a->data = b->data;
+   a->persistent |= b->persistent;
+   __atomic_store_n(
+      &a->gen,
+      __atomic_add_fetch(&mf_screen(c->screen)->gens, 1, __ATOMIC_RELAXED),
+      __ATOMIC_RELAXED);
    drop(old);
    util_idalloc_mt_free(&mf_screen(c->screen)->buffer_ids, id);
 }
@@ -434,6 +439,7 @@ create_front(struct pipe_screen *ps, const struct pipe_resource *t,
       r->store = (struct mf_store *)m;
       pipe_reference_init(&r->store->ref, 1);
       r->data = m + 64;
+      r->gen = __atomic_add_fetch(&s->gens, 1, __ATOMIC_RELAXED);
       if (s->threaded)
          r->tc.buffer_id_unique = util_idalloc_mt_alloc(&s->buffer_ids);
       return &r->base;
@@ -618,6 +624,14 @@ map(struct pipe_context *pipe, struct pipe_resource *p, unsigned level,
    t->base.usage = usage;
    t->base.box = *box;
    *out = &t->base;
+   if (r->data && usage & PIPE_MAP_WRITE) {
+      if (usage & PIPE_MAP_PERSISTENT)
+         r->persistent = true;
+      __atomic_store_n(
+         &r->gen,
+         __atomic_add_fetch(&mf_screen(pipe->screen)->gens, 1, __ATOMIC_RELAXED),
+         __ATOMIC_RELAXED);
+   }
    if (r->data)
       return r->data + box->x; /* the draw module has read buffers by the end of
                                   each draw */

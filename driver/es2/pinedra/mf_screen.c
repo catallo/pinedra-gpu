@@ -780,6 +780,7 @@ mf_create_screen(struct sw_winsys *w)
                   ? debug_get_num_option("PND_ES2_DIRECT", 1)
                   : 0;
    s->less = debug_get_num_option("PND_ES2_LESS", 0);
+   s->dedup = debug_get_num_option("PND_ES2_DEDUP", 1);
    s->winsys = w;
    /* PND_ES2_GPU: hw, the core in the FPGA or nothing; model, the C model. Else
     * the core on a MiSTer, and the model elsewhere */

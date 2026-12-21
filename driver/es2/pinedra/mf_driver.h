@@ -69,7 +69,8 @@ struct mf_screen {
    struct pnd_es2 *gpu;
    struct mf_hw *hw;
    bool debug, stats, sync, overflow, dot, astc, minmax;
-   int parts, trace, less, direct, plain, dump, scaler;
+   int parts, trace, less, direct, plain, dump, scaler, dedup;
+   uint32_t gens; /* the last of the buffers' generations (mf_resource.gen) */
    int area;                  /* the CRT's visible area, percent (pinedra_area.h) */
    bool half, wide, portrait; /* PND_240P, PND_WIDE, PND_PORTRAIT: mf_frame() */
    uint64_t seq, runs, ns, shown, last_show;
@@ -113,6 +114,10 @@ struct mf_resource {
       cpp; /* textures in the GPU's. rows: as a render target, else in blocks.
               pitch: 0, or rows are at least so many bytes apart */
    uint64_t used, written;
+   uint32_t gen; /* a buffer: new from the screen's count at each change of its
+                    bytes (a map for writing, new storage), see mf_direct.c */
+   bool persistent; /* a buffer mapped for writing at any time: its generation
+                       says nothing */
    uint32_t busy, drawn; /* the batches that last read and drew it, and their
                             submissions once they are on their way */
    struct sw_displaytarget *dt;
@@ -200,6 +205,22 @@ struct mf_attr {
    enum pipe_format f;
    util_format_fetch_rgba_func_ptr fetch;
 }; /* an attribute of the program's vertices */
+/* the vertices of a non-indexed triangle list, each once (mf_direct.c,
+   dedup()): what the batch takes for a draw with the same buffers, unchanged */
+enum { MF_DEDUP_ATTR = 16, MF_DEDUP_ENTRIES = 8 };
+struct mf_dedup {
+   const uint8_t *p[MF_DEDUP_ATTR];
+   uint32_t gen[MF_DEDUP_ATTR], stride[MF_DEDUP_ATTR], fmt[MF_DEDUP_ATTR];
+   unsigned na, first, count;
+   unsigned n;       /* different vertices; 0: not to be done for this draw */
+   unsigned changes; /* tables made again since the first */
+   uint64_t age;
+   uint16_t *elts;
+   uint32_t *list;
+   uint8_t *copy[MF_DEDUP_ATTR]; /* an attribute without a generation: its
+                                    bytes when the table was made */
+   uint32_t span[MF_DEDUP_ATTR];
+};
 struct mf_batch {
    float *soa;
    uint8_t *mask;
@@ -222,6 +243,11 @@ struct mf_batch {
    uint8_t *need;
    unsigned first, nin;
    struct mf_attr at[16];
+   struct mf_dedup dedup[MF_DEDUP_ENTRIES];
+   uint32_t *dtab; /* dedup()'s table */
+   unsigned dtab_room;
+   uint64_t dedup_age;
+   unsigned long long deduped, dedup_built; /* draws so taken; tables made */
    unsigned long long
       lit; /* late: the outputs besides the position are there only for groups
               of four whose need is 2, see mf_direct_light() */

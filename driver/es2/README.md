@@ -64,6 +64,7 @@ results.
 | `PND_ES2_PARTS=n` | Give the core a frame in parts of at least n triangles, so that it starts drawing sooner (200 from level 3 on; 0: whole frames) |
 | `PND_ES2_DOT=0` | No dot product, also on a core of level 3 |
 | `PND_ES2_ASTC=0` | Do not offer ASTC textures, which Mesa decodes on the CPU (0.6 to 0.9 s for 1024 x 1024) |
+| `PND_ES2_DEDUP=0` | Shade each vertex of a non-indexed triangle list as often as it comes, not once for all its places that are the same in every byte (`mf_direct.c`, `dedup()`) |
 | `PND_ES2_DIRECT=0`, `2` | Triangles through Mesa's draw module instead of `mf_direct.c`; or say once why a draw takes that way |
 | `PND_ES2_PLAIN=0` | Read textures also where they are of one colour |
 | `PND_ES2_MB=n` | The C model's memory, in MB (256); on a MiSTer the core's window sets it |

@@ -454,6 +454,207 @@ guard(const struct mf_context *c, int axis)
    return c->guard ? s / (8000 - t) : 1;
 }
 
+/* ---- a non-indexed triangle list's vertices, each once ----
+ * A model drawn without indices has each vertex in all its triangles: glmark2's
+ * have 6 places a vertex (its horse 21,516 for 3,582). Vertices the same in
+ * every byte of every attribute the shader reads give the same outputs (ES2
+ * has no gl_VertexID), so the draw takes the way of indices that use few of a
+ * range (listed): the shader runs once a vertex. The table of a draw is kept
+ * while its vertices are the same: the same places, and no change to their
+ * bytes since, by the buffer's generation (mf_resource.gen) or, for the
+ * program's own arrays and buffers written while mapped (persistent), by a
+ * copy of them. Finding the same vertices costs about as much as the shader
+ * that it saves (glmark2's horse, 0.5 us a vertex on the A9), so a draw whose
+ * vertices change from frame to frame is left as it is, as one where less than
+ * a fifth would be saved. PND_ES2_DEDUP=0: never */
+enum { DEDUP_MIN = 96 };
+
+static inline uint32_t
+mix(uint32_t h, uint32_t w)
+{
+   h ^= w * 0x9E3779B1u;
+   h = (h << 13 | h >> 19) * 5 + 0xE6546B64u;
+   return h;
+}
+
+/* the table for count vertices from first into elts and list; the number of
+   different ones, 0 if more than 65534 */
+static unsigned
+dedup_build(struct mf_batch *b, const uint8_t *const *p, const unsigned *stride,
+            const unsigned *bytes, unsigned na, unsigned first, unsigned count,
+            uint16_t *elts, uint32_t *list)
+{
+   unsigned size = 1024;
+   while (size < 2 * count)
+      size *= 2;
+   if (b->dtab_room < size) {
+      FREE(b->dtab);
+      b->dtab = MALLOC(size * 4);
+      b->dtab_room = b->dtab ? size : 0;
+      if (!b->dtab)
+         return 0;
+   }
+   uint32_t *const t = b->dtab;
+   memset(t, 0, size * 4);
+   const uint32_t m = size - 1;
+   unsigned n = 0;
+   b->dedup_built++;
+   for (unsigned k = 0; k < count; k++) {
+      const unsigned v = first + k;
+      uint32_t h = 0x811C9DC5u;
+      for (unsigned a = 0; a < na; a++) {
+         uint32_t w[4] = {0};
+         memcpy(w, p[a] + (size_t)v * stride[a], bytes[a]);
+         h = mix(mix(mix(mix(h, w[0]), w[1]), w[2]), w[3]);
+      }
+      h ^= h >> 16;
+      for (uint32_t s = h & m;; s = (s + 1) & m) {
+         const uint32_t e = t[s];
+         if (!e) { /* a new one: the hash's top half and its number + 1 */
+            if (n == 65534)
+               return 0;
+            t[s] = (h & 0xFFFF0000u) | (n + 1);
+            list[n] = v;
+            elts[k] = n++;
+            break;
+         }
+         if ((e ^ h) >> 16)
+            continue;
+         const unsigned u = list[(e & 0xFFFF) - 1];
+         unsigned a = 0;
+         while (a < na && !memcmp(p[a] + (size_t)u * stride[a],
+                                  p[a] + (size_t)v * stride[a], bytes[a]))
+            a++;
+         if (a == na) {
+            elts[k] = (e & 0xFFFF) - 1;
+            break;
+         }
+      }
+   }
+   return n;
+}
+
+static void
+dedup_drop(struct mf_dedup *d)
+{
+   FREE(d->elts);
+   FREE(d->list);
+   for (unsigned a = 0; a < MF_DEDUP_ATTR; a++)
+      FREE(d->copy[a]);
+   memset(d, 0, sizeof *d);
+}
+
+/* the draw's vertices each once into b->elts and b->list: their number, or 0
+   (the draw as it is). An entry a draw: its table, kept while every attribute
+   is as it was, by its buffer's generation or, without one, by a copy of its
+   bytes. A draw whose vertices changed twice since its first table (a buffer
+   written every frame) is not looked at again, nor one where less than a fifth
+   would be saved */
+static unsigned
+dedup(struct mf_context *c, const uint32_t *gen, unsigned first, unsigned count)
+{
+   struct mf_batch *b = &c->batch;
+   struct mf_dedup key = {.first = first, .count = count};
+   unsigned bytes[MF_DEDUP_ATTR];
+   for (unsigned i = 0; i < b->nin; i++) {
+      if (!b->at[i].stride)
+         continue; /* the same for all */
+      const unsigned a = key.na++;
+      key.p[a] = b->at[i].p;
+      key.stride[a] = b->at[i].stride;
+      key.fmt[a] = b->at[i].f;
+      key.gen[a] = gen[i];
+      bytes[a] = util_format_get_blocksize(b->at[i].f);
+      key.span[a] = (count - 1) * b->at[i].stride + bytes[a];
+      if (bytes[a] > 16)
+         return 0;
+   }
+   if (!key.na)
+      return 0;
+   struct mf_dedup *d = NULL, *old = &b->dedup[0];
+   for (unsigned k = 0; k < MF_DEDUP_ENTRIES && !d; k++) {
+      struct mf_dedup *e = &b->dedup[k];
+      if (e->age < old->age)
+         old = e;
+      if (e->age && e->na == key.na && e->first == first &&
+          e->count == count && !memcmp(e->p, key.p, key.na * sizeof *key.p) &&
+          !memcmp(e->stride, key.stride, key.na * 4) &&
+          !memcmp(e->fmt, key.fmt, key.na * 4))
+         d = e;
+   }
+   if (d) {
+      d->age = ++b->dedup_age;
+      if (!d->n)
+         return 0;
+      bool same = true;
+      for (unsigned a = 0; a < key.na && same; a++)
+         same = key.gen[a] ? d->gen[a] == key.gen[a]
+                           : d->copy[a] && !memcmp(d->copy[a],
+                                                   key.p[a] + (size_t)first *
+                                                                 key.stride[a],
+                                                   key.span[a]);
+      room(b, 0, 0, count);
+      if (!b->elts || !b->list)
+         return 0;
+      if (same) {
+         memcpy(b->elts, d->elts, count * 2);
+         memcpy(b->list, d->list, d->n * 4);
+         b->deduped++;
+         return d->n;
+      }
+      if (++d->changes >= 2) {
+         const unsigned changes = d->changes;
+         dedup_drop(d);
+         *d = key;
+         d->changes = changes;
+         d->age = ++b->dedup_age; /* n 0: no more */
+         return 0;
+      }
+   } else {
+      d = old;
+      dedup_drop(d);
+      room(b, 0, 0, count);
+      if (!b->elts || !b->list)
+         return 0;
+   }
+   const unsigned changes = d->changes;
+   unsigned n = dedup_build(b, key.p, key.stride, bytes, key.na, first,
+                            count, b->elts, b->list);
+   if (c->screen->direct == 2)
+      fprintf(stderr, "pinedra direct: %u vertices without indices, %u of them "
+                      "different%s\n",
+              count, n, !n || n * 5 > count * 4 ? ", left as they are" : "");
+   if (n * 5 > count * 4)
+      n = 0;
+   FREE(d->elts);
+   FREE(d->list);
+   for (unsigned a = 0; a < MF_DEDUP_ATTR; a++)
+      FREE(d->copy[a]);
+   *d = key;
+   d->n = n;
+   d->changes = changes;
+   d->age = ++b->dedup_age;
+   if (!n)
+      return 0;
+   bool kept = (d->elts = MALLOC(count * 2)) && (d->list = MALLOC(n * 4));
+   for (unsigned a = 0; a < key.na && kept; a++)
+      if (!key.gen[a]) {
+         d->copy[a] = MALLOC(key.span[a]);
+         kept = d->copy[a] != NULL;
+         if (kept)
+            memcpy(d->copy[a], key.p[a] + (size_t)first * key.stride[a],
+                   key.span[a]);
+      }
+   if (kept) {
+      memcpy(d->elts, b->elts, count * 2);
+      memcpy(d->list, b->list, n * 4);
+   } else { /* no memory: this draw's table only */
+      dedup_drop(d);
+   }
+   b->deduped++;
+   return n;
+}
+
 /* Fills c->batch. False: the draw module's turn, nothing has been done */
 bool
 mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
@@ -507,6 +708,7 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
       return no(c, "missing attributes");
 
    uint32_t limit = ~0u; /* the number of vertices the buffers hold */
+   uint32_t gen[MAX_ATTR] = {0}; /* their buffers' generations, 0: none */
    for (unsigned i = 0; i < c->velems->count; i++) {
       const struct pipe_vertex_element *e = &c->velems->v[i];
       const struct pipe_vertex_buffer *v = &c->vb[e->vertex_buffer_index];
@@ -521,6 +723,9 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
          if (from > have || bytes > have - from)
             return no(c, "buffers too small");
          p = mf_resource(v->buffer.resource)->data;
+         if (i < nin && !mf_resource(v->buffer.resource)->persistent)
+            gen[i] = __atomic_load_n(&mf_resource(v->buffer.resource)->gen,
+                                     __ATOMIC_RELAXED);
          if (v->stride)
             limit = MIN2(limit, (have - from - bytes) / v->stride + 1);
       }
@@ -610,13 +815,26 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
          b->base = lo;
       }
    } else {
-      if (n > 65535)
-         return no(c, "too many vertices");
       if ((uint64_t)first + n > limit)
          return no(c, "vertices beyond the buffer");
-      b->from = NULL;
-      b->from_size = 0;
-      b->base = 0;
+      b->nin = nin;
+      const unsigned u = c->screen->dedup && info->mode == PIPE_PRIM_TRIANGLES &&
+                               count >= DEDUP_MIN
+                            ? dedup(c, gen, first, count)
+                            : 0;
+      if (u) {
+         n = u;
+         listed = true;
+         b->from = b->elts;
+         b->from_size = 2;
+         b->base = 0;
+      } else {
+         if (n > 65535)
+            return no(c, "too many vertices");
+         b->from = NULL;
+         b->from_size = 0;
+         b->base = 0;
+      }
    }
    b->mode = info->mode;
    b->tris = mf_triangles(info->mode, count);
@@ -1355,4 +1573,11 @@ mf_direct_free(struct mf_batch *b)
    FREE(b->elts);
    FREE(b->list);
    FREE(b->map);
+   FREE(b->dtab);
+   for (unsigned k = 0; k < MF_DEDUP_ENTRIES; k++) {
+      FREE(b->dedup[k].elts);
+      FREE(b->dedup[k].list);
+      for (unsigned a = 0; a < MF_DEDUP_ATTR; a++)
+         FREE(b->dedup[k].copy[a]);
+   }
 }
