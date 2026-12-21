@@ -619,6 +619,30 @@ instead(struct mf_screen *s, struct mf_context *c, struct mf_resource *t)
    return r;
 }
 
+/* PND_ES2_GRAB=n: every nth picture of 32-bit pixels, once drawn, to
+   PND_ES2_GRAB_DIR (default /tmp/pnd_grab) as NNNNN.argb: width and height
+   (32 bits each), then its rows of 0xAARRGGBB, for measuring how well pictures
+   compress */
+static void
+grab(struct mf_screen *s, struct mf_resource *t)
+{
+   unsigned st;
+   const unsigned w = t->base.width0, h = t->base.height0;
+   const uint32_t a = mf_level(t, 0, 0, &st);
+   char name[512];
+   mf_wait(s, t->busy);
+   snprintf(name, sizeof name, "%s/%05u.argb",
+            debug_get_option("PND_ES2_GRAB_DIR", "/tmp/pnd_grab"), s->grabs);
+   FILE *f = fopen(name, "wb");
+   if (!f)
+      return;
+   const uint32_t size[2] = {w, h};
+   fwrite(size, 4, 2, f);
+   for (unsigned y = 0; y < h; y++)
+      fwrite(s->mem + a + y * st, 4, w, f);
+   fclose(f);
+}
+
 static struct mf_resource *
 finish_picture(struct mf_screen *s, struct mf_context *c,
                struct pipe_resource *r, bool shown)
@@ -644,6 +668,8 @@ finish_picture(struct mf_screen *s, struct mf_context *c,
          sent = c->arena_busy[c->turn];
       c->show = false;
    }
+   if (s->grab > 0 && shown && t->cpp == 4 && ++s->grabs % s->grab == 0)
+      grab(s, t);
    if (s->stats && shown) { /* one line a picture: what it cost */
       static struct pnd_es2_stats o, none;
       const struct pnd_es2_stats *g = s->hw ? &none : pnd_es2_get_stats(s->gpu);
@@ -846,6 +872,7 @@ mf_create_screen(struct sw_winsys *w)
    s->sync = debug_get_bool_option("PND_ES2_SYNC", false);
    s->trace = debug_get_num_option("PND_ES2_TRACE", 0);
    s->dump = debug_get_num_option("PND_ES2_DUMP", -1);
+   s->grab = debug_get_num_option("PND_ES2_GRAB", 0);
    s->plain = debug_get_num_option("PND_ES2_PLAIN", 1);
    s->direct = strcmp(debug_get_option("PND_ES2_VS", ""), "check")
                   ? debug_get_num_option("PND_ES2_DIRECT", 1)

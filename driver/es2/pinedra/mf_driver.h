@@ -84,6 +84,8 @@ struct mf_screen {
    struct mf_hw *hw;
    bool debug, stats, sync, overflow, dot, astc, minmax;
    int parts, trace, less, direct, plain, dump, scaler, dedup;
+   int grab;       /* PND_ES2_GRAB=n: every nth picture to PND_ES2_GRAB_DIR */
+   unsigned grabs; /* pictures counted for it */
    uint32_t gens; /* the last of the buffers' generations (mf_resource.gen) */
    bool cmaps; /* PND_ES2_CMAP: targets have clear maps (cores of level 5) */
    bool sigs;  /* PND_ES2_SIGS: the maps have the tiles' signatures (level 6) */
