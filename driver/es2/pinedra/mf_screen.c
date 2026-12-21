@@ -491,6 +491,17 @@ screen(struct mf_screen *s, struct mf_resource *t, uint32_t sent)
               "pinedra: the bin heap was too small, triangles are missing\n");
    }
    t->shown = !t->dt;
+   if (n == 0) { /* no vertical sync: no other places, so the next frame draws
+                    into this one while the screens show it. The core does not
+                    hold back a frame for its framebuffer's being on the screen
+                    when it is the one shown (core_top.sv, fb_hold), so frames
+                    come as fast as they are drawn, and the screen shows tiles
+                    of two of them (tearing). In turn they waited until neither
+                    screen showed the next one: about 120 a second at most */
+      if (!t->shown)
+         t->blank = true;
+      return;
+   }
    for (int k = 0; k < 2; k++)
       if (!t->other[k]) {
          const uint32_t m = mf_alloc(s, t->bytes);
