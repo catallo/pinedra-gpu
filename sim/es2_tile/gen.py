@@ -271,9 +271,10 @@ def textures():
     return s
 
 
-def plain(on):
+def plain(on, load=False):
     """600 x 450 cleared; with the clear map (`on`), its colour in memory where most bits are set. Small triangles in some
-    tiles, a clear of another colour over a block of whole tiles, so tiles kept, written plain and drawn alternate"""
+    tiles, a clear of another colour over a block of whole tiles, so tiles kept, written plain and drawn alternate.
+    `load`: no clear of the whole target and no DISCARD, so the tiles are loaded, or filled with the map's colour"""
     r = random.Random(5)
     w, h = 600, 450
     nx, ny = (w + 31) // 32, (h + 31) // 32
@@ -287,8 +288,9 @@ def plain(on):
                 s.mem.write(FB + y * align(w * 4, 64) + t % nx * 128, color.to_bytes(4, "little") * min(32, w - t % nx * 32))
         s.mem.write(MAP, sum(b << t for t, b in enumerate(bits)).to_bytes(256, "little"))
         s.cw.set_clear_map(MAP, color)
-    s.cw.set_reg(S.DEPTH, 0x1F)
-    s.clear((0x50, 0x3C, 0x28, 0xFF))
+    if not on or not load:  # with `load` the tiles whose bit is not set keep what memory had
+        s.cw.set_reg(S.DEPTH, 0x1F)
+        s.clear((0x50, 0x3C, 0x28, 0xFF))
     s.cw.set_reg(S.SCISSOR_MIN, 64 | 96 << 16)
     s.cw.set_reg(S.SCISSOR_MAX, 160 | 192 << 16)
     s.clear((0x10, 0x90, 0x20, 0xFF))
@@ -298,13 +300,13 @@ def plain(on):
     for _ in range(60):
         x, y = r.uniform(0, w), r.uniform(0, h)
         s.draw([(x, y, 0.5, 1.0, (1, 0, 0, 1)), (x + 9, y, 0.5, 1.0, (0, 1, 0, 1)), (x + 4, y + 9, 0.5, 1.0, (0, 0, 1, 1))])
-    s.end(DISCARD)
+    s.end(0 if load else DISCARD)
     return s
 
 
 if __name__ == "__main__":
-    if sys.argv[1] in ("plain", "plain0"):
-        s = plain(sys.argv[1] == "plain")
+    if sys.argv[1] in ("plain", "plain0", "plainload"):
+        s = plain(sys.argv[1] != "plain0", sys.argv[1] == "plainload")
     elif sys.argv[1] in ("picture", "textures"):
         s = picture() if sys.argv[1] == "picture" else textures()
     else:

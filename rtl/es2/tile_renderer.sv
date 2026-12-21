@@ -16,7 +16,8 @@
 // resolve moves them.
 // The clear map (SPEC_ES2 §7, descriptor word 6): a bit a tile, read before the first tile and written back before the
 // fence. A tile that ends plain (not loaded, nothing but clears of the whole tile) in the map's colour sets its bit;
-// with the bit already set, its colour is in memory, and the tile is not written out.
+// with the bit already set, its colour is in memory, and the tile is not written out; nor read: a tile to be loaded
+// starts with that colour.
 
 module tile_renderer #(
     parameter bit EZ = 1'b1                 // early depth rejection
@@ -840,7 +841,7 @@ module tile_renderer #(
         // any clear of the whole tile is merged into the start value ----
         S_LDEC: if (!res_pend[!cur_buf] && !inv_run) begin
             logic [11:0] sx0, sy0, sx1, sy1;
-            logic        whole, fill, lc, lz;
+            logic        whole, fill, lc, lz, mf;
             logic [63:0] sv;
             sx0 = regs[0][11:0]; sy0 = regs[0][27:16]; sx1 = regs[1][11:0]; sy1 = regs[1][27:16];
             if (regs[1][15:12] != 4'd0) sx1 = 12'hFFF;       // scissor max beyond 4095: unlimited
@@ -848,10 +849,13 @@ module tile_renderer #(
             whole = (r_kind == 4'd1) && sx0 <= tile_x0 && sy0 <= tile_y0 &&
                     sx1 >= tile_x0 + 12'(cols) && sy1 >= tile_y0 + 12'(rows);
             lc = !discard && !(whole && r_cmask[0] && regs[12][3:0] == 4'hF);
+            // the clear map: a tile whose bit is set holds the map's colour, which it starts with instead of a load
+            mf = lc && cm_on && !cm_forget && cm_q[cm_t[5:0]];
+            lc = lc && !mf;
             lz = load_z && !(whole && r_cmask[2:1] == 2'b11 && regs[3][4] && regs[6][31:24] == 8'hFF);
             fill = !lc && !lz;
             // the area outside the framebuffer that the scissor may leave out is never written out
-            sv = clear_merge(32'd0, 32'h00FF_FFFF, whole ? r_cmask : 3'b000, regs[24],
+            sv = clear_merge(mf ? resolve(cm_color) : 32'd0, 32'h00FF_FFFF, whole ? r_cmask : 3'b000, regs[24],
                              regs[12][3:0], regs[3][4], regs[25][23:0], regs[26][7:0], regs[6][31:24]);
             cur_buf <= !cur_buf;
             g_cur[!cur_buf] <= g_cur[!cur_buf] + 10'd1;

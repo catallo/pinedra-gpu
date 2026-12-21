@@ -186,8 +186,12 @@ class Gpu:
         bits = 0 if not addr or forget else sum(self.mem.read32(addr + 4 * k) << 32 * k for k in range(64))
         for tx, ty in sorted(self.bins):
             tile = Tile()
-            plain = self.plain(self.bins[tx, ty], tx, ty, flags)
-            if not flags & DISCARD:
+            t = ty * nx + tx
+            kept = addr and bits >> t & 1  # memory holds the map's colour: a load is a fill with it
+            plain = self.plain(self.bins[tx, ty], tx, ty, flags, kept)
+            if kept and not flags & DISCARD:
+                tile.color = [(color >> 16 & 255, color >> 8 & 255, color & 255, color >> 24)] * (TILE * TILE)
+            elif not flags & DISCARD:
                 self.move_tile(tile, tx, ty, color="load")
             if flags & LOAD_DEPTH:
                 self.move_tile(tile, tx, ty, depth="load")
@@ -199,7 +203,6 @@ class Gpu:
             if addr:
                 r, g, b, a = tile.color[0]
                 plain = plain and (a << 24 | r << 16 | g << 8 | b) == color
-                t = ty * nx + tx
                 was, bits = bits >> t & 1, bits & ~(1 << t) | plain << t
                 if plain and was and not flags & KEEP_DEPTH:
                     self.stats["kept"] += 1  # its colour is in memory already: not written
@@ -212,7 +215,7 @@ class Gpu:
                 self.mem.write32(addr + 4 * k, bits >> 32 * k & 0xFFFFFFFF)
         self.bins = {}
 
-    def plain(self, recs, tx, ty, flags):
+    def plain(self, recs, tx, ty, flags, kept=False):
         """The tile starts without a load and has nothing but clears of the whole tile (tile_renderer.sv: pristine)"""
         w, h = min(TILE, self.fb.width - tx * TILE), min(TILE, self.fb.height - ty * TILE)
 
@@ -223,7 +226,9 @@ class Gpu:
             return sx0 <= tx * TILE and sy0 <= ty * TILE and sx1 >= tx * TILE + w and sy1 >= ty * TILE + h
 
         first = recs[0]
-        load_c = not flags & DISCARD and not (whole(first) and first.mask & 1 and first.state.r(COLOR_MASK) & 15 == 15)
+        load_c = not flags & DISCARD and not kept and not (
+            whole(first) and first.mask & 1 and first.state.r(COLOR_MASK) & 15 == 15
+        )
         load_z = flags & LOAD_DEPTH and not (
             whole(first) and first.mask & 6 == 6 and first.state.depth()[2] and first.state.stencil()[4] == 0xFF
         )

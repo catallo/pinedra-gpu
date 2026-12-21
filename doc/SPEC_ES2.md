@@ -235,7 +235,8 @@ are 0, without the sign extension of the GL core. Where a varying begins says `V
   `FORGET` holds for one frame. A tile is *plain* when it is not loaded (`DISCARD`, or its first record clears the
   whole tile in all four colour channels; and no `LOAD_DEPTH`, or that clear writes depth and every stencil bit) and
   all its records are clears of the whole tile: then every pixel is one colour. A plain tile in the map's colour
-  whose bit is set is not written out (without `KEEP_DEPTH`): memory holds it already. Each tile the frame touches
+  whose bit is set is not written out (without `KEEP_DEPTH`): memory holds it already. Nor is a tile whose bit is
+  set read: one to be loaded starts with the map's colour instead (and is not loaded, for plainness). Each tile the frame touches
   gets its bit anew, 1 for a plain tile in the map's colour, else 0; with `FORGET` the old bits count as 0 and so
   do those of untouched tiles. The core reads the map before the frame's first tile and writes it back before the
   fence. The bits are the driver's promise: whatever writes the target other than a frame with this map (the CPU,

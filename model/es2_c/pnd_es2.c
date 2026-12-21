@@ -1121,12 +1121,12 @@ static bool whole(const struct rec *r, int tx, int ty, int w, int h)
 }
 
 /* the tile starts without a load and has nothing but clears of the whole tile (gpu.py plain) */
-static bool plain(const struct pnd_es2 *g, const struct bin *b, int tx, int ty, int w, int h, int flags)
+static bool plain(const struct pnd_es2 *g, const struct bin *b, int tx, int ty, int w, int h, int flags, bool kept)
 {
     const struct rec *first = g->rec[b->rec[0]];
     const uint32_t *s = first->st->r;
     bool fw = whole(first, tx, ty, w, h);
-    if (!(flags & DISCARD) && !(fw && first->clear & 1 && (s[COLOR_MASK] & 15) == 15))
+    if (!(flags & DISCARD) && !kept && !(fw && first->clear & 1 && (s[COLOR_MASK] & 15) == 15))
         return false;
     if (flags & LOAD_DEPTH && !(fw && (first->clear & 6) == 6 && s[DEPTH] >> 4 & 1 && s[STENCIL_FUNC] >> 24 == 0xFF))
         return false;
@@ -1161,7 +1161,18 @@ static void frame_end(struct pnd_es2 *g, int flags)
     for (int y = 0; y < h; y++)                                                                                        \
         for (int x = 0; x < w; x++)
 #define AT ((uint64_t)(ty * TILE + y) * f->stride + (tx * TILE + x) * 4)
-            if (!(flags & DISCARD))
+            const int n = ty * nx + tx;
+            const bool kept = map && bits[n >> 5] >> (n & 31) & 1; /* memory holds the map's colour */
+            if (!(flags & DISCARD) && kept)
+                EACH
+                {
+                    uint8_t *c = t->c[y * TILE + x];
+                    c[0] = g->cmap_color >> 16;
+                    c[1] = g->cmap_color >> 8;
+                    c[2] = g->cmap_color;
+                    c[3] = g->cmap_color >> 24;
+                }
+            else if (!(flags & DISCARD))
                 EACH
                 {
                     uint32_t v = rd32(g, f->base + AT);
@@ -1178,7 +1189,7 @@ static void frame_end(struct pnd_es2 *g, int flags)
                     t->z[y * TILE + x] = v & 0xFFFFFF;
                     t->s[y * TILE + x] = v >> 24;
                 }
-            bool pl = plain(g, b, tx, ty, w, h, flags);
+            bool pl = plain(g, b, tx, ty, w, h, flags, kept);
             for (uint32_t k = 0; k < b->n; k++) {
                 const struct rec *r = g->rec[b->rec[k]];
                 if (r->clear)
@@ -1188,7 +1199,6 @@ static void frame_end(struct pnd_es2 *g, int flags)
             }
             if (map) {
                 const uint8_t *c = t->c[0];
-                int n = ty * nx + tx;
                 bool was = bits[n >> 5] >> (n & 31) & 1;
                 pl = pl && ((uint32_t)c[3] << 24 | c[0] << 16 | c[1] << 8 | c[2]) == g->cmap_color;
                 bits[n >> 5] = (bits[n >> 5] & ~(1u << (n & 31))) | (uint32_t)pl << (n & 31);
