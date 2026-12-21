@@ -35,7 +35,7 @@ def state_words(state):
     return [a | b << 32 for a, b in zip(w[::2], w[1::2])]
 
 
-def build_image(bins, fb, heap, desc, fence=0, fence_value=0, flags=0):
+def build_image(bins, fb, heap, desc, fence=0, fence_value=0, flags=0, cmap=(0, 0)):
     """The binned frame `bins` (Gpu.bins before the frame ends) as an Image: tables, records and lists from `heap` on,
     the frame descriptor at `desc`"""
     img = Image()
@@ -77,7 +77,7 @@ def build_image(bins, fb, heap, desc, fence=0, fence_value=0, flags=0):
             table | tx << 32 | ty << 48,
             base | fb.depth_base << 32,
             fence | fence_value << 32,
-            0,
+            cmap[0] | cmap[1] << 32,
             0,
         ],
     )

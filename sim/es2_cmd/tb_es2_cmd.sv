@@ -67,12 +67,13 @@ module tb_es2_cmd;
             .st_held(16'd0), .frame_fb(), .fb_hold(1'b0), .fb_waited(), .in_order(), .alive(), .analog_h(), .analog_v(),
             .analog_mix(), .analog_set(), .wait_max(), .osd_hide(), .hold_v(), .hold_m(), .scan_cfg(), .frame_busy());
 
-        // ---- the frames' descriptors: the target, the flags (bit 0, two samples, is not compared) and the depth's address
-        logic [31:0] r_desc; logic [159:0] descs [0:511]; int nf = 0;
+        // ---- the frames' descriptors: the clear map, the target, the flags (bit 0, two samples, is not compared) and the
+        // depth's address
+        logic [31:0] r_desc; logic [223:0] descs [0:511]; int nf = 0;
         always @(posedge clk) if (r_start) begin
-            logic [159:0] h; logic [63:0] w2;
+            logic [223:0] h; logic [63:0] w2;
             w2 = rd(r_desc + 32'd16); w2[32] = 1'b0;
-            h = {32'(rd(r_desc + 32'd32) >> 32), w2, rd(r_desc + 32'd8)};
+            h = {rd(r_desc + 32'd48), 32'(rd(r_desc + 32'd32) >> 32), w2, rd(r_desc + 32'd8)};
             if (nf >= ndescs[g] || h !== descs[nf]) begin
                 if (bad[g] < 5) $display("ES2=%0d: descriptor %0d is %h, not %h", g, nf, h, descs[nf]);
                 bad[g]++;
@@ -107,7 +108,7 @@ module tb_es2_cmd;
             int at, left, k; at = 0; left = 1;
             while (at < words) begin
                 case (ring[at][31:24])
-                    8'h01: at += 2;  8'h02, 8'h07: at += 4;  8'h05: at += 3;  8'h06: at += 9;  8'h08: at += g == 1 ? 2 : 1;  default: at += 1;
+                    8'h01: at += 2;  8'h02, 8'h07: at += 4;  8'h05: at += 3;  8'h06: at += 9;  8'h08: at += g == 1 ? 2 : 1;  8'h09: at += g == 1 ? 3 : 1;  default: at += 1;
                 endcase
                 left--;
                 if (left == 0 && at < words) begin
@@ -164,7 +165,7 @@ module tb_es2_cmd;
             $readmemh(g == 1 ? "es2_desc.hex" : "gl_desc.hex", descs, 0, ndescs[g] - 1);
             $readmemh(g == 1 ? "es2_state.hex" : "gl_state.hex", snaps, 0, SL * nsnaps[g] + SL - 1);
             // after the ring: an opcode that neither core knows, and a fence
-            ring[nwords[g]] = 32'h0900_0000; ring[nwords[g] + 1] = 32'h0500_0000;
+            ring[nwords[g]] = g == 1 ? 32'h0A00_0000 : 32'h0900_0000; ring[nwords[g] + 1] = 32'h0500_0000;   // the first unknown opcode
             ring[nwords[g] + 2] = CTRL + 32'h1000; ring[nwords[g] + 3] = 32'hBAD;
             for (int i = 0; i < nwords[g] + 4; i += 2) mem[29'((RING >> 3) + (i >> 1))] = {ring[i + 1], ring[i]};
             repeat (2000) @(posedge clk); #1;
@@ -177,7 +178,7 @@ module tb_es2_cmd;
             run_to(1, nwords[g], 32'h600D);
             expect64("the status word", CTRL + 32'h18, {30'd0, g == 0, 1'b0, 32'(npackets[g])});
             run_to(1, nwords[g] + 4, 32'hBAD);
-            expect64("the status word after opcode 9", CTRL + 32'h18, {30'd0, 1'b1, 1'b0, 32'(npackets[g] + 2)});
+            expect64("the status word after an unknown opcode", CTRL + 32'h18, {30'd0, 1'b1, 1'b0, 32'(npackets[g] + 2)});
             for (int n = 0; n < nsnaps[g]; n++) for (int i = 0; i < SL; i++)
                 if (rd(bin_base + 32'(8 * SL * n + 8 * i)) !== snaps[SL * n + i]) begin
                     if (bad[g] < 5) $display("ES2=%0d: snapshot %0d, word %0d is %h, not %h", g, n, i, rd(bin_base + 32'(8 * SL * n + 8 * i)), snaps[SL * n + i]);

@@ -14,6 +14,8 @@ from .commands import (
     OP_BIND_TEXTURE,
     OP_SET_FB,
     OP_SET_DEPTH,
+    OP_SET_CLEAR_MAP,
+    FORGET,
     PACKET_WORDS,
     VARYINGS,
     DISCARD,
@@ -21,7 +23,7 @@ from .commands import (
     KEEP_DEPTH,
     LOAD_DEPTH,
 )
-from .state import RESET_VALUES, NUM_REGS, VARYING_SIZE, WINDOW, StateSnapshot, TextureDescriptor, FramebufferConfig
+from .state import COLOR_MASK, RESET_VALUES, NUM_REGS, VARYING_SIZE, WINDOW, StateSnapshot, TextureDescriptor, FramebufferConfig
 from .setup import setup_triangle
 from .raster import coverage, quads_in_tile, tiles_of_bbox, TILE
 from .interp import varyings, depth
@@ -85,8 +87,9 @@ class Gpu:
         self.tex = [None] * 8
         self.fb = FramebufferConfig()
         self.bins = {}  # (tx, ty) -> list of records
+        self.cmap = 0, 0  # the clear map (ES2 §7): word 1 (address, FORGET), colour; none at 0
         self.banks = Banks(PROG_BANK), Banks(UNI_BANK)
-        self.stats = dict(triangles=0, culled=0, quads=0, pixels=0, frames=0, instructions=0, killed=0)
+        self.stats = dict(triangles=0, culled=0, quads=0, pixels=0, frames=0, instructions=0, killed=0, kept=0)
 
     # --- command processor (§9.1) ---------------------------------------
     def execute(self, words):
@@ -124,11 +127,14 @@ class Gpu:
                     stride=pkt[3],
                     depth_base=self.fb.depth_base,
                 )
+                self.cmap = 0, 0
                 assert (self.fb.width + 31 >> 5) * (self.fb.height + 31 >> 5) <= 2048 and max(
                     self.fb.width, self.fb.height
                 ) <= 2048, "ES2 §7"
             elif op == OP_SET_DEPTH:
                 self.fb = replace(self.fb, depth_base=pkt[1])
+            elif op == OP_SET_CLEAR_MAP:
+                self.cmap = pkt[1], pkt[2]
             else:
                 raise ValueError("bad opcode")
             i += length
@@ -173,8 +179,14 @@ class Gpu:
         self.stats["frames"] += 1
         self.offscreen = bool(flags & OFFSCREEN)  # no effect here: the model has no screen
         self.programs = {}  # read at the end of the frame, as textures are
+        word, color = self.cmap
+        addr, forget = word & ~7, word & FORGET
+        self.cmap = word & ~FORGET, color
+        nx = self.fb.width + TILE - 1 >> 5
+        bits = 0 if not addr or forget else sum(self.mem.read32(addr + 4 * k) << 32 * k for k in range(64))
         for tx, ty in sorted(self.bins):
             tile = Tile()
+            plain = self.plain(self.bins[tx, ty], tx, ty, flags)
             if not flags & DISCARD:
                 self.move_tile(tile, tx, ty, color="load")
             if flags & LOAD_DEPTH:
@@ -184,10 +196,38 @@ class Gpu:
                     clear_tile(tile, rec.state, tx, ty, rec.mask)
                 else:
                     self.render_record(tile, rec, tx, ty)
+            if addr:
+                r, g, b, a = tile.color[0]
+                plain = plain and (a << 24 | r << 16 | g << 8 | b) == color
+                t = ty * nx + tx
+                was, bits = bits >> t & 1, bits & ~(1 << t) | plain << t
+                if plain and was and not flags & KEEP_DEPTH:
+                    self.stats["kept"] += 1  # its colour is in memory already: not written
+                    continue
             self.move_tile(tile, tx, ty, color="store")
             if flags & KEEP_DEPTH:
                 self.move_tile(tile, tx, ty, depth="store")
+        if addr:
+            for k in range(64):
+                self.mem.write32(addr + 4 * k, bits >> 32 * k & 0xFFFFFFFF)
         self.bins = {}
+
+    def plain(self, recs, tx, ty, flags):
+        """The tile starts without a load and has nothing but clears of the whole tile (tile_renderer.sv: pristine)"""
+        w, h = min(TILE, self.fb.width - tx * TILE), min(TILE, self.fb.height - ty * TILE)
+
+        def whole(rec):
+            if not isinstance(rec, ClearRecord):
+                return False
+            sx0, sy0, sx1, sy1 = rec.state.scissor
+            return sx0 <= tx * TILE and sy0 <= ty * TILE and sx1 >= tx * TILE + w and sy1 >= ty * TILE + h
+
+        first = recs[0]
+        load_c = not flags & DISCARD and not (whole(first) and first.mask & 1 and first.state.r(COLOR_MASK) & 15 == 15)
+        load_z = flags & LOAD_DEPTH and not (
+            whole(first) and first.mask & 6 == 6 and first.state.depth()[2] and first.state.stencil()[4] == 0xFF
+        )
+        return not load_c and not load_z and all(whole(r) for r in recs)
 
     def program(self, sh):
         """Instructions and uniform slots from memory (ES2 §3.3)"""

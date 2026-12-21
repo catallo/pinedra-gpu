@@ -20,6 +20,7 @@ import cmodel  # noqa: E402
 
 FB, ZB = 0x100000, 0x180000
 T2 = 0x1C0000
+MAP = 0x8000  # two clear maps
 ROUNDS = int(os.environ.get("ES2_C_ROUNDS", 20000))
 SCENES = int(os.environ.get("ES2_C_SCENES", 40))
 
@@ -212,6 +213,7 @@ def rand_scene(R):
     cw = s.cw
     s.mem.write(FB, R.randbytes(0x18000))
     s.mem.write(ZB, R.randbytes(0x10000))
+    s.mem.write(MAP, R.randbytes(512))
     reg = cw.set_reg
 
     def texture(u):
@@ -262,6 +264,15 @@ def rand_scene(R):
             s.target(T2, 40, 30, ZB + 0x8000)
         else:
             s.target()
+        if R.random() < 0.5:  # a clear map (ES2 §7), mostly of a clear of the whole target, its bits as memory has them
+            c = R.getrandbits(32)
+            reg(S.CLEAR_COLOR, c)
+            reg(S.COLOR_MASK, 15)
+            reg(S.SCISSOR_MIN, 0)
+            reg(S.SCISSOR_MAX, 0xFFFFFFFF)
+            cw.clear(True, R.random() < 0.5, R.random() < 0.5)
+            stored = c & 0xFF00FF00 | (c & 255) << 16 | c >> 16 & 255
+            cw.set_clear_map(MAP + 256 * R.randrange(2), stored if R.random() < 0.8 else R.getrandbits(32), R.random() < 0.2)
         fresh = True
         reg(S.CULL, 0)
         for _ in range(R.randrange(1, 10)):

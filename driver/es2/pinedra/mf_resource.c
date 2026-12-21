@@ -222,6 +222,8 @@ copy(struct mf_screen *s, const struct mf_resource *r, unsigned level,
    const bool coded = util_format_is_srgb(r->base.format);
    unsigned stride, cpp = r->cpp, bw = cpp == 4 ? 4 : 8, bh = cpp == 1 ? 8 : 4;
    uint8_t *base = s->mem + mf_level(r, level, layer, &stride);
+   if (write) /* not by the GPU's frames: a clear map of it is wrong now */
+      mf_cmap_forget(s, mf_frame_start(r, r->addr), r->bytes);
    if (write && mf_x8(r->base.format))
       for (int y = 0; y < h; y++)
          for (int x = 0; x < w; x++)

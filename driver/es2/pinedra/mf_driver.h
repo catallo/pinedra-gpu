@@ -58,6 +58,20 @@ enum {
    FMT_ROWS = 8
 };
 
+/* The clear map of a target (SPEC_ES2 §7, SET_CLEAR_MAP): a bit for each tile,
+ * in 256 bytes of the GPU's memory that the GPU reads and writes at each frame.
+ * A tile whose bit is set holds the map's colour in memory, and the GPU does
+ * not write it again if it ends in that colour. The target is fb .. fb + bytes,
+ * of size (width | height << 16) and stride. gen counts what made the bits
+ * wrong (a write by the CPU, a frame without the map); sent: the gen and colour
+ * of the last frame given with the map. Until gen == sent, the next frame
+ * forgets the bits */
+enum { MF_CMAPS = 8 };
+struct mf_cmap {
+   uint32_t fb, bytes, size, stride, map;
+   uint32_t gen, sent, color;
+   uint64_t used;
+};
 struct mf_screen {
    struct pipe_screen base;
    struct mf_context *partial;
@@ -71,6 +85,9 @@ struct mf_screen {
    bool debug, stats, sync, overflow, dot, astc, minmax;
    int parts, trace, less, direct, plain, dump, scaler, dedup;
    uint32_t gens; /* the last of the buffers' generations (mf_resource.gen) */
+   bool cmaps; /* PND_ES2_CMAP: targets have clear maps (cores of level 5) */
+   struct mf_cmap cmap[MF_CMAPS];
+   uint64_t cmap_use;
    int area;                  /* the CRT's visible area, percent (pinedra_area.h) */
    bool half, wide, portrait; /* PND_240P, PND_WIDE, PND_PORTRAIT: mf_frame() */
    uint64_t seq, runs, ns, shown, last_show;
@@ -321,10 +338,15 @@ struct mf_context {
    unsigned states;
    unsigned given, fresh;
    bool parts, cut, again;
-   uint32_t ending[3]; /* commands that the GPU has already, triangles since
+   uint32_t ending[6]; /* commands that the GPU has already, triangles since
                           then; may it be given parts; another context's frame
                           came between the parts; the state must be repeated.
-                          ending: what ends the frame as it is */
+                          ending: what ends the frame as it is: SET_CLEAR_MAP,
+                          SET_DEPTH, FRAME_END, or 0s in place of the first two */
+   unsigned cmap; /* the target's clear map: its index + 1, or 0 */
+   uint32_t cmap_fb, cmap_gen, cmap_color, cmap_sent_color;
+   bool cmap_full; /* a clear of the whole target gave cmap_color */
+   bool parts_ok; /* the GPU takes the target whole, not in pieces */
    struct pipe_resource **refs;
    unsigned nrefs, refs_room;
    struct mf_verts {
@@ -368,17 +390,23 @@ enum {
    MF_LOAD_DEPTH = 8
 }; /* FRAME_END, field A */
 static inline void
-mf_split(uint32_t w[3])
+mf_split(uint32_t w[6])
 {
-   w[2] &= ~(MF_DISCARD << 16);
-   if (w[0])
-      w[2] |= MF_LOAD_DEPTH << 16;
+   w[5] &= ~(MF_DISCARD << 16);
+   if (w[3])
+      w[5] |= MF_LOAD_DEPTH << 16;
 } /* the end of a frame whose beginning was cut off: it goes on with that one's
      picture */
 
 /* mf_screen.c */
 uint32_t mf_alloc(struct mf_screen *, uint32_t bytes); /* 0: no room */
 void mf_free(struct mf_screen *, uint32_t addr, uint32_t bytes);
+/* clear maps: the one of a target (its index + 1, 0 for none); the bytes from
+   addr changed without the GPU's frames; the context's ending was given */
+unsigned mf_cmap_take(struct mf_screen *, uint32_t fb, unsigned w, unsigned h,
+                      uint32_t stride);
+void mf_cmap_forget(struct mf_screen *, uint32_t addr, uint32_t bytes);
+void mf_cmap_sent(struct mf_context *);
 uint32_t mf_give(struct mf_context *,
                  bool last); /* the frame's commands so far. last: and its end;
                                 then as mf_run() */

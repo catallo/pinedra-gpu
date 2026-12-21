@@ -219,6 +219,7 @@ are 0, without the sign extension of the GL core. Where a varying begins says `V
 | Opcode | Name | Words | Fields |
 |---|---|---|---|
 | 0x08 | `SET_DEPTH` | 2 | word 1 = base address of depth and stencil, 64-aligned |
+| 0x09 | `SET_CLEAR_MAP` | 3 | word 1 = address of the target's clear map (256 bytes, 8-aligned; 0 = none), bit 0 `FORGET`; word 2 = its colour, as stored (0xAARRGGBB). Level 5 |
 
   There, each pixel is a 32-bit word with depth in `[23:0]` and stencil in `[31:24]`. Width, height and stride
   are those of `SET_FB`.
@@ -229,6 +230,17 @@ are 0, without the sign extension of the GL core. Where a varying begins says `V
   if it writes everything that the load would bring.
 - Only touched tiles are stored. So the memory needs a first value from a clear of the whole target, or from
   the driver.
+- **Clear map (level 5).** 256 bytes, a bit for each tile of the target (bit `ty · tiles_x + tx`, little-endian),
+  that the driver gives with `SET_CLEAR_MAP` for the next `FRAME_END`. `SET_FB` drops it, so it comes after `SET_FB`;
+  `FORGET` holds for one frame. A tile is *plain* when it is not loaded (`DISCARD`, or its first record clears the
+  whole tile in all four colour channels; and no `LOAD_DEPTH`, or that clear writes depth and every stencil bit) and
+  all its records are clears of the whole tile: then every pixel is one colour. A plain tile in the map's colour
+  whose bit is set is not written out (without `KEEP_DEPTH`): memory holds it already. Each tile the frame touches
+  gets its bit anew, 1 for a plain tile in the map's colour, else 0; with `FORGET` the old bits count as 0 and so
+  do those of untouched tiles. The core reads the map before the frame's first tile and writes it back before the
+  fence. The bits are the driver's promise: whatever writes the target other than a frame with this map (the CPU,
+  a frame with another map or none) makes the driver send `FORGET` next. The colour of a frame whose clears are of
+  the whole target makes most tiles plain, so a still background is written once.
 - A target has at most 2,048 tiles, the length of the binner's list, and sides of at most 2,048. (1920 x 1080
   has 2,040 tiles.) The driver draws a larger one in pieces: the same packets for each piece, with the
   vertices, the scissor and the addresses moved. `WINDOW` tells the program where the piece lies.
@@ -239,7 +251,7 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 
 - **Identity:** control word 0x10 `[31:0]` is **"PES2"** in place of "PNDR". Each driver so refuses the other
   core. `[63:32]`, the level, starts at 1 for the profile. Level 2 added the derivatives of §3.2; on level 1 they give
-  1 / x and 1 / sqrt(abs(x)). Level 3 added the dot product of §3.2; on level 2 it gives a derivative. Level 4 added MIN and MAX blending (§6); before it, equation 3 gives `D·fd − S·fs`. The version at 0x58 is as in the GL core.
+  1 / x and 1 / sqrt(abs(x)). Level 3 added the dot product of §3.2; on level 2 it gives a derivative. Level 4 added MIN and MAX blending (§6); before it, equation 3 gives `D·fd − S·fs`. Level 5 added the clear map of §7; before it, `SET_CLEAR_MAP` is a bad packet. The version at 0x58 is as in the GL core.
   The level is the profile's driver's alone. What the core shares with the GL core has the GL core's level of the
   shared files it was built with, its interface level, and that is what every other program asks for (`CORE.md` §6,
   "Levels"): 21 at levels 1 to 4. A build with newer shared files raises the profile's level too, and writes the
@@ -266,8 +278,8 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 - `rtl/core/core_top.sv` is shared, with `ES2` = 1. It sets the parameters below.
 - **Shared modules** that differ for the profile have a parameter for what differs. With its default they are the GL
   core's. No shared file of the GL core's model has changed.
-  - `rtl/core/cmd_proc.sv`, `ES2` = 1: it writes the tag above, and the address of `SET_DEPTH` and the bits of §7 into
-    the frame descriptor (`CORE.md` §1). It keeps registers 0x40 to 0x47 and writes them into words 24 to 27 of the state snapshot
+  - `rtl/core/cmd_proc.sv`, `ES2` = 1: it writes the tag above, and the address of `SET_DEPTH`, the clear map and the
+    bits of §7 into the frame descriptor (`CORE.md` §1). It keeps registers 0x40 to 0x47 and writes them into words 24 to 27 of the state snapshot
     (`CORE.md` §4), which are 0 in the GL core. Words 0 to 23 are the same in both. A write to any other register
     number from 0x20 has no effect. A snapshot has 64 words here: texture units 2 to 7 are words 32 to 55, the rest
     is 0. The space for snapshots is the same, so a frame has at most 2,048. For a `DRAW` it adds up the components

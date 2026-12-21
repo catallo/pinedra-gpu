@@ -67,7 +67,8 @@ enum {
    P_FENCE,
    P_BIND_TEXTURE,
    P_SET_FB,
-   P_SET_DEPTH
+   P_SET_DEPTH,
+   P_SET_CLEAR_MAP
 };
 enum {
    VARYINGS = 0x10
@@ -156,7 +157,7 @@ use(struct mf_context *c,
 static uint32_t
 pieces(struct mf_context *c, unsigned pw, unsigned ph)
 {
-   static const uint8_t len[9] = {1, 2, 4, 1, 1, 3, 9, 4, 2};
+   static const uint8_t len[10] = {1, 2, 4, 1, 1, 3, 9, 4, 2, 3};
    uint8_t *mem = c->screen->mem;
    uint32_t *w = malloc(4 * (c->ncmd + 2));
    int lx = 0, ly = 0;
@@ -295,7 +296,7 @@ traced(struct mf_context *c)
    const uint64_t t = os_time_get_nano();
    const uint32_t k = mf_run(c->screen, c->cmd, c->ncmd);
    mf_wait(c->screen, k);
-   const uint32_t a = c->ending[2] >> 16;
+   const uint32_t a = c->ending[5] >> 16;
    fprintf(stderr, "pinedra pass %ux%u%s%s%s: %.2f ms%.*s\n", c->fb.width,
            c->fb.height, c->full_color ? "" : " loaded",
            a & LOAD_DEPTH ? ", depth loaded" : "",
@@ -319,7 +320,7 @@ part(struct mf_context *c, FILE *f, uint32_t a, uint32_t n)
 static void
 dump(struct mf_context *c)
 {
-   static const uint8_t len[9] = {1, 2, 4, 1, 1, 3, 9, 4, 2};
+   static const uint8_t len[10] = {1, 2, 4, 1, 1, 3, 9, 4, 2, 3};
    unsigned draws = 0;
    uint32_t prog = 0;
    for (unsigned i = 0; i < c->ncmd; i += len[c->cmd[i] >> 24])
@@ -369,6 +370,12 @@ opaque_target(const struct mf_context *c)
 }
 /* The colour's old contents do not matter: its tiles start with colour 0, or
  * without alpha, which must stay 255, with a clear to (0, 0, 0, 1) */
+/* a CLEAR_COLOR as the GPU stores it: 0xAARRGGBB (tile_renderer.sv, resolve) */
+static uint32_t
+stored(uint32_t v)
+{
+   return (v & 0xFF00FF00) | (v & 0xFF) << 16 | (v >> 16 & 0xFF);
+}
 static void
 fresh_color(struct mf_context *c)
 {
@@ -376,7 +383,8 @@ fresh_color(struct mf_context *c)
       c->full_color = !opaque_target(c); /* else loaded */
       return;
    }
-   c->full_color = true;
+   c->full_color = c->cmap_full = true;
+   c->cmap_color = 0xFF000000;
    reg(c, CLEAR_COLOR, 0xFF000000);
    reg(c, COLOR_MASK, 15);
    reg(c, SCISSOR_MIN, 0);
@@ -393,12 +401,23 @@ ending(struct mf_context *c)
    const bool deep = c->fb.zsbuf && c->deep;
    if (deep)
       mf_resource(c->fb.zsbuf->texture)->lost = c->depth_dead;
-   c->ending[0] = deep ? P_SET_DEPTH << 24 : 0;
-   c->ending[1] =
+   const struct mf_cmap *e = c->cmap ? &c->screen->cmap[c->cmap - 1] : NULL;
+   if (e && e->fb == c->cmap_fb) { /* the bits are wrong, or of another colour:
+                                      the GPU forgets them */
+      const uint32_t color = c->cmap_full ? c->cmap_color : e->color;
+      c->cmap_gen = e->gen;
+      c->cmap_sent_color = color;
+      c->ending[0] = P_SET_CLEAR_MAP << 24;
+      c->ending[1] = e->map | (e->gen != e->sent || color != e->color);
+      c->ending[2] = color;
+   } else
+      c->ending[0] = c->ending[1] = c->ending[2] = 0;
+   c->ending[3] = deep ? P_SET_DEPTH << 24 : 0;
+   c->ending[4] =
       deep
          ? c->depth_at
          : 0; /* nothing looked at depth or stencil: neither loaded nor stored */
-   c->ending[2] = P_FRAME_END << 24 |
+   c->ending[5] = P_FRAME_END << 24 |
                   ((c->show ? 0 : OFFSCREEN) |
                    (c->full_color || !c->fb.cbufs[0] ? DISCARD : 0) |
                    (deep ? (c->screen->less & LESS_DEPTH || c->depth_dead
@@ -422,8 +441,11 @@ early(struct mf_context *c, unsigned tris)
 static void
 whole(struct mf_context *c)
 {
-   for (int i = 0; i < 3; i++)
+   for (int i = 0; i < 6; i++)
       word(c, c->ending[i]);
+   mtx_lock(&c->screen->lock);
+   mf_cmap_sent(c);
+   mtx_unlock(&c->screen->lock);
 } /* the end among the commands */
 void
 mf_flush(struct mf_context *c)
@@ -552,10 +574,12 @@ begin(struct mf_context *c)
    c->seq = p_atomic_inc_return(&c->screen->seq);
    c->ncmd = c->known = c->given = c->fresh = 0;
    c->cut = c->again = false;
+   c->parts_ok = c->fb.width <= MF_MAX_SIDE && c->fb.height <= MF_MAX_SIDE &&
+                 DIV_ROUND_UP(c->fb.width, 32) *
+                       DIV_ROUND_UP(c->fb.height, 32) <=
+                    MF_MAX_TILES; /* else drawn in pieces */
    c->parts = c->screen->parts && !c->screen->trace && c->screen->dump < 0 &&
-              c->fb.width <= MF_MAX_SIDE && c->fb.height <= MF_MAX_SIDE &&
-              DIV_ROUND_UP(c->fb.width, 32) * DIV_ROUND_UP(c->fb.height, 32) <=
-                 MF_MAX_TILES; /* those need all commands at once */
+              c->parts_ok; /* those need all commands at once */
    c->uni_ok = c->full_color = c->full_depth = c->drawn = false;
    c->changed = true;
    c->states = c->draws = 0;
@@ -580,6 +604,14 @@ begin(struct mf_context *c)
    word(c, a);
    word(c, c->fb.width | c->fb.height << 16);
    word(c, st);
+   /* a target drawn in pieces has none: the GPU knows the target of a piece */
+   c->cmap_full = false;
+   c->cmap_fb = a;
+   c->cmap = cs && c->parts_ok
+                ? mf_cmap_take(c->screen, a, c->fb.width, c->fb.height, st)
+                : 0;
+   if (!c->cmap)
+      mf_cmap_forget(c->screen, a, st * c->fb.height);
    c->deep = c->depth_dead = false;
    if (zaddr)
       c->depth_at = zaddr;
@@ -1013,8 +1045,10 @@ clear(struct pipe_context *p, unsigned buffers,
                     opaque_target(c) ? 1 : color->f[3]};
       reg(c, CLEAR_COLOR, rgba(f));
       reg(c, COLOR_MASK, 15);
-      if (full)
-         c->full_color = true;
+      if (full) {
+         c->full_color = c->cmap_full = true;
+         c->cmap_color = stored(rgba(f));
+      }
       c->black = full && !(rgba(color->f) & 0xFFFFFF);
    }
    if (c->drawn)

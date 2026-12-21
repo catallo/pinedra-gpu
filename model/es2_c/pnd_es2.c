@@ -33,7 +33,7 @@ enum {
     STENCIL_OP_BACK,
     BLEND_ALPHA
 };
-enum { OP_NOP, OP_SET_REG, OP_DRAW, OP_CLEAR, OP_FRAME_END, OP_FENCE, OP_BIND_TEXTURE, OP_SET_FB, OP_SET_DEPTH };
+enum { OP_NOP, OP_SET_REG, OP_DRAW, OP_CLEAR, OP_FRAME_END, OP_FENCE, OP_BIND_TEXTURE, OP_SET_FB, OP_SET_DEPTH, OP_SET_CLEAR_MAP };
 enum { DISCARD = 1, OFFSCREEN = 2, KEEP_DEPTH = 4, LOAD_DEPTH = 8 };
 enum { K_ALU, K_SCL, K_TEX, K_KILL, K_LOOP, K_BRK, K_ENDLOOP, K_END };
 enum { RGBA8888, RGB565, RGBA5551, RGBA4444, L8, A8, LA88, ROWS = 8 };
@@ -110,6 +110,7 @@ struct pnd_es2 {
     struct program *progs;
     struct block *arena;
     struct tile t;
+    uint32_t cmap, cmap_color; /* the clear map: word 1 of SET_CLEAR_MAP (address, bit 0 FORGET), its colour */
 };
 
 static int fail(struct pnd_es2 *g, int e)
@@ -1111,11 +1112,41 @@ static void draw_tile(struct pnd_es2 *g, const struct rec *r, int tx, int ty)
 }
 
 /* ---- commands (gpu.py) ---- */
+/* a clear of the whole tile (its part inside the target: w x h) */
+static bool whole(const struct rec *r, int tx, int ty, int w, int h)
+{
+    const uint32_t *s = r->st->r;
+    return r->clear && (s[SCISSOR_MIN] & 0xFFFF) <= (uint32_t)(tx * TILE) && s[SCISSOR_MIN] >> 16 <= (uint32_t)(ty * TILE) &&
+           (s[SCISSOR_MAX] & 0xFFFF) >= (uint32_t)(tx * TILE + w) && s[SCISSOR_MAX] >> 16 >= (uint32_t)(ty * TILE + h);
+}
+
+/* the tile starts without a load and has nothing but clears of the whole tile (gpu.py plain) */
+static bool plain(const struct pnd_es2 *g, const struct bin *b, int tx, int ty, int w, int h, int flags)
+{
+    const struct rec *first = g->rec[b->rec[0]];
+    const uint32_t *s = first->st->r;
+    bool fw = whole(first, tx, ty, w, h);
+    if (!(flags & DISCARD) && !(fw && first->clear & 1 && (s[COLOR_MASK] & 15) == 15))
+        return false;
+    if (flags & LOAD_DEPTH && !(fw && (first->clear & 6) == 6 && s[DEPTH] >> 4 & 1 && s[STENCIL_FUNC] >> 24 == 0xFF))
+        return false;
+    for (uint32_t k = 0; k < b->n; k++)
+        if (!whole(g->rec[b->rec[k]], tx, ty, w, h))
+            return false;
+    return true;
+}
+
 static void frame_end(struct pnd_es2 *g, int flags)
 {
     const struct fb *f = &g->now.fb;
     struct tile *t = &g->t;
+    uint32_t map = g->cmap & ~7u, bits[64] = {0};
+    int nx = (f->w + TILE - 1) / TILE;
     g->stats.frames++;
+    if (map && !(g->cmap & 1))
+        for (int k = 0; k < 64; k++)
+            bits[k] = rd32(g, map + 4 * k);
+    g->cmap &= ~1u;
     for (int tx = 0; tx < 64; tx++)
         for (int ty = 0; ty < 64; ty++) {
             struct bin *b = &g->bin[ty * 64 + tx];
@@ -1147,12 +1178,25 @@ static void frame_end(struct pnd_es2 *g, int flags)
                     t->z[y * TILE + x] = v & 0xFFFFFF;
                     t->s[y * TILE + x] = v >> 24;
                 }
+            bool pl = plain(g, b, tx, ty, w, h, flags);
             for (uint32_t k = 0; k < b->n; k++) {
                 const struct rec *r = g->rec[b->rec[k]];
                 if (r->clear)
                     clear_tile(t, r, tx, ty);
                 else
                     draw_tile(g, r, tx, ty);
+            }
+            if (map) {
+                const uint8_t *c = t->c[0];
+                int n = ty * nx + tx;
+                bool was = bits[n >> 5] >> (n & 31) & 1;
+                pl = pl && ((uint32_t)c[3] << 24 | c[0] << 16 | c[1] << 8 | c[2]) == g->cmap_color;
+                bits[n >> 5] = (bits[n >> 5] & ~(1u << (n & 31))) | (uint32_t)pl << (n & 31);
+                if (pl && was && !(flags & KEEP_DEPTH)) {
+                    g->stats.kept++; /* its colour is in memory already */
+                    b->n = 0;
+                    continue;
+                }
             }
             EACH
             {
@@ -1163,6 +1207,9 @@ static void frame_end(struct pnd_es2 *g, int flags)
                 EACH wr32(g, f->depth + AT, (uint32_t)t->s[y * TILE + x] << 24 | t->z[y * TILE + x]);
             b->n = 0;
         }
+    if (map)
+        for (int k = 0; k < 64; k++)
+            wr32(g, map + 4 * k, bits[k]);
     while (g->arena && g->arena->next) {
         struct block *b = g->arena;
         g->arena = b->next;
@@ -1317,11 +1364,11 @@ const struct pnd_es2_stats *pnd_es2_get_stats(const struct pnd_es2 *g)
 
 int pnd_es2_run(struct pnd_es2 *g, const uint32_t *w, size_t n)
 {
-    static const uint8_t len[9] = {1, 2, 4, 1, 1, 3, 9, 4, 2};
+    static const uint8_t len[10] = {1, 2, 4, 1, 1, 3, 9, 4, 2, 3};
     for (size_t i = 0; i < n;) {
         uint32_t op = w[i] >> 24, a = w[i] >> 16 & 255, b = w[i] & 0xFFFF;
         const uint32_t *p = w + i;
-        if (op > 8 || i + len[op] > n)
+        if (op > 9 || i + len[op] > n)
             return fail(g, PND_ES2_BAD_PACKET);
         switch (op) {
         case OP_SET_REG:
@@ -1345,6 +1392,7 @@ int pnd_es2_run(struct pnd_es2 *g, const uint32_t *w, size_t n)
         case OP_SET_FB:
             g->now.fb = (struct fb){
                 .base = p[1], .w = p[2] & 0xFFFF, .h = p[2] >> 16, .stride = p[3], .depth = g->now.fb.depth};
+            g->cmap = 0;
             g->snap = NULL;
             if (g->now.fb.w > 2048 || g->now.fb.h > 2048 ||
                 (g->now.fb.w + TILE - 1) / TILE * ((g->now.fb.h + TILE - 1) / TILE) > 2048)
@@ -1353,6 +1401,10 @@ int pnd_es2_run(struct pnd_es2 *g, const uint32_t *w, size_t n)
         case OP_SET_DEPTH:
             g->now.fb.depth = p[1];
             g->snap = NULL;
+            break;
+        case OP_SET_CLEAR_MAP:
+            g->cmap = p[1];
+            g->cmap_color = p[2];
             break;
         }
         i += len[op];

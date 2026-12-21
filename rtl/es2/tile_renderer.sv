@@ -14,6 +14,9 @@
 // A state's texture descriptors go from its snapshot into texel_unit.sv, once the state slot that they are for is free.
 // Depth and stencil stay in memory between frames on request (SPEC_ES2 §7): a second pass of the load and of the
 // resolve moves them.
+// The clear map (SPEC_ES2 §7, descriptor word 6): a bit a tile, read before the first tile and written back before the
+// fence. A tile that ends plain (not loaded, nothing but clears of the whole tile) in the map's colour sets its bit;
+// with the bit already set, its colour is in memory, and the tile is not written out.
 
 module tile_renderer #(
     parameter bit EZ = 1'b1                 // early depth rejection
@@ -83,6 +86,21 @@ module tile_renderer #(
     logic [31:0] fb_base, fb_stride, table_base, state_base, fence_addr, fence_val;
     logic [11:0] fb_w, fb_h;
     logic [15:0] tiles_x, tiles_y;
+    // the clear map: on, its address (word 6 [31:3]), FORGET (old bits are 0), its colour as stored
+    logic        cm_on, cm_forget;
+    logic [31:0] cm_addr, cm_color;
+    logic [10:0] cm_row, cm_t;               // index of the tile row's first tile; of the current tile
+    logic [5:0]  cm_k;                       // word being loaded, cleared or written back
+    logic [1:0]  cm_wait;                    // clocks until cm_q holds word cm_k
+    logic        cm_match;                   // the current buffer's start value is the map's colour
+    logic [4:0]  cm_ra, cm_wa;               // the bits' RAM: read address, write address
+    logic        cm_we;
+    logic [63:0] cm_wd, cm_q;
+    logic [63:0] cm_ram [32];
+    always_ff @(posedge clk) begin
+        if (cm_we) cm_ram[cm_wa] <= cm_wd;
+        cm_q <= cm_ram[cm_ra];
+    end
 
     // tile position
     logic [15:0] tx, ty;
@@ -392,7 +410,7 @@ module tile_renderer #(
         S_IDLE, S_DESC, S_TILE, S_LOAD, S_ENTRY, S_REC, S_REC_END, S_SNAP, S_SNAP_SLOT,
         S_SNAP_WR, S_BANK, S_PROG, S_PROG_RD, S_REC_LOAD, S_LDEC, S_LDRAIN, S_CLEAR_DEC, S_CLEAR_FOLD, S_CLEAR_DRAIN, S_CLEAR_SET,
         S_CLEAR, S_TEND,
-        S_FENCE, S_DONE
+        S_CMAP, S_FENCE, S_CMAP_WB, S_DONE
     } state_t;
     state_t state;
     // the sequencer uses the direct ports or is about to (the resolve does not start)
@@ -506,7 +524,8 @@ module tile_renderer #(
 
     always_ff @(posedge clk) begin
         done <= 1'b0; prep_start <= 1'b0; rf_start <= 1'b0; item_valid <= 1'b0; item_last <= 1'b0; rec_load <= 1'b0; st_wr <= 1'b0;
-        rb_wr <= 1'b0; wo_go <= 1'b0;
+        rb_wr <= 1'b0; wo_go <= 1'b0; cm_we <= 1'b0;
+        cm_match <= resolve(g_color[cur_buf]) == cm_color;
         bk_look <= 1'b0; pb_take <= 1'b0; ub_take <= 1'b0; cfg_we <= 1'b0; prog_we <= 1'b0; uni_we <= 1'b0;
         if (bk_wait != 3'd0) bk_wait <= bk_wait - 3'd1;
         if (prog_we || uni_we) ld_a <= ld_a + 10'd1;
@@ -565,6 +584,9 @@ module tile_renderer #(
                     rs_run <= 1'b1; nrd = 1'b1; rs_row <= 6'd0; rs_i <= 6'd0;
                     rs_rows <= res_rows[rq]; rs_nb <= (res_cols[rq] + 6'd1) >> 1;
                     wo_go <= 1'b1;
+                end else if (!res_pend[rq] && res_pend[!rq]) begin
+                    // the tile before was not written out (the clear map): the next one is in the other buffer
+                    rq <= !rq;
                 end
             end else if (rs_take) begin
                 if (rs_i + 6'd1 == rs_nb) begin
@@ -598,7 +620,7 @@ module tile_renderer #(
             inv_run <= 1'b1; inv_a <= 10'd0; g_cur[0] <= 10'd0; g_cur[1] <= 10'd0;
             ddr_rd <= 1'b1; ddr_addr <= desc_addr[31:3]; ddr_burstcnt <= 8'd8;
             rx_left <= 8'd8; rx_k <= 8'd0; rx_busy <= 1'b1;
-            state_valid <= 1'b0;
+            state_valid <= 1'b0; cm_on <= 1'b0;
             state <= S_DESC;
         end
         S_DESC: begin
@@ -611,12 +633,30 @@ module tile_renderer #(
                 3'd3: begin table_base <= sq_dout[31:0]; tiles_x <= sq_dout[47:32]; tiles_y <= sq_dout[63:48]; end
                 3'd4: begin state_base <= sq_dout[31:0]; depth_base <= sq_dout[63:32]; end
                 3'd5: begin fence_addr <= sq_dout[31:0]; fence_val <= sq_dout[63:32]; end
+                3'd6: begin cm_on <= sq_dout[31:3] != 29'd0; cm_forget <= sq_dout[0];
+                           cm_addr <= {sq_dout[31:3], 3'b000}; cm_color <= sq_dout[63:32]; end
                 default: ;
             endcase
             if (!rx_busy) begin
-                ty <= 16'd0; tile_row_base <= fb_base;
+                ty <= 16'd0; tile_row_base <= fb_base; cm_row <= 11'd0;
                 rf_start <= !bad_desc;
-                state <= bad_desc ? S_DONE : S_TILE;
+                cm_k <= 6'd0;
+                // the map's 32 words: read, or 0 under FORGET
+                if (!bad_desc && cm_on && !cm_forget) begin
+                    ddr_rd <= 1'b1; ddr_addr <= cm_addr[31:3]; ddr_burstcnt <= 8'd32;
+                    rx_left <= 8'd32; rx_k <= 8'd0; rx_busy <= 1'b1;
+                end
+                state <= bad_desc ? S_DONE : cm_on ? S_CMAP : S_TILE;
+            end
+        end
+        S_CMAP: begin
+            if (cm_forget) begin
+                cm_we <= 1'b1; cm_wa <= cm_k[4:0]; cm_wd <= 64'd0;
+                cm_k <= cm_k + 6'd1;
+                if (cm_k == 6'd31) state <= S_TILE;
+            end else begin
+                if (rx_beat) begin cm_we <= 1'b1; cm_wa <= rx_k[4:0]; cm_wd <= sq_dout; end
+                if (!rx_busy && !rx_beat) state <= S_TILE;
             end
         end
         // ----------------------------------------------------------
@@ -626,8 +666,10 @@ module tile_renderer #(
             else if (16'(rf_ty) != ty) begin
                 ty <= ty + 16'd1;
                 tile_row_base <= tile_row_base + (fb_stride <<< 5);
+                cm_row <= cm_row + 11'(tiles_x);
             end else begin
                 logic [11:0] cw, ch;
+                cm_t <= cm_row + 11'(rf_tx); cm_ra <= 5'((cm_row + 11'(rf_tx)) >> 6);
                 cw = fb_w - {rf_tx[6:0], 5'd0}; ch = fb_h - {rf_ty[6:0], 5'd0};
                 tx <= 16'(rf_tx);
                 tile_x0 <= {rf_tx, 5'd0}; tile_y0 <= {rf_ty, 5'd0};
@@ -914,15 +956,27 @@ module tile_renderer #(
         // ---- tile end: the tile waits in its buffer for the resolve; the next tile goes on ----
         S_TEND: begin
             if (loaded) begin
-                res_pend[cur_buf] <= 1'b1;
-                res_base[cur_buf] <= tile_row_base + {18'd0, tile_x0, 2'b00};
-                res_rows[cur_buf] <= rows; res_cols[cur_buf] <= cols;
-                rs_age <= 2'd3;
+                logic plain;
+                plain = pristine && cm_match;
+                // the clear map: a plain tile whose bit was set is in memory already
+                if (!(cm_on && plain && cm_q[cm_t[5:0]] && !keep_z)) begin
+                    res_pend[cur_buf] <= 1'b1;
+                    res_base[cur_buf] <= tile_row_base + {18'd0, tile_x0, 2'b00};
+                    res_rows[cur_buf] <= rows; res_cols[cur_buf] <= cols;
+                    rs_age <= 2'd3;
+                end
+                if (cm_on) begin
+                    cm_we <= 1'b1; cm_wa <= cm_t[10:6]; cm_wd <= cm_q;
+                    cm_wd[cm_t[5:0]] <= plain;
+                end
             end
             state <= S_TILE;
         end
         S_FENCE: if (res_pend == 2'b00 && !rs_run && !wo_run && !wo_go) begin   // after the last write-out
-            if (fence_addr == 32'd0) begin
+            if (cm_on) begin
+                cm_k <= 6'd0; cm_ra <= 5'd0; cm_wait <= 2'd2;
+                state <= S_CMAP_WB;
+            end else if (fence_addr == 32'd0) begin
                 state <= S_DONE;
             end else begin
                 ddr_we <= 1'b1; ddr_addr <= fence_addr[31:3]; ddr_burstcnt <= 8'd1;
@@ -933,6 +987,20 @@ module tile_renderer #(
                 end
             end
         end
+        // ---- the clear map back to memory, a word a write, before the fence ----
+        S_CMAP_WB: begin
+            if (ddr_we) begin
+                if (!ddr_busy) begin
+                    ddr_we <= 1'b0;
+                    cm_k <= cm_k + 6'd1; cm_ra <= cm_k[4:0] + 5'd1; cm_wait <= 2'd2;
+                    if (cm_k == 6'd31) begin cm_on <= 1'b0; state <= S_FENCE; end
+                end
+            end else if (cm_wait != 2'd0) cm_wait <= cm_wait - 2'd1;
+            else begin
+                ddr_we <= 1'b1; ddr_addr <= cm_addr[31:3] + 29'(cm_k); ddr_burstcnt <= 8'd1;
+                ddr_din <= cm_q; ddr_be <= 8'hFF;
+            end
+        end
         S_DONE: begin
             done <= 1'b1;
             state <= S_IDLE;
@@ -940,7 +1008,7 @@ module tile_renderer #(
         default: state <= S_IDLE;
         endcase
         if (rst) begin
-            state <= S_IDLE; done <= 1'b0; ddr_rd <= 1'b0; ddr_we <= 1'b0; rx_left <= 8'd0; rx_busy <= 1'b0; r_snap <= 1'b0;
+            state <= S_IDLE; done <= 1'b0; ddr_rd <= 1'b0; cm_on <= 1'b0; cm_we <= 1'b0; ddr_we <= 1'b0; rx_left <= 8'd0; rx_busy <= 1'b0; r_snap <= 1'b0;
             prep_start <= 1'b0; item_valid <= 1'b0; item_last <= 1'b0; rec_load <= 1'b0; st_wr <= 1'b0; dir_mode <= 1'b0;
             rb_wr <= 1'b0; wo_go <= 1'b0; loaded <= 1'b0;
             ez_inc <= 2'b00;

@@ -14,7 +14,7 @@ from pinedra.es2.gpu import DISCARD, KEEP_DEPTH, LOAD_DEPTH, Gpu  # noqa: E402
 from pinedra.es2.host import pack_program, pack_uniforms  # noqa: E402
 from pinedra.es2.hwimage import build_image  # noqa: E402
 
-HEAP, DESC, FENCE = 0x400000, 0x3FFF00, 0x3FFF80
+HEAP, DESC, FENCE, MAP = 0x400000, 0x3FFF00, 0x3FFF80, 0x3FF000
 COORD, FACE, KILLS, HALF = 1 << 22, 1 << 23, 1 << 21, 1 << 24
 src, ins = core.src, core.ins
 
@@ -23,7 +23,8 @@ class Capture(Gpu):
     """Writes the binned frame into the memory before it renders it"""
 
     def frame_end(self, flags):
-        build_image(self.bins, self.fb, HEAP, DESC, FENCE, 0x600DF00D, flags).to_memory(self.mem)
+        build_image(self.bins, self.fb, HEAP, DESC, FENCE, 0x600DF00D, flags, self.cmap).to_memory(self.mem)
+        self.map = self.cmap[0] & ~7
         self.before = bytes(self.mem.data)
         self.records = sum(len(b) for b in self.bins.values())
         Gpu.frame_end(self, flags)
@@ -116,7 +117,7 @@ def random_textures(r, s):
     texture's format"""
     out, at = [], TB
     for _ in range(12):
-        d, size = random_texture(r, at, DESC - at, 8)
+        d, size = random_texture(r, at, MAP - at, 8)
         s.mem.write(at, r.randbytes(size))
         out.append(d)
         at += size
@@ -179,9 +180,22 @@ def random_frame(seed):
         s.mem.write(ZB + y * align(w * 4, 64), r.randbytes(4 * w))
     textures = random_textures(r, s)
     shaders = [Shader(r, s, small) for _ in range(r.choice([1, 2, 3, 6, 9]))]
+    rgba = [r.randrange(256) for _ in range(4)]
+    if r.random() < 0.5:  # a clear map (ES2 §7), mostly of the clear's colour; the tiles whose bit is set hold it
+        stored = S.rgba_pack(*rgba)
+        stored = stored & 0xFF00FF00 | (stored & 255) << 16 | stored >> 16 & 255 if r.random() < 0.8 else r.getrandbits(32)
+        nx, ny = (w + 31) // 32, (h + 31) // 32
+        bits = [r.random() < 0.7 for _ in range(nx * ny)]
+        for t, b in enumerate(bits):
+            if b:
+                tx, ty = t % nx, t // nx
+                for y in range(ty * 32, min(h, ty * 32 + 32)):
+                    s.mem.write(FB + y * align(w * 4, 64) + tx * 128, stored.to_bytes(4, "little") * min(32, w - tx * 32))
+        s.mem.write(MAP, sum(b << t for t, b in enumerate(bits)).to_bytes(256, "little"))
+        s.cw.set_clear_map(MAP, stored, r.random() < 0.2)
     if r.random() < 0.6:
         s.cw.set_reg(S.DEPTH, 0x1F)
-        s.clear([r.randrange(256) for _ in range(4)], r.choice([0xFFFFFF, r.getrandbits(24)]), r.randrange(256))
+        s.clear(rgba, r.choice([0xFFFFFF, r.getrandbits(24)]), r.randrange(256))
     random_draws(r, s, w, h, shaders, textures, r.choice([1, 3, 8, 20]))
     s.end(DISCARD * r.randrange(2) | KEEP_DEPTH * r.randrange(2) | LOAD_DEPTH * r.randrange(2))
     return s
@@ -257,8 +271,41 @@ def textures():
     return s
 
 
+def plain(on):
+    """600 x 450 cleared; with the clear map (`on`), its colour in memory where most bits are set. Small triangles in some
+    tiles, a clear of another colour over a block of whole tiles, so tiles kept, written plain and drawn alternate"""
+    r = random.Random(5)
+    w, h = 600, 450
+    nx, ny = (w + 31) // 32, (h + 31) // 32
+    s = Scene(w, h)
+    s.gpu = Capture(s.mem)
+    color = 0xFF503C28
+    if on:
+        bits = [r.random() < 0.8 for _ in range(nx * ny)]
+        for t, b in enumerate(bits):
+            for y in range(t // nx * 32, min(h, t // nx * 32 + 32)) if b else ():
+                s.mem.write(FB + y * align(w * 4, 64) + t % nx * 128, color.to_bytes(4, "little") * min(32, w - t % nx * 32))
+        s.mem.write(MAP, sum(b << t for t, b in enumerate(bits)).to_bytes(256, "little"))
+        s.cw.set_clear_map(MAP, color)
+    s.cw.set_reg(S.DEPTH, 0x1F)
+    s.clear((0x50, 0x3C, 0x28, 0xFF))
+    s.cw.set_reg(S.SCISSOR_MIN, 64 | 96 << 16)
+    s.cw.set_reg(S.SCISSOR_MAX, 160 | 192 << 16)
+    s.clear((0x10, 0x90, 0x20, 0xFF))
+    s.cw.set_reg(S.SCISSOR_MIN, 0)
+    s.cw.set_reg(S.SCISSOR_MAX, h << 16 | w)
+    s.shader([ins(core.END, op=0, a=src(0), b=src(0), c=src(0), sat=True)])
+    for _ in range(60):
+        x, y = r.uniform(0, w), r.uniform(0, h)
+        s.draw([(x, y, 0.5, 1.0, (1, 0, 0, 1)), (x + 9, y, 0.5, 1.0, (0, 1, 0, 1)), (x + 4, y + 9, 0.5, 1.0, (0, 0, 1, 1))])
+    s.end(DISCARD)
+    return s
+
+
 if __name__ == "__main__":
-    if sys.argv[1] in ("picture", "textures"):
+    if sys.argv[1] in ("plain", "plain0"):
+        s = plain(sys.argv[1] == "plain")
+    elif sys.argv[1] in ("picture", "textures"):
         s = picture() if sys.argv[1] == "picture" else textures()
     else:
         s = random_frame(int(sys.argv[1]))
@@ -272,6 +319,10 @@ if __name__ == "__main__":
         for base in (FB, ZB):
             for a in range(base, base + g.fb.stride * g.fb.height, 8):
                 f.write("%06x%016x\n" % (a >> 3, word(after, a)))
+        if g.map:
+            for a in range(g.map, g.map + 256, 8):
+                f.write("%06x%016x\n" % (a >> 3, word(after, a)))
         f.write("%06x%016x\n" % (FENCE >> 3, 0x600DF00D))
+    print("tiles kept by the clear map:", g.stats["kept"], file=sys.stderr)
     with open("info.txt", "w") as f:
         f.write("%x %x %d %d %d %d %d\n" % (DESC, FB, g.fb.width, g.fb.height, g.fb.stride, g.records, g.stats["pixels"]))

@@ -2,7 +2,7 @@
 module tb_es2_tile;
     logic clk = 0, rst = 1; always #5 clk = ~clk;
     localparam int MW = 20;                     // 2^20 words of 8 bytes
-    logic [63:0] mem [1 << MW]; logic [87:0] img [1 << MW]; logic [87:0] want [1 << 18];
+    logic [63:0] mem [1 << MW]; logic [87:0] img [1 << MW]; logic [87:0] want [1 << 19];
 
     logic start = 0, busy, done, bad_desc, out_offscreen;
     logic [31:0] desc_addr, stat_tiles, stat_records, stat_pixels, stat_cycles, out_fb_base;
@@ -51,7 +51,7 @@ module tb_es2_tile;
         void'($value$plusargs("busy=%d", BUSY)); void'($value$plusargs("seed=%d", seed)); void'($urandom(seed));
         fd = $fopen("info.txt", "r"); void'($fscanf(fd, "%h %h %d %d %d %d %d", desc_addr, fb, w, h, stride, recs, px)); $fclose(fd);
         for (int i = 0; i < 1 << MW; i++) begin mem[i] = 0; img[i] = '1; end
-        for (int i = 0; i < 1 << 18; i++) want[i] = '1;
+        for (int i = 0; i < 1 << 19; i++) want[i] = '1;
         $readmemh("mem.hex", img); $readmemh("want.hex", want);
         for (int i = 0; i < 1 << MW && !(&img[i]); i++) mem[img[i][64 +: MW]] = img[i][63:0];
         repeat (8) @(posedge clk); #1; rst = 0;

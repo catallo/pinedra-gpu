@@ -2,7 +2,8 @@
 
 from ..commands import header
 
-OP_NOP, OP_SET_REG, OP_DRAW, OP_CLEAR, OP_FRAME_END, OP_FENCE, OP_BIND_TEXTURE, OP_SET_FB, OP_SET_DEPTH = range(9)
+(OP_NOP, OP_SET_REG, OP_DRAW, OP_CLEAR, OP_FRAME_END, OP_FENCE, OP_BIND_TEXTURE, OP_SET_FB, OP_SET_DEPTH,
+ OP_SET_CLEAR_MAP) = range(10)
 
 PACKET_WORDS = {
     OP_NOP: 1,
@@ -14,7 +15,9 @@ PACKET_WORDS = {
     OP_BIND_TEXTURE: 9,
     OP_SET_FB: 4,
     OP_SET_DEPTH: 2,
+    OP_SET_CLEAR_MAP: 3,
 }
+FORGET = 1  # SET_CLEAR_MAP word 1 bit 0: the map's bits are not valid (for one frame)
 
 VARYINGS = 0x10  # DRAW field A: this plus the number of varyings. 0 and 1 are the GL core's vertex formats
 DISCARD, OFFSCREEN, KEEP_DEPTH, LOAD_DEPTH = 1, 2, 4, 8  # FRAME_END field A
@@ -57,3 +60,9 @@ class CommandWriter:
         self.words += [header(OP_SET_FB), base, (width & 0xFFFF) | (height << 16), stride]
         if depth_base:
             self.words += [header(OP_SET_DEPTH), depth_base]
+
+    def set_clear_map(self, addr, color, forget=False):
+        """The clear map of the target that SET_FB named last (ES2 §7): 256 bytes at `addr`, for tiles in `color`
+        (0xAARRGGBB as stored)"""
+        assert addr % 8 == 0
+        self.words += [header(OP_SET_CLEAR_MAP), addr | (FORGET if forget else 0), color & 0xFFFFFFFF]

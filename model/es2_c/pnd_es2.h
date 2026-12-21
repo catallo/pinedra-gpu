@@ -12,6 +12,7 @@ extern "C" {
 struct pnd_es2;
 struct pnd_es2_stats {
     uint64_t triangles, culled, quads, pixels, killed, instructions, frames;
+    uint64_t kept; /* tiles the clear map left in memory (SPEC_ES2 §7) */
 };
 enum { PND_ES2_OK, PND_ES2_BAD_PACKET, PND_ES2_BAD_ADDRESS, PND_ES2_BAD_PROGRAM, PND_ES2_NO_MEMORY };
 

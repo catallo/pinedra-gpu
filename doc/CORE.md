@@ -36,7 +36,9 @@ aligned.
 | 4 | [63:32] | with the parameter `ES2`: base of depth and stencil (byte address, 64-aligned); else 0 |
 | 5 | [31:0] | fence address (byte address, 4-aligned); 0 = none |
 | 5 | [63:32] | fence value, written when the frame is complete |
-| 6–7 | | reserved, 0 |
+| 6 | [31:3], [0] | with the parameter `ES2`: the clear map's address (0 = none), `FORGET` (`SPEC_ES2.md` §7); else 0 |
+| 6 | [63:32] | with the parameter `ES2`: the clear map's colour, as stored; else 0 |
+| 7 | | reserved, 0 |
 
 ## 2. Tile table and tile lists
 
