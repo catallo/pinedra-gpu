@@ -15,7 +15,7 @@
 #    performance overlay at the swap (overlay.c, check_overlay.py): the program's next frame as without it, the panel
 #    at the top right and nothing else changed, its draws in the program's frame.
 # 4. Clear maps (cmap.c): frames of a clear and a square, with what the CPU writes into the target between them, read
-#    back exactly; the window's frames must keep tiles.
+#    back exactly; the window's frames must keep tiles, and find tiles by their signatures.
 # SHADERS=N sets the number of random programs of each kind (default 300). PND_IMAGE names another image.
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -70,10 +70,12 @@ done < <(GALLIUM_DRIVER=pinedra PND_ES2_GPU=model $H/alpha 2> /dev/null | grep "
 echo "== Clear maps: tiles that hold the colour of the clear are not written again (PND_ES2_STATS=1)"
 GALLIUM_DRIVER=pinedra PND_ES2_GPU=model PND_ES2_STATS=1 $H/cmap > /tmp/cmap.log 2>&1 || bad=1
 n=$(grep -c "^case .* ok$" /tmp/cmap.log || true)
-[ "$n" = 5 ] || { grep "^case" /tmp/cmap.log; echo "the clear map cases: $n of 5 ok"; bad=1; }
+[ "$n" = 6 ] || { grep "^case" /tmp/cmap.log; echo "the clear map cases: $n of 6 ok"; bad=1; }
 k=$(sed -nE "s/^pinedra picture .* ([0-9]+) tiles kept.*/\1/p" /tmp/cmap.log | awk "{ n += \$1 } END { print n + 0 }")
 [ "$k" -gt 0 ] || { echo "no tile kept in the frames of the window"; bad=1; }
-echo "$n cases ok, $k tiles kept"
+q=$(sed -nE "s/^pinedra picture .* ([0-9]+) found by their signature.*/\1/p" /tmp/cmap.log | awk "{ n += \$1 } END { print n + 0 }")
+[ "$q" -gt 0 ] || { echo "no tile found by its signature in the frames of the window"; bad=1; }
+echo "$n cases ok, $k tiles kept, $q found by their signature"
 echo "== The performance overlay at the swap (PND_HUD=1 and 5, PND_ES2_THREAD=1)"
 O=/w/es2/overlay; rm -rf $O; mkdir -p $O/off $O/on $O/det $O/thr
 export GALLIUM_DRIVER=pinedra PND_ES2_GPU=model

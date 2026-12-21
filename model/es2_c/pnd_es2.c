@@ -1121,6 +1121,22 @@ static bool whole(const struct rec *r, int tx, int ty, int w, int h)
 }
 
 /* the tile starts without a load and has nothing but clears of the whole tile (gpu.py plain) */
+/* CRC-32C (reflected, 0x82F63B78) of one byte, without the final inversion */
+static uint32_t crc_byte(uint32_t c, uint8_t v)
+{
+    c ^= v;
+    for (int i = 0; i < 8; i++)
+        c = c >> 1 ^ (c & 1 ? 0x82F63B78u : 0);
+    return c;
+}
+
+static uint32_t crc_word(uint32_t c, uint32_t v)
+{
+    for (int i = 0; i < 4; i++)
+        c = crc_byte(c, v >> 8 * i);
+    return c;
+}
+
 static bool plain(const struct pnd_es2 *g, const struct bin *b, int tx, int ty, int w, int h, int flags, bool kept)
 {
     const struct rec *first = g->rec[b->rec[0]];
@@ -1141,11 +1157,17 @@ static void frame_end(struct pnd_es2 *g, int flags)
     const struct fb *f = &g->now.fb;
     struct tile *t = &g->t;
     uint32_t map = g->cmap & ~7u, bits[64] = {0};
-    int nx = (f->w + TILE - 1) / TILE;
+    int nx = (f->w + TILE - 1) / TILE, ny = (f->h + TILE - 1) / TILE;
+    /* the signatures (level 6): after the bits, whole 64-bit words of them */
+    const bool sigs = map && g->cmap & 2;
+    const int nsig = sigs ? (imin(nx * ny, 2048) + 1) & ~1 : 0;
+    static uint32_t sig[2048];
     g->stats.frames++;
     if (map && !(g->cmap & 1))
         for (int k = 0; k < 64; k++)
             bits[k] = rd32(g, map + 4 * k);
+    for (int k = 0; k < nsig; k++)
+        sig[k] = g->cmap & 1 ? 0 : rd32(g, map + 256 + 4 * k);
     g->cmap &= ~1u;
     for (int tx = 0; tx < 64; tx++)
         for (int ty = 0; ty < 64; ty++) {
@@ -1208,11 +1230,26 @@ static void frame_end(struct pnd_es2 *g, int flags)
                     continue;
                 }
             }
-            EACH
-            {
-                const uint8_t *c = t->c[y * TILE + x];
-                wr32(g, f->base + AT, (uint32_t)c[3] << 24 | c[0] << 16 | c[1] << 8 | c[2]);
+            bool same = false;
+            if (sigs) {
+                uint32_t crc = 0xFFFFFFFFu;
+                for (int y = 0; y < h; y++)
+                    for (int x = 0; x < ((w + 1) & ~1); x++) {
+                        const uint8_t *c = t->c[y * TILE + x];
+                        crc = crc_word(crc, x < w ? (uint32_t)c[3] << 24 | c[0] << 16 | c[1] << 8 | c[2] : 0);
+                    }
+                crc |= 1;
+                same = sig[n] == crc;
+                sig[n] = crc;
+                if (same)
+                    g->stats.same++; /* memory holds this already */
             }
+            if (!same)
+                EACH
+                {
+                    const uint8_t *c = t->c[y * TILE + x];
+                    wr32(g, f->base + AT, (uint32_t)c[3] << 24 | c[0] << 16 | c[1] << 8 | c[2]);
+                }
             if (flags & KEEP_DEPTH)
                 EACH wr32(g, f->depth + AT, (uint32_t)t->s[y * TILE + x] << 24 | t->z[y * TILE + x]);
             b->n = 0;
@@ -1220,6 +1257,8 @@ static void frame_end(struct pnd_es2 *g, int flags)
     if (map)
         for (int k = 0; k < 64; k++)
             wr32(g, map + 4 * k, bits[k]);
+    for (int k = 0; k < nsig; k++)
+        wr32(g, map + 256 + 4 * k, sig[k]);
     while (g->arena && g->arena->next) {
         struct block *b = g->arena;
         g->arena = b->next;

@@ -20,7 +20,7 @@ import cmodel  # noqa: E402
 
 FB, ZB = 0x100000, 0x180000
 T2 = 0x1C0000
-MAP = 0x8000  # two clear maps
+MAP = 0x8000  # two clear maps, with signatures (0x2100 bytes each)
 ROUNDS = int(os.environ.get("ES2_C_ROUNDS", 20000))
 SCENES = int(os.environ.get("ES2_C_SCENES", 40))
 
@@ -213,7 +213,7 @@ def rand_scene(R):
     cw = s.cw
     s.mem.write(FB, R.randbytes(0x18000))
     s.mem.write(ZB, R.randbytes(0x10000))
-    s.mem.write(MAP, R.randbytes(512))
+    s.mem.write(MAP, R.randbytes(0x4200))
     reg = cw.set_reg
 
     def texture(u):
@@ -260,6 +260,7 @@ def rand_scene(R):
     for u in range(8):
         texture(u)
     for f in range(R.randrange(1, 4)):
+        at = len(cw.words)
         if R.random() < 0.3:
             s.target(T2, 40, 30, ZB + 0x8000)
         else:
@@ -272,7 +273,12 @@ def rand_scene(R):
             reg(S.SCISSOR_MAX, 0xFFFFFFFF)
             cw.clear(True, R.random() < 0.5, R.random() < 0.5)
             stored = c & 0xFF00FF00 | (c & 255) << 16 | c >> 16 & 255
-            cw.set_clear_map(MAP + 256 * R.randrange(2), stored if R.random() < 0.8 else R.getrandbits(32), R.random() < 0.2)
+            cw.set_clear_map(
+                MAP + 0x2100 * R.randrange(2),
+                stored if R.random() < 0.8 else R.getrandbits(32),
+                R.random() < 0.2,
+                R.random() < 0.6,
+            )
         fresh = True
         reg(S.CULL, 0)
         for _ in range(R.randrange(1, 10)):
@@ -344,6 +350,8 @@ def rand_scene(R):
                 v[1] = (*v[1][:1], v[0][1], *v[1][2:])  # edges through pixel centres, one level
             s.draw(v, sizes, [R.randrange(n) for _ in range(3 * R.randrange(1, 4))] if R.random() < 0.4 else None)
         cw.frame_end(R.randrange(16))
+        if R.random() < 0.3:  # the frame again: tiles drawn as before, which signatures find in memory
+            cw.words += cw.words[at:]
         cw.fence(0x1000 + 4 * f, R.getrandbits(32))
     if (
         R.random() < 0.1

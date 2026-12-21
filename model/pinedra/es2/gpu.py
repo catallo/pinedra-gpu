@@ -16,6 +16,8 @@ from .commands import (
     OP_SET_DEPTH,
     OP_SET_CLEAR_MAP,
     FORGET,
+    SIGS,
+    tile_signature,
     PACKET_WORDS,
     VARYINGS,
     DISCARD,
@@ -89,7 +91,7 @@ class Gpu:
         self.bins = {}  # (tx, ty) -> list of records
         self.cmap = 0, 0  # the clear map (ES2 §7): word 1 (address, FORGET), colour; none at 0
         self.banks = Banks(PROG_BANK), Banks(UNI_BANK)
-        self.stats = dict(triangles=0, culled=0, quads=0, pixels=0, frames=0, instructions=0, killed=0, kept=0)
+        self.stats = dict(triangles=0, culled=0, quads=0, pixels=0, frames=0, instructions=0, killed=0, kept=0, same=0)
 
     # --- command processor (§9.1) ---------------------------------------
     def execute(self, words):
@@ -184,6 +186,10 @@ class Gpu:
         self.cmap = word & ~FORGET, color
         nx = self.fb.width + TILE - 1 >> 5
         bits = 0 if not addr or forget else sum(self.mem.read32(addr + 4 * k) << 32 * k for k in range(64))
+        ny = self.fb.height + TILE - 1 >> 5
+        nsig = min(nx * ny, 2048) + 1 >> 1 << 1  # signatures loaded and written back: whole words
+        sigs = addr and word & SIGS
+        sig = [0 if forget else self.mem.read32(addr + 256 + 4 * k) for k in range(nsig)] if sigs else []
         for tx, ty in sorted(self.bins):
             tile = Tile()
             t = ty * nx + tx
@@ -207,12 +213,23 @@ class Gpu:
                 if plain and was and not flags & KEEP_DEPTH:
                     self.stats["kept"] += 1  # its colour is in memory already: not written
                     continue
-            self.move_tile(tile, tx, ty, color="store")
+            if sigs:
+                w, h = min(TILE, self.fb.width - tx * TILE), min(TILE, self.fb.height - ty * TILE)
+                px = [(a << 24 | r << 16 | g << 8 | b) for r, g, b, a in tile.color]
+                s, sig[t] = sig[t], tile_signature([px[y * TILE : y * TILE + w] for y in range(h)])
+                if s == sig[t]:
+                    self.stats["same"] += 1  # the signature in the map: memory holds this already
+                else:
+                    self.move_tile(tile, tx, ty, color="store")
+            else:
+                self.move_tile(tile, tx, ty, color="store")
             if flags & KEEP_DEPTH:
                 self.move_tile(tile, tx, ty, depth="store")
         if addr:
             for k in range(64):
                 self.mem.write32(addr + 4 * k, bits >> 32 * k & 0xFFFFFFFF)
+            for k, v in enumerate(sig):
+                self.mem.write32(addr + 256 + 4 * k, v)
         self.bins = {}
 
     def plain(self, recs, tx, ty, flags, kept=False):

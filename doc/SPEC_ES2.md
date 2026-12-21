@@ -242,6 +242,15 @@ are 0, without the sign extension of the GL core. Where a varying begins says `V
   fence. The bits are the driver's promise: whatever writes the target other than a frame with this map (the CPU,
   a frame with another map or none) makes the driver send `FORGET` next. The colour of a frame whose clears are of
   the whole target makes most tiles plain, so a still background is written once.
+- **Signatures (level 6).** With word 1 bit 1 (`SIGS`) the map is 256 + 8,192 bytes: after the bits, a 32-bit
+  signature for each tile (tile `t` at byte 256 + 4·t; 0 = none), read and written back with the bits (whole 64-bit
+  words, `ceil(tiles / 2)` of them; `FORGET` makes them 0 too). A tile's signature is the CRC-32C (reflected,
+  polynomial 0x82F63B78, start 0xFFFFFFFF, no final inversion) of its colour as stored, row by row in 64-bit words,
+  little-endian (a row of odd width ends with a pixel 0), with bit 0 set. When a tile's colour is written out its
+  signature is computed; if it is the one in the map the write is left out, as memory holds that tile already, and
+  either way it goes into the map. A tile the clear map keeps keeps its signature. The same promise holds: whatever
+  else writes the target makes the driver send `FORGET`. Two tiles with one CRC leave the old one on screen: a chance
+  of 2^-32 for each tile that changes.
 - A target has at most 2,048 tiles, the length of the binner's list, and sides of at most 2,048. (1920 x 1080
   has 2,040 tiles.) The driver draws a larger one in pieces: the same packets for each piece, with the
   vertices, the scissor and the addresses moved. `WINDOW` tells the program where the piece lies.
@@ -252,7 +261,7 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 
 - **Identity:** control word 0x10 `[31:0]` is **"PES2"** in place of "PNDR". Each driver so refuses the other
   core. `[63:32]`, the level, starts at 1 for the profile. Level 2 added the derivatives of §3.2; on level 1 they give
-  1 / x and 1 / sqrt(abs(x)). Level 3 added the dot product of §3.2; on level 2 it gives a derivative. Level 4 added MIN and MAX blending (§6); before it, equation 3 gives `D·fd − S·fs`. Level 5 added the clear map of §7; before it, `SET_CLEAR_MAP` is a bad packet. The version at 0x58 is as in the GL core.
+  1 / x and 1 / sqrt(abs(x)). Level 3 added the dot product of §3.2; on level 2 it gives a derivative. Level 4 added MIN and MAX blending (§6); before it, equation 3 gives `D·fd − S·fs`. Level 5 added the clear map of §7; before it, `SET_CLEAR_MAP` is a bad packet. Level 6 added its signatures; before it, `SIGS` is not looked at. The version at 0x58 is as in the GL core.
   The level is the profile's driver's alone. What the core shares with the GL core has the GL core's level of the
   shared files it was built with, its interface level, and that is what every other program asks for (`CORE.md` §6,
   "Levels"): 21 at levels 1 to 4. A build with newer shared files raises the profile's level too, and writes the

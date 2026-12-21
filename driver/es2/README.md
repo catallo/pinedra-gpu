@@ -61,6 +61,7 @@ results.
 | `PND_SAFE=n` | The CRT's visible area, percent (without it the core's OSD's, as for the OpenGL driver): a window of 640 x 480 or 320 x 240 reduced by it (the start script passes it, `pinedra_area.h`) gets that size's framebuffer, itself unscaled in the middle, black around it. Unlike the OpenGL driver a 640 x 480 window is not drawn reduced |
 | `PND_WIDE=0`, `PND_PORTRAIT=0` | A window wider than 4:3 (16:9: 640 x 360, 320 x 180) gets a 4:3 framebuffer of its width, black above and below, and a window on end one of its height, black at the sides (left edges on 16 pixels): the analog output spreads any framebuffer over the 4:3 screen, HDMI fits it by its size, so both keep the shape. These turn each off |
 | `PND_240P=1` | A 640 x 480 framebuffer is shown as 640 x 240, every second line, which a 15 kHz CRT shows without interlace; all 480 lines are still drawn |
+| `PND_ES2_SIGS=0` | No signatures in the clear maps: the core writes a tile out that memory holds already, but for the clear map's colour (cores of level 6) |
 | `PND_ES2_CMAP=0` | No clear maps (SPEC_ES2 §7): the core writes every tile out, also one that holds the clear's colour in memory already (cores of level 5) |
 | `PND_ES2_PARTS=n` | Give the core a frame in parts of at least n triangles, so that it starts drawing sooner (200 from level 3 on; 0: whole frames) |
 | `PND_ES2_DOT=0` | No dot product, also on a core of level 3 |

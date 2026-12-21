@@ -86,6 +86,7 @@ struct mf_screen {
    int parts, trace, less, direct, plain, dump, scaler, dedup;
    uint32_t gens; /* the last of the buffers' generations (mf_resource.gen) */
    bool cmaps; /* PND_ES2_CMAP: targets have clear maps (cores of level 5) */
+   bool sigs;  /* PND_ES2_SIGS: the maps have the tiles' signatures (level 6) */
    struct mf_cmap cmap[MF_CMAPS];
    uint64_t cmap_use;
    int area;                  /* the CRT's visible area, percent (pinedra_area.h) */

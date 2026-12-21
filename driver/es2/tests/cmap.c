@@ -109,6 +109,16 @@ int main(void)
     if (!bad)
         printf("case colours ok\n");
 
+    /* the window: the square where it was, frame after frame (the signatures find its tiles in memory), then moved */
+    bad = 0;
+    for (int f = 0; f < 6 && !bad; f++) {
+        frame(W, H, A, f < 5 ? 150 : 40, 100, 40, G);
+        bad = check("still", f, W, H, A, f < 5 ? 150 : 40, 100, 40, G);
+        eglSwapBuffers(d, s);
+    }
+    if (!bad)
+        printf("case still ok\n");
+
     /* the window: a clear of whole tiles in another colour in one frame, and the clear's colour there in the next */
     bad = 0;
     for (int f = 0; f < 4 && !bad; f++) {

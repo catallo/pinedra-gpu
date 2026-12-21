@@ -28,7 +28,7 @@ static struct mf_screen *the_screen; /* one a program: pnd_es2_swap_interval */
 #include "pnd_es2.h"
 #else
 struct pnd_es2_stats {
-   uint64_t triangles, quads, pixels, instructions, kept;
+   uint64_t triangles, quads, pixels, instructions, kept, same;
 };
 static struct pnd_es2 *
 pnd_es2_new(void *m, size_t n)
@@ -651,14 +651,15 @@ finish_picture(struct mf_screen *s, struct mf_context *c,
       fprintf(stderr,
               "pinedra picture %llu: %.1f ms, waited %.1f ms, %llu parts, %llu "
               "triangles, %llu quads, %llu pixels, %llu instructions, %llu "
-              "tiles kept\n",
+              "tiles kept, %llu found by their signature\n",
               (unsigned long long)++s->shown, (now - s->last_show) / 1e6,
               s->ns / 1e6, (unsigned long long)s->runs,
               (unsigned long long)(g->triangles - o.triangles),
               (unsigned long long)(g->quads - o.quads),
               (unsigned long long)(g->pixels - o.pixels),
               (unsigned long long)(g->instructions - o.instructions),
-              (unsigned long long)(g->kept - o.kept));
+              (unsigned long long)(g->kept - o.kept),
+              (unsigned long long)(g->same - o.same));
       o = *g;
       if (s->hw) { /* the core counts its own clocks: those of the last frame
                       it finished, and how many it finished since the line
@@ -910,8 +911,12 @@ mf_create_screen(struct sw_winsys *w)
    /* the GPU skips tiles that hold the clear's colour already (level 5) */
    s->cmaps = debug_get_bool_option("PND_ES2_CMAP", true) &&
               (!s->hw || i.level >= 5);
+   /* and tiles that memory holds already, by a signature of each (level 6):
+      2,048 of 32 bits after the map's bits */
+   s->sigs = s->cmaps && debug_get_bool_option("PND_ES2_SIGS", true) &&
+             (!s->hw || i.level >= 6);
    for (unsigned k = 0; k < MF_CMAPS && s->cmaps; k++)
-      s->cmap[k].map = mf_alloc(s, 256);
+      s->cmap[k].map = mf_alloc(s, s->sigs ? 256 + 8192 : 256);
    struct pipe_screen *b = &s->base;
    b->destroy = destroy;
    b->get_name = name;

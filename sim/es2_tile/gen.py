@@ -2,6 +2,7 @@
 
 mem.hex: {address, word} of the memory before the frame, with the binned frame in it. want.hex: the words that the frame
 may change, as they must be afterwards. info.txt: the descriptor's address."""
+import copy
 import os
 import random
 import struct
@@ -10,21 +11,33 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tests"))
 from es2_helpers import FB, TB, ZB, Scene, align, core, random_texture  # noqa: E402
 from pinedra.es2 import state as S  # noqa: E402
+from pinedra.es2.commands import FORGET, SIGS  # noqa: E402
 from pinedra.es2.gpu import DISCARD, KEEP_DEPTH, LOAD_DEPTH, Gpu  # noqa: E402
 from pinedra.es2.host import pack_program, pack_uniforms  # noqa: E402
 from pinedra.es2.hwimage import build_image  # noqa: E402
 
-HEAP, DESC, FENCE, MAP = 0x400000, 0x3FFF00, 0x3FFF80, 0x3FF000
+HEAP, DESC, FENCE, MAP = 0x400000, 0x3FFF00, 0x3FFF80, 0x3FD000
 COORD, FACE, KILLS, HALF = 1 << 22, 1 << 23, 1 << 21, 1 << 24
 src, ins = core.src, core.ins
 
 
 class Capture(Gpu):
-    """Writes the binned frame into the memory before it renders it"""
+    """Writes the binned frame into the memory before it renders it. With signatures in the map, `hits` of the tiles get
+    the signature the frame gives them (from a run of the frame on a copy), so their writes are left out"""
+
+    hits, rng = 0.0, None
 
     def frame_end(self, flags):
         build_image(self.bins, self.fb, HEAP, DESC, FENCE, 0x600DF00D, flags, self.cmap).to_memory(self.mem)
         self.map = self.cmap[0] & ~7
+        n = min(((self.fb.width + 31) >> 5) * ((self.fb.height + 31) >> 5), 2048)
+        self.nsig = n + 1 & ~1 if self.map and self.cmap[0] & SIGS else 0
+        if self.nsig and not self.cmap[0] & FORGET and self.hits:
+            dry = copy.deepcopy(self)
+            Gpu.frame_end(dry, flags)
+            for k in range(n):
+                if self.rng.random() < self.hits:
+                    self.mem.write32(self.map + 256 + 4 * k, dry.mem.read32(self.map + 256 + 4 * k))
         self.before = bytes(self.mem.data)
         self.records = sum(len(b) for b in self.bins.values())
         Gpu.frame_end(self, flags)
@@ -192,7 +205,11 @@ def random_frame(seed):
                 for y in range(ty * 32, min(h, ty * 32 + 32)):
                     s.mem.write(FB + y * align(w * 4, 64) + tx * 128, stored.to_bytes(4, "little") * min(32, w - tx * 32))
         s.mem.write(MAP, sum(b << t for t, b in enumerate(bits)).to_bytes(256, "little"))
-        s.cw.set_clear_map(MAP, stored, r.random() < 0.2)
+        sigs = r.random() < 0.6
+        if sigs:  # signatures: random, some of them those the frame gives
+            s.mem.write(MAP + 256, r.randbytes(8192))
+            s.gpu.hits, s.gpu.rng = r.choice([0.0, 0.5, 1.0]), r
+        s.cw.set_clear_map(MAP, stored, r.random() < 0.2, sigs)
     if r.random() < 0.6:
         s.cw.set_reg(S.DEPTH, 0x1F)
         s.clear(rgba, r.choice([0xFFFFFF, r.getrandbits(24)]), r.randrange(256))
@@ -271,10 +288,11 @@ def textures():
     return s
 
 
-def plain(on, load=False):
+def plain(on, load=False, sigs=False):
     """600 x 450 cleared; with the clear map (`on`), its colour in memory where most bits are set. Small triangles in some
     tiles, a clear of another colour over a block of whole tiles, so tiles kept, written plain and drawn alternate.
-    `load`: no clear of the whole target and no DISCARD, so the tiles are loaded, or filled with the map's colour"""
+    `load`: no clear of the whole target and no DISCARD, so the tiles are loaded, or filled with the map's colour.
+    `sigs`: signatures in the map, 90 % of them those the frame gives"""
     r = random.Random(5)
     w, h = 600, 450
     nx, ny = (w + 31) // 32, (h + 31) // 32
@@ -287,7 +305,10 @@ def plain(on, load=False):
             for y in range(t // nx * 32, min(h, t // nx * 32 + 32)) if b else ():
                 s.mem.write(FB + y * align(w * 4, 64) + t % nx * 128, color.to_bytes(4, "little") * min(32, w - t % nx * 32))
         s.mem.write(MAP, sum(b << t for t, b in enumerate(bits)).to_bytes(256, "little"))
-        s.cw.set_clear_map(MAP, color)
+        if sigs:
+            s.mem.write(MAP + 256, r.randbytes(8192))
+            s.gpu.hits, s.gpu.rng = 0.9, r
+        s.cw.set_clear_map(MAP, color, sigs=sigs)
     if not on or not load:  # with `load` the tiles whose bit is not set keep what memory had
         s.cw.set_reg(S.DEPTH, 0x1F)
         s.clear((0x50, 0x3C, 0x28, 0xFF))
@@ -305,8 +326,8 @@ def plain(on, load=False):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] in ("plain", "plain0", "plainload"):
-        s = plain(sys.argv[1] != "plain0", sys.argv[1] == "plainload")
+    if sys.argv[1] in ("plain", "plain0", "plainload", "plainsig", "plainsigload"):
+        s = plain(sys.argv[1] != "plain0", sys.argv[1].endswith("load"), "sig" in sys.argv[1])
     elif sys.argv[1] in ("picture", "textures"):
         s = picture() if sys.argv[1] == "picture" else textures()
     else:
@@ -322,9 +343,9 @@ if __name__ == "__main__":
             for a in range(base, base + g.fb.stride * g.fb.height, 8):
                 f.write("%06x%016x\n" % (a >> 3, word(after, a)))
         if g.map:
-            for a in range(g.map, g.map + 256, 8):
+            for a in range(g.map, g.map + 256 + 4 * g.nsig, 8):
                 f.write("%06x%016x\n" % (a >> 3, word(after, a)))
         f.write("%06x%016x\n" % (FENCE >> 3, 0x600DF00D))
-    print("tiles kept by the clear map:", g.stats["kept"], file=sys.stderr)
+    print("tiles kept by the clear map:", g.stats["kept"], "found by their signature:", g.stats["same"], file=sys.stderr)
     with open("info.txt", "w") as f:
         f.write("%x %x %d %d %d %d %d\n" % (DESC, FB, g.fb.width, g.fb.height, g.fb.stride, g.records, g.stats["pixels"]))

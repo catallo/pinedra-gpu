@@ -17,7 +17,10 @@
 // The clear map (SPEC_ES2 §7, descriptor word 6): a bit a tile, read before the first tile and written back before the
 // fence. A tile that ends plain (not loaded, nothing but clears of the whole tile) in the map's colour sets its bit;
 // with the bit already set, its colour is in memory, and the tile is not written out; nor read: a tile to be loaded
-// starts with that colour.
+// starts with that colour. With signatures (word 6 bit 1) the map has a CRC-32C of each tile's colour as stored after
+// its bits; the resolve computes it, and a colour pass whose CRC is the one there is taken back from the resolve FIFO
+// instead of written. So the write engine takes a pass once it is complete, and the FIFO holds two tiles, so that the
+// resolve of a tile goes on while the one before is written.
 
 module tile_renderer #(
     parameter bit EZ = 1'b1                 // early depth rejection
@@ -88,7 +91,12 @@ module tile_renderer #(
     logic [11:0] fb_w, fb_h;
     logic [15:0] tiles_x, tiles_y;
     // the clear map: on, its address (word 6 [31:3]), FORGET (old bits are 0), its colour as stored
-    logic        cm_on, cm_forget;
+    logic        cm_on, cm_forget, cm_sigs;
+    logic [11:0] cm_nt;                      // tiles of the target (at most 2,048)
+    logic [10:0] cm_ns;                      // the signatures' words (two a word)
+    logic        cm_ph;                      // loading or writing back: the bits, then the signatures
+    logic [10:0] sg_k;                       // signature word being loaded, cleared or written back
+    logic [10:0] sg_left;                    // signature words still to ask for (loading)
     logic [31:0] cm_addr, cm_color;
     logic [10:0] cm_row, cm_t;               // index of the tile row's first tile; of the current tile
     logic [5:0]  cm_k;                       // word being loaded, cleared or written back
@@ -102,6 +110,30 @@ module tile_renderer #(
         if (cm_we) cm_ram[cm_wa] <= cm_wd;
         cm_q <= cm_ram[cm_ra];
     end
+    // the signatures, tile 2k in sig_lo[k], 2k + 1 in sig_hi[k] (a memory word); 0: none
+    logic [31:0] sig_lo [1024], sig_hi [1024];
+    logic [9:0]  sig_ra, sig_wa;
+    logic [1:0]  sig_we;
+    logic [31:0] sig_wlo, sig_whi, sig_lo_q, sig_hi_q;
+    always_ff @(posedge clk) begin
+        if (sig_we[0]) sig_lo[sig_wa] <= sig_wlo;
+        if (sig_we[1]) sig_hi[sig_wa] <= sig_whi;
+        sig_lo_q <= sig_lo[sig_ra];
+        sig_hi_q <= sig_hi[sig_ra];
+    end
+    always_ff @(posedge clk) begin
+        logic [13:0] n;
+        n = 14'(tiles_x[6:0]) * 14'(tiles_y[6:0]);
+        cm_nt <= (tiles_x > 16'd64 || tiles_y > 16'd64 || n > 14'd2048) ? 12'd2048 : 12'(n);
+        cm_ns <= 11'((cm_nt + 12'd1) >> 1);
+    end
+    // CRC-32C (reflected, 0x82F63B78) of a resolved word, low pixel first
+    function automatic logic [31:0] crc_step(input logic [31:0] c, input logic [63:0] d);
+        logic [31:0] r;
+        r = c;
+        for (int i = 0; i < 64; i++) r = (r >> 1) ^ ((r[0] ^ d[i]) ? 32'h82F6_3B78 : 32'd0);
+        return r;
+    endfunction
 
     // tile position
     logic [15:0] tx, ty;
@@ -463,14 +495,51 @@ module tile_renderer #(
     logic        issued;                     // command of the current step issued
     logic        ld_v; logic [3:0] ld_k; logic [63:0] ld_q;     // a beat of ld_dout, its number in the row
     logic        ld_c, ld_z, ld_zn;          // the load takes the colour; is at the depth; takes the depth
-    // resolved tile: a FIFO in RAM between the resolve and the write engine (a whole tile fits)
-    logic        rb_wr, rb_v, rb_pop;
+    // resolved passes: a FIFO in RAM between the resolve and the write engine, two tiles deep. The words of a pass
+    // are the write engine's once the pass is committed; a pass taken back leaves the FIFO as it was before it
+    logic        rb_wr, rb_v, rb_pop, rb_commit, rb_drop, rb_room;
     logic [63:0] rb_din, rb_dout;
-    logic [9:0]  rb_count;
-    sync_fifo #(.W(64), .DEPTH(512)) u_rb (.clk(clk), .rst(rst), .wr(rb_wr), .din(rb_din), .pop(rb_pop),
-        .dout(rb_dout), .dvalid(rb_v), .count(rb_count));
+    (* ramstyle = "M10K" *) logic [63:0] rb_mem [1024];
+    logic [10:0] rb_wp, rb_cwp, rb_rp;       // written, committed, read out of the memory
+    logic [10:0] rb_nmem;                    // committed words in the memory
+    logic [10:0] rb_count;                   // committed words not yet popped, the one in rb_dout too
+    wire         rb_rd = (rb_nmem != 11'd0) && (!rb_v || rb_pop);
+    always_ff @(posedge clk) begin
+        if (rb_wr) rb_mem[rb_wp[9:0]] <= rb_din;
+        if (rb_rd) rb_dout <= rb_mem[rb_rp[9:0]];
+        if (rst) begin
+            rb_wp <= '0; rb_cwp <= '0; rb_rp <= '0; rb_nmem <= '0; rb_count <= '0; rb_v <= 1'b0; rb_room <= 1'b1;
+        end else begin
+            if (rb_drop) rb_wp <= rb_cwp;
+            else if (rb_wr) rb_wp <= rb_wp + 11'd1;
+            if (rb_commit) rb_cwp <= rb_wp;
+            if (rb_rd) rb_rp <= rb_rp + 11'd1;
+            rb_nmem <= rb_nmem + (rb_commit ? rb_wp - rb_cwp : 11'd0) - (rb_rd ? 11'd1 : 11'd0);
+            rb_count <= rb_count + (rb_commit ? rb_wp - rb_cwp : 11'd0) - ((rb_pop && rb_v) ? 11'd1 : 11'd0);
+            rb_v <= rb_rd ? 1'b1 : (rb_pop ? 1'b0 : rb_v);
+            rb_room <= (rb_wp - rb_rp) + (rb_v ? 11'd1 : 11'd0) <= 11'd512;    // a whole tile fits
+        end
+    end
     assign rb_pop = wo_we && !wo_busy;
     assign wo_din = rb_dout;
+    // the committed passes, for the write engine: where, rows, columns
+    logic        q_push;
+    logic [31:0] q_pbase;
+    logic [5:0]  q_prows, q_pcols;
+    logic [31:0] q_base [2];
+    logic [5:0]  q_rows [2], q_cols [2];
+    logic        q_wi, q_ri;
+    logic [1:0]  q_n;
+    // the pass that has just been resolved: its signature is compared, then it is committed or taken back
+    logic        sg_busy, sg_z;
+    logic [1:0]  sg_wait;
+    logic [31:0] sg_base;
+    logic [5:0]  sg_rows, sg_cols;
+    logic [10:0] sg_t;
+    logic [31:0] crc;
+    logic [5:0]  cw_i;                       // word of the row the CRC takes next
+    logic        rs_odd;                     // the tile's width is odd: the last word of a row has one pixel
+    logic [10:0] res_t [2];                  // per buffer: the tile's number (the clear map's)
     logic [63:0] res_q;                      // a pixel pair as it is stored
     logic        loaded;                     // the tile has content in the lanes (loaded or started)
     logic        discard;                    // descriptor: the frame's tiles start with color 0, no load
@@ -485,7 +554,7 @@ module tile_renderer #(
     logic [2:0]  rs_p;                       // a read's data: in the banks, out of the lanes, in res_q
     logic        rs_z;                       // this pass is the tile's depth and stencil, after its colour
     logic [1:0]  rs_age;                     // clocks until a just finished tile's buffer state holds
-    logic        wo_go, wo_run;              // write engine: start (with the tile's rows), running
+    logic        wo_run;                     // write engine: running (a committed pass from the queue)
     // clear sweep
     logic [11:0] cx0, cy0, cx1, cy1;         // tile-local rectangle, exclusive ends
     logic [5:0]  cl_y;
@@ -525,7 +594,7 @@ module tile_renderer #(
 
     always_ff @(posedge clk) begin
         done <= 1'b0; prep_start <= 1'b0; rf_start <= 1'b0; item_valid <= 1'b0; item_last <= 1'b0; rec_load <= 1'b0; st_wr <= 1'b0;
-        rb_wr <= 1'b0; wo_go <= 1'b0; cm_we <= 1'b0;
+        rb_wr <= 1'b0; cm_we <= 1'b0; sig_we <= 2'b00; rb_commit <= 1'b0; rb_drop <= 1'b0; q_push <= 1'b0;
         cm_match <= resolve(g_color[cur_buf]) == cm_color;
         bk_look <= 1'b0; pb_take <= 1'b0; ub_take <= 1'b0; cfg_we <= 1'b0; prog_we <= 1'b0; uni_we <= 1'b0;
         if (bk_wait != 3'd0) bk_wait <= bk_wait - 3'd1;
@@ -581,10 +650,11 @@ module tile_renderer #(
             logic nrd;
             nrd = rs_rd;
             if (!rs_run) begin
-                if (res_pend[rq] && buf_done[rq] && rs_age == 2'd0 && !wo_run && !wo_go && !dir_req && !inv_run) begin
+                if (res_pend[rq] && buf_done[rq] && rs_age == 2'd0 && rb_room && 3'(q_n) + 3'(q_push) < 3'd2 &&
+                    !sg_busy && !dir_req && !inv_run) begin
                     rs_run <= 1'b1; nrd = 1'b1; rs_row <= 6'd0; rs_i <= 6'd0;
-                    rs_rows <= res_rows[rq]; rs_nb <= (res_cols[rq] + 6'd1) >> 1;
-                    wo_go <= 1'b1;
+                    rs_rows <= res_rows[rq]; rs_nb <= (res_cols[rq] + 6'd1) >> 1; rs_odd <= res_cols[rq][0];
+                    crc <= 32'hFFFF_FFFF; cw_i <= 6'd0;
                 end else if (!res_pend[rq] && res_pend[!rq]) begin
                     // the tile before was not written out (the clear map): the next one is in the other buffer
                     rq <= !rq;
@@ -603,6 +673,10 @@ module tile_renderer #(
         if (rs_run) begin
             if (!rs_rd && rs_p == 3'd0) begin
                 rs_run <= 1'b0;
+                // the pass to the signature's step (its last word goes into the FIFO and the CRC next clock)
+                sg_busy <= 1'b1; sg_wait <= 2'd3; sg_z <= rs_z;
+                sg_base <= res_base[rq] + (rs_z ? z_off : 32'd0); sg_rows <= res_rows[rq]; sg_cols <= res_cols[rq];
+                sg_t <= res_t[rq]; sig_ra <= res_t[rq][10:1];
                 rs_z <= keep_z && !rs_z;
                 if (!keep_z || rs_z) begin
                     res_pend[rq] <= 1'b0;
@@ -613,6 +687,31 @@ module tile_renderer #(
         rs_p <= {rs_p[1:0], rs_take};
         if (rs_p[1]) res_q <= rs_z ? {dir_zs_q[1], dir_zs_q[0]} : {resolve(dir_color_q[1]), resolve(dir_color_q[0])};
         if (rs_p[2]) begin rb_wr <= 1'b1; rb_din <= res_q; end
+        // the CRC of the colour as stored: in a row of odd width, the last word's second pixel is outside and counts 0
+        if (rb_wr) begin
+            crc <= crc_step(crc, (rs_odd && cw_i + 6'd1 == rs_nb) ? {32'd0, rb_din[31:0]} : rb_din);
+            cw_i <= (cw_i + 6'd1 == rs_nb) ? 6'd0 : cw_i + 6'd1;
+        end
+        // a resolved pass: a colour pass whose signature is that in memory is taken back, any other is committed
+        if (sg_busy) begin
+            if (sg_wait != 2'd0) sg_wait <= sg_wait - 2'd1;
+            else begin
+                logic [31:0] ns, os;
+                logic        on;
+                ns = {crc[31:1], 1'b1};
+                os = sg_t[0] ? sig_hi_q : sig_lo_q;
+                on = cm_on && cm_sigs && !sg_z;
+                if (on && os == ns) rb_drop <= 1'b1;
+                else begin
+                    rb_commit <= 1'b1;
+                    q_push <= 1'b1; q_pbase <= sg_base; q_prows <= sg_rows; q_pcols <= sg_cols;
+                end
+                if (on) begin
+                    sig_we <= sg_t[0] ? 2'b10 : 2'b01; sig_wa <= sg_t[10:1]; sig_wlo <= ns; sig_whi <= ns;
+                end
+                sg_busy <= 1'b0;
+            end
+        end
 
         case (state)
         // ----------------------------------------------------------
@@ -634,14 +733,14 @@ module tile_renderer #(
                 3'd3: begin table_base <= sq_dout[31:0]; tiles_x <= sq_dout[47:32]; tiles_y <= sq_dout[63:48]; end
                 3'd4: begin state_base <= sq_dout[31:0]; depth_base <= sq_dout[63:32]; end
                 3'd5: begin fence_addr <= sq_dout[31:0]; fence_val <= sq_dout[63:32]; end
-                3'd6: begin cm_on <= sq_dout[31:3] != 29'd0; cm_forget <= sq_dout[0];
+                3'd6: begin cm_on <= sq_dout[31:3] != 29'd0; cm_forget <= sq_dout[0]; cm_sigs <= sq_dout[1];
                            cm_addr <= {sq_dout[31:3], 3'b000}; cm_color <= sq_dout[63:32]; end
                 default: ;
             endcase
             if (!rx_busy) begin
                 ty <= 16'd0; tile_row_base <= fb_base; cm_row <= 11'd0;
                 rf_start <= !bad_desc;
-                cm_k <= 6'd0;
+                cm_k <= 6'd0; cm_ph <= 1'b0; sg_k <= 11'd0;
                 // the map's 32 words: read, or 0 under FORGET
                 if (!bad_desc && cm_on && !cm_forget) begin
                     ddr_rd <= 1'b1; ddr_addr <= cm_addr[31:3]; ddr_burstcnt <= 8'd32;
@@ -650,14 +749,37 @@ module tile_renderer #(
                 state <= bad_desc ? S_DONE : cm_on ? S_CMAP : S_TILE;
             end
         end
+        // the map's bits, then with signatures its signature words (cm_ns, after the 32 words of bits), in bursts of 64
         S_CMAP: begin
-            if (cm_forget) begin
-                cm_we <= 1'b1; cm_wa <= cm_k[4:0]; cm_wd <= 64'd0;
-                cm_k <= cm_k + 6'd1;
-                if (cm_k == 6'd31) state <= S_TILE;
+            if (!cm_ph) begin
+                if (cm_forget) begin
+                    cm_we <= 1'b1; cm_wa <= cm_k[4:0]; cm_wd <= 64'd0;
+                    cm_k <= cm_k + 6'd1;
+                    if (cm_k == 6'd31) begin cm_ph <= 1'b1; sg_left <= cm_ns; end
+                end else begin
+                    if (rx_beat) begin cm_we <= 1'b1; cm_wa <= rx_k[4:0]; cm_wd <= sq_dout; end
+                    if (!rx_busy && !rx_beat) begin cm_ph <= 1'b1; sg_left <= cm_ns; end
+                end
+                if (!cm_sigs && (cm_forget ? cm_k == 6'd31 : !rx_busy && !rx_beat)) state <= S_TILE;
+            end else if (cm_forget) begin
+                sig_we <= 2'b11; sig_wa <= sg_k[9:0]; sig_wlo <= 32'd0; sig_whi <= 32'd0;
+                sg_k <= sg_k + 11'd1;
+                if (sg_k + 11'd1 >= cm_ns) state <= S_TILE;
             end else begin
-                if (rx_beat) begin cm_we <= 1'b1; cm_wa <= rx_k[4:0]; cm_wd <= sq_dout; end
-                if (!rx_busy && !rx_beat) state <= S_TILE;
+                if (rx_beat) begin
+                    sig_we <= 2'b11; sig_wa <= sg_k[9:0]; sig_wlo <= sq_dout[31:0]; sig_whi <= sq_dout[63:32];
+                    sg_k <= sg_k + 11'd1;
+                end
+                if (!rx_busy && !rx_beat) begin
+                    if (sg_left == 11'd0) state <= S_TILE;
+                    else begin
+                        logic [7:0] n;
+                        n = (sg_left > 11'd64) ? 8'd64 : 8'(sg_left);
+                        ddr_rd <= 1'b1; ddr_addr <= cm_addr[31:3] + 29'd32 + 29'(sg_k); ddr_burstcnt <= n;
+                        rx_left <= n; rx_k <= 8'd0; rx_busy <= 1'b1;
+                        sg_left <= sg_left - 11'(n);
+                    end
+                end
             end
         end
         // ----------------------------------------------------------
@@ -966,7 +1088,7 @@ module tile_renderer #(
                 if (!(cm_on && plain && cm_q[cm_t[5:0]] && !keep_z)) begin
                     res_pend[cur_buf] <= 1'b1;
                     res_base[cur_buf] <= tile_row_base + {18'd0, tile_x0, 2'b00};
-                    res_rows[cur_buf] <= rows; res_cols[cur_buf] <= cols;
+                    res_rows[cur_buf] <= rows; res_cols[cur_buf] <= cols; res_t[cur_buf] <= cm_t;
                     rs_age <= 2'd3;
                 end
                 if (cm_on) begin
@@ -976,9 +1098,10 @@ module tile_renderer #(
             end
             state <= S_TILE;
         end
-        S_FENCE: if (res_pend == 2'b00 && !rs_run && !wo_run && !wo_go) begin   // after the last write-out
+        S_FENCE: if (res_pend == 2'b00 && !rs_run && !sg_busy && !q_push && q_n == 2'd0 && !wo_run) begin
+            // after the last write-out
             if (cm_on) begin
-                cm_k <= 6'd0; cm_ra <= 5'd0; cm_wait <= 2'd2;
+                cm_k <= 6'd0; cm_ra <= 5'd0; cm_wait <= 2'd2; cm_ph <= 1'b0; sg_k <= 11'd0; sig_ra <= 10'd0;
                 state <= S_CMAP_WB;
             end else if (fence_addr == 32'd0) begin
                 state <= S_DONE;
@@ -995,14 +1118,23 @@ module tile_renderer #(
         S_CMAP_WB: begin
             if (ddr_we) begin
                 if (!ddr_busy) begin
-                    ddr_we <= 1'b0;
-                    cm_k <= cm_k + 6'd1; cm_ra <= cm_k[4:0] + 5'd1; cm_wait <= 2'd2;
-                    if (cm_k == 6'd31) begin cm_on <= 1'b0; state <= S_FENCE; end
+                    ddr_we <= 1'b0; cm_wait <= 2'd2;
+                    if (!cm_ph) begin
+                        cm_k <= cm_k + 6'd1; cm_ra <= cm_k[4:0] + 5'd1;
+                        if (cm_k == 6'd31) begin
+                            if (cm_sigs && cm_ns != 11'd0) cm_ph <= 1'b1;
+                            else begin cm_on <= 1'b0; state <= S_FENCE; end
+                        end
+                    end else begin
+                        sg_k <= sg_k + 11'd1; sig_ra <= sg_k[9:0] + 10'd1;
+                        if (sg_k + 11'd1 >= cm_ns) begin cm_on <= 1'b0; state <= S_FENCE; end
+                    end
                 end
             end else if (cm_wait != 2'd0) cm_wait <= cm_wait - 2'd1;
             else begin
-                ddr_we <= 1'b1; ddr_addr <= cm_addr[31:3] + 29'(cm_k); ddr_burstcnt <= 8'd1;
-                ddr_din <= cm_q; ddr_be <= 8'hFF;
+                ddr_we <= 1'b1; ddr_burstcnt <= 8'd1; ddr_be <= 8'hFF;
+                ddr_addr <= cm_addr[31:3] + (cm_ph ? 29'd32 + 29'(sg_k) : 29'(cm_k));
+                ddr_din <= cm_ph ? {sig_hi_q, sig_lo_q} : cm_q;
             end
         end
         S_DONE: begin
@@ -1014,7 +1146,8 @@ module tile_renderer #(
         if (rst) begin
             state <= S_IDLE; done <= 1'b0; ddr_rd <= 1'b0; cm_on <= 1'b0; cm_we <= 1'b0; ddr_we <= 1'b0; rx_left <= 8'd0; rx_busy <= 1'b0; r_snap <= 1'b0;
             prep_start <= 1'b0; item_valid <= 1'b0; item_last <= 1'b0; rec_load <= 1'b0; st_wr <= 1'b0; dir_mode <= 1'b0;
-            rb_wr <= 1'b0; wo_go <= 1'b0; loaded <= 1'b0;
+            rb_wr <= 1'b0; loaded <= 1'b0; sg_busy <= 1'b0; q_push <= 1'b0; rb_commit <= 1'b0; rb_drop <= 1'b0;
+            sig_we <= 2'b00;
             ez_inc <= 2'b00;
             cur_buf <= 1'b1; rq <= 1'b0; res_pend <= 2'b00; rs_run <= 1'b0; rs_rd <= 1'b0; rs_take <= 1'b0; rs_p <= 3'd0; rs_age <= 2'd0; rs_z <= 1'b0;
             inv_run <= 1'b0; g_cur[0] <= 10'd0; g_cur[1] <= 10'd0;
@@ -1054,16 +1187,25 @@ module tile_renderer #(
     logic [31:0] wo_row;                     // byte address of the next row
     logic [5:0]  wo_rows, wo_nb, wo_beat;    // rows left, beats per row, beat of the burst
     logic        wo_odd;                     // odd width: the last beat of a row writes one pixel
+    wire wo_take = !wo_run && q_n != 2'd0;
+    always_ff @(posedge clk) begin
+        if (q_push) begin
+            q_base[q_wi] <= q_pbase; q_rows[q_wi] <= q_prows; q_cols[q_wi] <= q_pcols; q_wi <= !q_wi;
+        end
+        if (wo_take) q_ri <= !q_ri;
+        q_n <= q_n + (q_push ? 2'd1 : 2'd0) - (wo_take ? 2'd1 : 2'd0);
+        if (rst) begin q_wi <= 1'b0; q_ri <= 1'b0; q_n <= 2'd0; end
+    end
     always_ff @(posedge clk) begin
         if (!wo_run) begin
-            if (wo_go) begin
+            if (wo_take) begin
                 wo_run  <= 1'b1;
-                wo_row  <= res_base[rq] + (rs_z ? z_off : 32'd0);
-                wo_rows <= res_rows[rq]; wo_nb <= (res_cols[rq] + 6'd1) >> 1; wo_odd <= res_cols[rq][0];
+                wo_row  <= q_base[q_ri];
+                wo_rows <= q_rows[q_ri]; wo_nb <= (q_cols[q_ri] + 6'd1) >> 1; wo_odd <= q_cols[q_ri][0];
             end
         end else if (!wo_we) begin
             if (wo_rows == 6'd0) wo_run <= 1'b0;
-            else if (rb_count >= 10'(wo_nb)) begin
+            else if (rb_count >= 11'(wo_nb)) begin
                 wo_we <= 1'b1; wo_addr <= wo_row[31:3]; wo_bcnt <= 8'(wo_nb); wo_beat <= 6'd0;
                 wo_be <= (wo_odd && wo_nb == 6'd1) ? 8'h0F : 8'hFF;
             end

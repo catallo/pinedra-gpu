@@ -408,7 +408,8 @@ ending(struct mf_context *c)
       c->cmap_gen = e->gen;
       c->cmap_sent_color = color;
       c->ending[0] = P_SET_CLEAR_MAP << 24;
-      c->ending[1] = e->map | (e->gen != e->sent || color != e->color);
+      c->ending[1] = e->map | (e->gen != e->sent || color != e->color) |
+                     (c->screen->sigs ? 2 : 0); /* FORGET, SIGS */
       c->ending[2] = color;
    } else
       c->ending[0] = c->ending[1] = c->ending[2] = 0;
