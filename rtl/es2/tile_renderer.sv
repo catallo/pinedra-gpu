@@ -106,9 +106,11 @@ module tile_renderer #(
     logic        cm_we;
     logic [63:0] cm_wd, cm_q;
     logic [63:0] cm_ram [32];
+    logic        cm_bit;                     // the tile's bit, two clocks after the tile is taken (before S_LDEC)
     always_ff @(posedge clk) begin
         if (cm_we) cm_ram[cm_wa] <= cm_wd;
         cm_q <= cm_ram[cm_ra];
+        cm_bit <= cm_q[cm_t[5:0]];
     end
     // the signatures, tile 2k in sig_lo[k], 2k + 1 in sig_hi[k] (a memory word); 0: none
     logic [31:0] sig_lo [1024], sig_hi [1024];
@@ -973,7 +975,7 @@ module tile_renderer #(
                     sx1 >= tile_x0 + 12'(cols) && sy1 >= tile_y0 + 12'(rows);
             lc = !discard && !(whole && r_cmask[0] && regs[12][3:0] == 4'hF);
             // the clear map: a tile whose bit is set holds the map's colour, which it starts with instead of a load
-            mf = lc && cm_on && !cm_forget && cm_q[cm_t[5:0]];
+            mf = lc && cm_on && !cm_forget && cm_bit;
             lc = lc && !mf;
             lz = load_z && !(whole && r_cmask[2:1] == 2'b11 && regs[3][4] && regs[6][31:24] == 8'hFF);
             fill = !lc && !lz;
@@ -1086,7 +1088,7 @@ module tile_renderer #(
                 logic plain;
                 plain = pristine && cm_match;
                 // the clear map: a plain tile whose bit was set is in memory already
-                if (!(cm_on && plain && cm_q[cm_t[5:0]] && !keep_z)) begin
+                if (!(cm_on && plain && cm_bit && !keep_z)) begin
                     res_pend[cur_buf] <= 1'b1;
                     res_base[cur_buf] <= tile_row_base + {18'd0, tile_x0, 2'b00};
                     res_rows[cur_buf] <= rows; res_cols[cur_buf] <= cols; res_t[cur_buf] <= cm_t;
