@@ -37,6 +37,7 @@ struct mf_key {
                                quad for an instruction that writes one component
                                or two */
    bool pack; /* varyings share registers, one with a texel's coordinates too */
+   bool grey; /* one clock too for the END of a colour whose r, g and b are one */
    struct {
       uint16_t at, one;
    } flag[MF_FLAGS];

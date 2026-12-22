@@ -630,6 +630,7 @@ variant(struct mf_context *c)
    memset(&key, 0, sizeof key);
    key.dot = c->screen->dot;
    key.narrow = c->screen->narrow;
+   key.grey = c->screen->grey;
    key.early = c->screen->early;
    key.pack = c->screen->pack;
    /* triangles that one side of is culled are all of the other; points and

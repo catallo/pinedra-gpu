@@ -36,10 +36,10 @@ echo "== The same with texels fetched before the program (level 7)"
 python3 -B $T/test_compiler.py $H/mf_compile_test $T/branches.tgsi --random=$N --folds=$N --dot --early || bad=1
 echo "== The same for a core of level 8 (one clock for one or two components, the fraction)"
 python3 -B $T/test_compiler.py $H/mf_compile_test $T/branches.tgsi --random=$N --folds=$N --dot --early --narrow || bad=1
-echo "== The same with varyings that have equal and constant components"
-python3 -B $T/test_compiler.py $H/mf_compile_test --random=$N --folds=$N --dot --early --narrow --link || bad=1
+echo "== The same with varyings that have equal and constant components, for a core of level 10 (a grey END takes one clock)"
+python3 -B $T/test_compiler.py $H/mf_compile_test --random=$N --folds=$N --dot --early --grey --link || bad=1
 echo "== The same for a core of level 9 (varyings share registers, one with a texel's coordinates too)"
-python3 -B $T/test_compiler.py $H/mf_compile_test --random=$N --folds=$N --dot --early --narrow --pack --link || bad=1
+python3 -B $T/test_compiler.py $H/mf_compile_test --random=$N --folds=$N --dot --early --grey --pack --link || bad=1
 echo "== The scenes: the driver on the C model against their goldens"
 export LD_LIBRARY_PATH=$H/lib LIBGL_DRIVERS_PATH=$H/lib/dri EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1
 for d in pinedra softpipe; do

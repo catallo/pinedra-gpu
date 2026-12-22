@@ -46,7 +46,8 @@ int main(void)
             continue;
         }
         if (!strncmp(line, "NARROW", 6)) {
-            key.narrow = line[7] == '1';
+            key.narrow = line[7] >= '1';
+            key.grey = line[7] == '2';
             continue;
         }
         if (!strncmp(line, "ONES", 4)) {

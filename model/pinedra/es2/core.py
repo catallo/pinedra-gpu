@@ -60,9 +60,11 @@ def narrow(i):
     and w the other: only one of the two is written, or both are the same"""
     if i['kind'] in (LOOP, ENDLOOP) or i['kind'] == SCL and i['op'] == FRC:
         return True
-    if i['kind'] != ALU:
+    if i['kind'] not in (ALU, END) or i['kind'] == END and i['wmask'] != 9:
         return False
     ops = [i['a'], i['c']] + ([] if i['one'] else [i['b']])
+    if i['kind'] == END:  # r, g and b are one: x's
+        return all(s[2][0] == s[2][1] == s[2][2] for s in ops)
     return all(i['wmask'] >> k & 5 != 5 or all(s[2][k] == s[2][k + 2] for s in ops) for k in (0, 1))
 
 

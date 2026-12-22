@@ -73,6 +73,11 @@ def program():
         i.update(op=R.choice([core.DDX, core.DDY, core.DP3]), wmask=15, sat=False)
         p.append(i)
         end['a'] = src(i['dst'], [R.randrange(4) for _ in range(4)], neg=R.random() < 0.5)
+    if R.random() < 0.5:  # r, g and b are one: a narrow END
+        end['wmask'] = 9
+        for k in 'abc':
+            un, reg, sw, ng, ab = end[k]
+            end[k] = (un, reg, (sw[0],) * 3 + (sw[3],), ng, ab)
     return p + [end]
 
 

@@ -137,14 +137,14 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
         .ext_we, .ext_a, .ext_mask, .ext_d, .ext_ready, .uni_we, .uni_a, .uni_d, .res);
     typedef struct packed {
         logic row; logic [QB-1:0] q; kind_t kind; logic [1:0] run; logic [3:0] dst, wmask;
-        logic [2:0] samp; logic bias; logic [1:0] slot;
+        logic [2:0] samp; logic bias; logic [1:0] slot; logic nar;
     } tag_t;
     logic [LAT+2:1] gv; tag_t g [1:LAT+2];
     // beside the result: registers, for Quartus makes a slow block of the stages before
     (* altera_attribute = "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF" *) tag_t gl; logic gl_tex, gl_kill, gl_brk;
     always_ff @(posedge clk) begin
         gv <= r ? '0 : {gv[LAT+1:1], is_v};
-        g[1] <= {is_row, is_q, is.kind, is_run, is.dst, is.wmask, is.samp, is.bias, is_s};
+        g[1] <= {is_row, is_q, is.kind, is_run, is.dst, is.wmask, is.samp, is.bias, is_s, is_n};
         for (int i = 2; i <= LAT + 2; i++) g[i] <= g[i-1];
         gl <= g[LAT-1];
         gl_tex <= gv[LAT-1] && g[LAT-1].kind == K_TEX && !r; gl_kill <= gv[LAT-1] && g[LAT-1].kind == K_KILL && !r;
@@ -161,8 +161,8 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
         if (gv[10] && !g[10].row && (g[10].kind == K_ALU || g[10].kind == K_SCL)) wake[g[10].q] = 1'b1;
         if (gv[11] && !g[11].row && (g[11].kind == K_KILL || g[11].kind == K_BRK)) wake[g[11].q] = 1'b1;
         if (tx_wake) wake[tx_wq] = 1'b1;
-        if (in_wake && !in_tex) wake[tail] = 1'b1;
-        if (s_go && s_last) wake[s_q] = 1'b1;   // its last row's texels are written too
+        if (in_wake && !in_s) wake[tail] = 1'b1;
+        if (s_go && s_last) wake[s_q] = 1'b1;   // what waited is written too
     end
 
     // ---- results that are not register writes ----
@@ -209,39 +209,47 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
 
     // ---- register writes from outside: texels first, then inputs ----
     // The texels that come with an input's row are written a clock after it, beside the next row, which is the quad's other
-    // one or the next quad's: each row has its own memory blocks. As rows alternate, no clock is lost
+    // one or the next quad's: each row has its own memory blocks. As rows alternate, no clock is lost.
+    // A row 0 without texels waits in their place for row 1, so that both are written in one clock: a narrow instruction's
+    // result takes both rows' memory, and in such a clock row 0 can still come
     logic s_v, s_row; logic [3:0] s_reg; logic [1:0][95:0] s_d;
     wire   in_half = s_half[in_slot];
     wire   in_skip = in_v && !in_half && tail[0] && !used[QB];
     assign s_go = s_v && ext_ready[s_row] && !(tx_v && tx_row == s_row);
-    assign in_rdy = !used[QB] && (in_half || (!tail[0] && !(&used[QB-1:0]))) && ext_ready[in_row] && !tx_v && (!s_v || (s_go && s_row != in_row)) && !r;
+    wire   in_s = in_tex || !in_row;    // something goes to s_d: the texels, or the row itself
+    wire   in_w = in_tex || in_row;     // the row is written now
+    assign in_rdy = !used[QB] && (in_half || (!tail[0] && !(&used[QB-1:0]))) && (!s_v || (s_go && (!in_w || s_row != in_row))) &&
+                    (!in_w || (ext_ready[in_row] && !tx_v)) && !r;
     wire   in_go = in_v && in_rdy;
     assign in_wake = in_go && in_last;
     always_ff @(posedge clk) begin
         if (s_go) s_v <= 1'b0;
         if (in_go) begin
-            s_v <= in_tex; s_row <= in_row; s_last <= in_last; s_q <= tail; s_reg <= at8(in_treg, tail); s_d <= in_td;
+            s_v <= in_s; s_row <= in_row; s_last <= in_last; s_q <= tail; s_reg <= at8(in_tex ? in_treg : in_reg, tail); s_d <= in_tex ? in_td : in_d;
         end
         if (r) s_v <= 1'b0;
     end
     always_comb for (int w = 0; w < 2; w++) begin
         ext_we[w] = {2{s_go && s_row == w[0]}}; ext_a[w] = {s_q[QB-1:1], s_reg}; ext_mask[w] = 4'hF; ext_d[w] = s_d;
         if (tx_v ? tx_row == w[0] : !(s_v && s_row == w[0]) && in_row == w[0]) begin
-            ext_we[w] = tx_v ? tx_run : {2{in_go}};
+            ext_we[w] = tx_v ? tx_run : {2{in_go && in_w}};
             ext_a[w] = tx_v ? {tx_q[QB-1:1], tx_dst} : {tail[QB-1:1], at8(in_reg, tail)};
             ext_mask[w] = tx_v ? tx_mask : 4'hF; ext_d[w] = tx_v ? tx_d : in_d;
         end
     end
 
-    // ---- colours: to 8 bits, kept until the quad's turn ----
+    // ---- colours: to 8 bits, kept until the quad's turn. A narrow END has both rows at once: of each pixel its r, g and b,
+    // which are one, and its a. So they are as many bytes as a row's colours and take the place of row 0's ----
     logic [1:0][31:0] c8;
     generate for (n = 0; n < 2; n = n + 1) begin : g_c8
         for (k = 0; k < 4; k = k + 1) begin : c
             f24_to_u8 u (.clk, .f(res[n][24*k +: 24]), .u(c8[n][8*k +: 8]));
         end
     end endgenerate
-    (* ramstyle = "M10K, no_rw_check" *) logic [65:0] om [2*NQ];
-    logic [65:0] oq1, oq2; logic ov1, ov2, or1, or2;
+    (* ramstyle = "M10K, no_rw_check" *) logic [68:0] om [2*NQ];
+    logic [68:0] oq1, oq2; logic ov1, ov2, ov3, or1, or2, or3;
+    logic [NQ-1:0] both;                // a quad's colours came from a narrow END
+    logic [1:0] al3; logic [1:0][31:0] c3;
     wire o_wr = gxv && gx.kind == K_END;
     assign o_go = done[head];
     assign free = o_go && rrow;
@@ -252,10 +260,15 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
         give = free ? (wide[head] ? 6'd2 : 6'd1) : o_skip ? 6'd1 : 6'd0;
     end
     always_ff @(posedge clk) begin
-        if (o_wr) om[{gx.q, gx.row}] <= {alive[gx.q][{gx.row, 1'b1}], alive[gx.q][{gx.row, 1'b0}], c8};
-        oq1 <= om[{head, rrow}]; oq2 <= oq1;
-        ov1 <= o_go; ov2 <= ov1; or1 <= rrow; or2 <= or1;
-        if (o_wr && gx.row) done[gx.q] <= 1'b1;
+        if (o_wr) begin om[{gx.q, gx.row}] <= {gx.nar, alive[gx.q], c8}; both[gx.q] <= gx.nar; end
+        oq1 <= om[{head, rrow && !both[head]}]; oq2 <= oq1;
+        ov1 <= o_go; ov2 <= ov1; ov3 <= ov2; or1 <= rrow; or2 <= or1; or3 <= or2;
+        al3 <= oq2[64 + 2*or2 +: 2];
+        for (int i = 0; i < 2; i++) begin
+            logic [31:0] w; w = oq2[32*i +: 32];
+            c3[i] <= oq2[68] ? {or2 ? w[31:24] : w[15:8], {3{or2 ? w[23:16] : w[7:0]}}} : w;
+        end
+        if (o_wr && (gx.row || gx.nar)) done[gx.q] <= 1'b1;
         if (o_go) rrow <= !rrow;
         if (free) done[head] <= 1'b0;
         if (o_skip) skip[head] <= 1'b0;
@@ -263,9 +276,9 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
         if (in_skip) skip[tail] <= 1'b1;
         head <= head + give[QB-1:0]; tail <= tail + take[QB-1:0]; used <= used + take - give;
         if (r) begin
-            done <= '0; skip <= '0; rrow <= 1'b0; head <= '0; tail <= '0; used <= '0; ov1 <= 1'b0; ov2 <= 1'b0;
+            done <= '0; skip <= '0; rrow <= 1'b0; head <= '0; tail <= '0; used <= '0; ov1 <= 1'b0; ov2 <= 1'b0; ov3 <= 1'b0;
         end
     end
-    assign out_v = ov2; assign out_row = or2; assign {out_alive, out_rgba} = oq2;
-    always_ff @(posedge clk) idle <= used == '0 && !ov1 && !ov2;
+    assign out_v = ov3; assign out_row = or3; assign out_alive = al3; assign out_rgba = c3;
+    always_ff @(posedge clk) idle <= used == '0 && !ov1 && !ov2 && !ov3;
 endmodule

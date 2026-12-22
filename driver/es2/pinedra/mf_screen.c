@@ -932,6 +932,7 @@ mf_create_screen(struct sw_winsys *w)
    s->narrow = debug_get_bool_option("PND_ES2_NARROW", true) &&
                (!s->hw || i.level >= 8); /* one clock a quad for an instruction
                                             that writes one component or two */
+   s->grey = s->narrow && (!s->hw || i.level >= 10); /* and for a grey END */
    s->parts = debug_get_num_option(
       "PND_ES2_PARTS",
       !s->hw || i.level >= 3

@@ -132,6 +132,8 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
   advance: `nn` is 1 only if every instruction that can come next is narrow, after `ENDLOOP` the loop's first and the one
   behind it; `SHADER_SIZE` `[25]` says it of the first. A mark where the next is not narrow gives wrong results. Without
   the marks an instruction takes two clocks and gives the same.
+- **A narrow `END` (level 10):** with the wmask 9 and operands whose swizzle is the same for x, y and z, an `END` is narrow:
+  x of the result is r, g and b, w is a. Other `END`s have the wmask 15.
 
 ### 3.4 Texels before the program (level 7)
 
@@ -287,7 +289,7 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 
 - **Identity:** control word 0x10 `[31:0]` is **"PES2"** in place of "PNDR". Each driver so refuses the other
   core. `[63:32]`, the level, starts at 1 for the profile. Level 2 added the derivatives of §3.2; on level 1 they give
-  1 / x and 1 / sqrt(abs(x)). Level 3 added the dot product of §3.2; on level 2 it gives a derivative. Level 4 added MIN and MAX blending (§6); before it, equation 3 gives `D·fd − S·fs`. Level 5 added the clear map of §7; before it, `SET_CLEAR_MAP` is a bad packet. Level 6 added its signatures; before it, `SIGS` is not looked at. Level 7 added the texels of §3.4. Level 8 added the fraction of §3.2 and the narrow instructions of §3.3; before it, `SCL` 7 gives a dot product, and `nn` and `SHADER_SIZE` `[25]` are not looked at. The version at 0x58 is as in the GL core.
+  1 / x and 1 / sqrt(abs(x)). Level 3 added the dot product of §3.2; on level 2 it gives a derivative. Level 4 added MIN and MAX blending (§6); before it, equation 3 gives `D·fd − S·fs`. Level 5 added the clear map of §7; before it, `SET_CLEAR_MAP` is a bad packet. Level 6 added its signatures; before it, `SIGS` is not looked at. Level 7 added the texels of §3.4. Level 8 added the fraction of §3.2 and the narrow instructions of §3.3; before it, `SCL` 7 gives a dot product, and `nn` and `SHADER_SIZE` `[25]` are not looked at. Level 9 let the varying of such a texel stay (§3.4). Level 10 added the narrow `END` of §3.3; before it, an `END` that is marked as narrow gives wrong colours. The version at 0x58 is as in the GL core.
   The level is the profile's driver's alone. What the core shares with the GL core has the GL core's level of the
   shared files it was built with, its interface level, and that is what every other program asks for (`CORE.md` §6,
   "Levels"): 21 at levels 1 to 4. A build with newer shared files raises the profile's level too, and writes the

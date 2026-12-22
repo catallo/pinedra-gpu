@@ -2147,7 +2147,8 @@ reorder(const struct cc *c, Ins *p,
 }
 
 /* Does the core run it for all four pixels in one clock? Two of its lanes work
- * for a pixel: one gives x and z, the other y and w (sh_alu.sv) */
+ * for a pixel: one gives x and z, the other y and w (sh_alu.sv). An END with
+ * the mask 9 takes its r, g and b from the one and a from the other */
 static bool
 narrow(const uint32_t w[4])
 {
@@ -2157,7 +2158,7 @@ narrow(const uint32_t w[4])
    if (kind == LOOP || kind == ENDLOOP || (kind == SCL && op == FRC))
       return true;
    if (kind != ALU)
-      return false;
+      return kind == END && mask == 9;
    for (int x = 0; x < 2; x++)
       for (int k = 0; k < 3; k++) {
          const unsigned sw = lo >> (15 * k + 2) & 255;
@@ -2366,6 +2367,15 @@ finish(struct cc *c, int inputs)
          }
          s[k] = (uint32_t)a->k << 14 | (a->k ? 0 : place[a->reg]) << 10 |
                 sw << 2 | a->neg << 1 | a->abs;
+      }
+      if (i->kind == END && c->key->grey) {
+         bool grey = true;
+         for (int k = 0; k < 3; k++) {
+            const unsigned sw = s[k] >> 2 & 63;
+            grey &= (k == 1 && one1) || sw == (sw & 3) * 21;
+         }
+         if (grey)
+            mask = 9;
       }
       /* bits 0..44 sources, 45 uniform, 53 mask, 57 destination, 61 saturate,
        * 62 operation, 65 sampler, 68 one, 69 kind, 72 bias */

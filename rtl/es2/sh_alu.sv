@@ -2,7 +2,8 @@
 // 16 quads x 4 pixels x 16 registers x 4 components of 24 bits, three read ports (one copy each).
 // The issuer sends an instruction for a quad for two clocks, one a pixel row, or, if it is narrow, for one: then lanes 0
 // and 1 work for row 0 and lanes 2 and 3 for row 1. Of x and z a narrow instruction writes one, or both with the same
-// operands, and of y and w; or it is a fraction. For that each row has its registers in memory blocks of its own.
+// operands, and of y and w; or it is a fraction, or an END whose r, g and b are one (wmask 9: x is all three, w is a).
+// For that each row has its registers in memory blocks of its own.
 // An instruction that reads a register must come after that register is written: LAT + 2 clocks after the issue.
 package sh_pkg;
     localparam int LAT = 14;        // issue to result

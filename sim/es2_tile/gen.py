@@ -78,7 +78,11 @@ def program(r, inputs, length, slots):
         return out + [ins(core.END, 2, a=src(1), b=src(1))]
     if inputs and r.random() < 0.6:
         return out + [ins(core.END, 2, a=src(r.randrange(inputs)), b=src(r.randrange(inputs)))]
-    return out + [ins(core.END, r.choice([0, 1, 2, 7]), a=source(), b=source(), c=source(), sat=True)]
+    a, b, c = source(), source(), source()
+    if r.random() < 0.4:  # r, g and b are one: a narrow END
+        a, b, c = ((un, reg, (sw[0],) * 3 + (sw[3],), ng, ab) for un, reg, sw, ng, ab in (a, b, c))
+        return out + [ins(core.END, r.choice([0, 1, 2, 7]), a=a, b=b, c=c, sat=True, wmask=9)]
+    return out + [ins(core.END, r.choice([0, 1, 2, 7]), a=a, b=b, c=c, sat=True)]
 
 
 def corners(r, w, h):
@@ -355,7 +359,8 @@ def mesh(size, comps=1, behind=False):
     s.clear((20, 24, 40, 255))
     s.cw.set_reg(S.DEPTH, 0x13)
     c = lambda k: min(k, comps - 1)
-    s.shader([ins(core.END, op=2, a=src(0, swz=tuple(c(k) for k in range(4))), b=src(0, swz=tuple(c(k) for k in range(4))), sat=True)], flags=HALF)
+    p = [ins(core.END, op=2, a=src(0, swz=tuple(c(k) for k in range(4))), b=src(0, swz=tuple(c(k) for k in range(4))), sat=True, wmask=9 if comps == 1 else 15)]
+    s.shader(p, flags=HALF | core.mark(p) * NARROW)
     if behind:
         s.draw([(x, y, 0.1, 1.0, (0.5,) * comps) for x, y in ((0, 0), (0, 240), (320, 240), (320, 0))], (comps,), [0, 1, 2, 0, 2, 3])
     r = random.Random(6)
@@ -364,6 +369,24 @@ def mesh(size, comps=1, behind=False):
           tuple(r.random() for _ in range(comps))) for j in range(ny + 1) for i in range(nx + 1)]
     n = nx + 1
     s.draw(v, (comps,), [k for j in range(ny) for i in range(nx) for a in (j * n + i,) for k in (a, a + n, a + 1, a + 1, a + n, a + n + 1)])
+    s.end(DISCARD)
+    return s
+
+
+def grid(grey):
+    """320 x 240 in squares of 16 pixels and a program of three instructions, as glmark2's conditionals; `grey`: a narrow END"""
+    s = Scene(320, 240)
+    s.gpu = Capture(s.mem)
+    s.cw.set_reg(S.DEPTH, 0x1F)
+    s.clear((20, 24, 40, 255))
+    x, w = (0, 0, 0, 0), (0, 0, 0, 1)
+    p = [ins(core.ALU, op=0, dst=1, a=src(0, swz=x), b=src(0, swz=x), c=src(0, swz=x), wmask=1),
+         ins(core.ALU, op=0, dst=1, a=src(1, swz=x), b=src(0, swz=x), c=src(0, swz=x), wmask=3),
+         ins(core.END, op=0, a=src(1, swz=w), b=src(1, swz=x), c=src(1, swz=w), sat=True, wmask=9 if grey else 15)]
+    s.shader(p, flags=HALF | core.mark(p) * NARROW)
+    n = 21
+    v = [(i * 16, j * 16, 0.5, 1.0, (0.4 * i / n + 0.2 * j / 16,)) for j in range(16) for i in range(n)]
+    s.draw(v, (1,), [k for j in range(15) for i in range(20) for a in (j * n + i,) for k in (a, a + n, a + 1, a + 1, a + n, a + n + 1)])
     s.end(DISCARD)
     return s
 
@@ -414,6 +437,8 @@ if __name__ == "__main__":
         s = plain(a != "plain0", "load" in a, "sig" in a, a.endswith("z"))
     elif sys.argv[1] in ("picture", "textures"):
         s = picture() if sys.argv[1] == "picture" else textures()
+    elif sys.argv[1].startswith("grid"):
+        s = grid(sys.argv[1] == "grid1")
     elif sys.argv[1].startswith("mesh"):  # meshS, meshSbehind, meshScC: C components
         a = sys.argv[1][4:].removesuffix("behind").split("c")
         s = mesh(int(a[0]), int(a[1]) if a[1:] else 1, sys.argv[1].endswith("behind"))

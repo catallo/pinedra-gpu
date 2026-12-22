@@ -3,13 +3,15 @@
 """The ES2 driver's shader compiler (mf_compile.c, through mf_compile_test) against the model: each compiled fragment
 program runs on the ES2 profile's Python model and its TGSI on a floating-point interpreter, and the two must agree.
 
-    test_compiler.py RUN [FILE...] [--random=N] [--folds=N] [--dot] [--ones] [--early] [--narrow] [--pack] [--link]
+    test_compiler.py RUN [FILE...] [--random=N] [--folds=N] [--dot] [--ones] [--early] [--narrow] [--grey] [--pack]
+        [--link]
 
 RUN starts mf_compile_test, for example build/host/mf_compile_test. FILE holds TGSI dumps, each from a line "FRAG" to
 "END"; --random=N adds N generated programs, --folds=N others with a * (1 - b), a colour in two parts and pixels
 discarded by comparisons. --dot lets the compiler use the dot product (a core of level 3). --early lets it have texels
 fetched before the program (level 7). --narrow is for a core of level 8: the fraction, and the marks of instructions
-that take one clock a quad, which must be the model's (core.mark). --link gives varyings equal and constant components
+that take one clock a quad, which must be the model's (core.mark). --grey is for one of level 10: with that of an END
+whose r, g and b are one. --link gives varyings equal and constant components
 (mf_key.link). What mf_links() says of each program's colour must hold. --ones makes some of each
 program's varyings 1 and tells the compiler (mf_key.ones). Ends with status 1 when a program computes a wrong pixel."""
 
@@ -58,7 +60,7 @@ def main():
     T = {}
     tot = collections.Counter()
     for a in sys.argv[2:]:
-        if a in ("--dot", "--ones", "--early", "--narrow", "--pack", "--link"):
+        if a in ("--dot", "--ones", "--early", "--narrow", "--grey", "--pack", "--link"):
             continue
         if a.startswith("--random="):
             T.update({f"random {k}": K.rand_shader(R) for k in range(int(a[9:]))})
@@ -78,7 +80,7 @@ def main():
         run,
         input="DOT 1\n" * ("--dot" in sys.argv)
         + "EARLY 1\n" * ("--early" in sys.argv)
-        + "NARROW 1\n" * ("--narrow" in sys.argv)
+        + ("NARROW 2\n" if "--grey" in sys.argv else "NARROW 1\n" * ("--narrow" in sys.argv))
         + "PACK 1\n" * ("--pack" in sys.argv)
         + "".join(
             f"ONES {o}\nLINK {' '.join('%x' % l.get(k, 0) for k in range(8))}\nFRAG\n{declare(t).rstrip()}\n"
@@ -139,7 +141,7 @@ def main():
         tot["instructions"] += n
         marked = [dict(i) for i in p.ins]
         first = core.mark(marked)
-        if "--narrow" in sys.argv:
+        if "--narrow" in sys.argv or "--grey" in sys.argv:
             assert marked == p.ins and first == ("N" in f[at + 1 :]), name
         tot["of one clock"] += sum(map(core.narrow, p.ins))
         tot["past 8 registers"] += p.regs > 8  # half as many quads of it in the core
