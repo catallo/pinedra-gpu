@@ -334,8 +334,8 @@ varying(const struct mf_batch *b, uint32_t inputs, struct kinds *g, float *in)
       }
 }
 static inline void
-four(struct mf_context *c, unsigned v, bool lean, const struct kinds *g,
-     float *in, float *out)
+four(struct mf_context *c, unsigned v, bool lean, unsigned who,
+     const struct kinds *g, float *in, float *out)
 {
    const struct mf_batch *b = &c->batch;
    uint32_t e[4];
@@ -411,7 +411,7 @@ four(struct mf_context *c, unsigned v, bool lean, const struct kinds *g,
             (const uint8_t *)AT(3));
    }
 #undef AT
-   mf_vs_four(c->vs, lean, c->cb[0].data, c->cb[0].size, out);
+   mf_vs_four(c->vs, lean, who, c->cb[0].data, c->cb[0].size, out);
 }
 /* The same for a draw whose vertices dedup() keeps in the shader's own layout,
  * one after another: no indices, no lanes, and a stream the A9 foresees */
@@ -443,8 +443,8 @@ flat(const struct mf_batch *b, uint32_t inputs, float *in, struct flat *f)
    return true;
 }
 static inline void
-four_flat(struct mf_context *c, unsigned v, bool lean, const struct flat *f,
-          float *out)
+four_flat(struct mf_context *c, unsigned v, bool lean, unsigned who,
+          const struct flat *f, float *out)
 {
    for (unsigned k = 0; k < f->n; k++) {
       const unsigned comps = f->a[k].comps;
@@ -459,7 +459,7 @@ four_flat(struct mf_context *c, unsigned v, bool lean, const struct flat *f,
       if (comps > 3)
          vst1q_f32(d + 12, vld1q_f32(p + 12));
    }
-   mf_vs_four(c->vs, lean, c->cb[0].data, c->cb[0].size, out);
+   mf_vs_four(c->vs, lean, who, c->cb[0].data, c->cb[0].size, out);
 }
 static void
 same(const struct mf_batch *b, float *in)
@@ -475,6 +475,34 @@ same(const struct mf_batch *b, float *in)
    only the positions: of a closed model half the triangles face away, and
    lighting costs far more than the position. Triangles beyond a clip plane are
    not counted */
+enum { VERTS = 256, TRIS = 512 }; /* a piece for mf_share() */
+struct light {
+   struct mf_context *c;
+   struct kinds g;
+   struct flat f[2];
+   float *in[2];
+   bool kept;
+   unsigned lit[2];
+};
+static void
+light_part(void *data, unsigned from, unsigned to, unsigned who)
+{
+   struct light *const j = data;
+   struct mf_context *const c = j->c;
+   struct mf_batch *const b = &c->batch;
+   unsigned lit = 0;
+   for (unsigned v = from; v < to; v += 4)
+      if (b->need[v / 4] == 1) {
+         float *const o = b->soa + v / 4 * b->step + 16;
+         if (j->kept)
+            four_flat(c, v, false, who, &j->f[who], o);
+         else
+            four(c, v, false, who, &j->g, j->in[who], o);
+         b->need[v / 4] = 2;
+         lit += 4;
+      }
+   j->lit[who] += lit;
+}
 void
 mf_direct_light(struct mf_context *c, const uint16_t *t, unsigned tris)
 {
@@ -487,22 +515,15 @@ mf_direct_light(struct mf_context *c, const uint16_t *t, unsigned tris)
       for (int k = 0; k < 3; k++)
          b->need[t[k] / 4] |= 1;
    }
-   float *const in = mf_vs_places(c->vs, false);
-   same(b, in);
-   struct kinds g;
-   varying(b, ~0u, &g, in);
-   struct flat f;
-   const bool kept = flat(b, ~0u, in, &f);
-   for (unsigned v = 0; v < b->n; v += 4)
-      if (b->need[v / 4] == 1) {
-         float *const o = b->soa + v / 4 * b->step + 16;
-         if (kept)
-            four_flat(c, v, false, &f, o);
-         else
-            four(c, v, false, &g, in, o);
-         b->need[v / 4] = 2;
-         b->lit += 4;
-      }
+   struct light j = {.c = c};
+   for (unsigned w = 0; w < 2; w++) {
+      j.in[w] = mf_vs_places(c->vs, false, w);
+      same(b, j.in[w]);
+      varying(b, ~0u, &j.g, j.in[w]);
+      j.kept = flat(b, ~0u, j.in[w], &j.f[w]);
+   }
+   mf_share(c, b->n, VERTS, light_part, &j);
+   b->lit += j.lit[0] + j.lit[1];
 }
 
 /* How far beyond the viewport, at the sides, a triangle needs no clipping: in
@@ -786,6 +807,146 @@ dedup(struct mf_context *c, const uint32_t *gen, unsigned first, unsigned count)
    return n;
 }
 
+struct shade {
+   struct mf_context *c;
+   struct kinds g;
+   struct flat f[2];
+   float *in[2];
+   bool kept;
+   uint8_t any[2], every[2]; /* the planes that a vertex is beyond, and all */
+};
+static void
+shade_part(void *data, unsigned from, unsigned to, unsigned who)
+{
+   struct shade *const j = data;
+   struct mf_context *const c = j->c;
+   struct mf_batch *const b = &c->batch;
+   const struct pipe_rasterizer_state *const r = &c->rast->draw;
+   const float *const sc = c->viewport.scale, *const tr = c->viewport.translate;
+   const unsigned n = b->n, pos = b->pos;
+   const bool late = b->late, kept = j->kept;
+   const float32x4_t zero = vdupq_n_f32(0), sx = vdupq_n_f32(sc[0]),
+                     sy = vdupq_n_f32(sc[1]), sz = vdupq_n_f32(sc[2]),
+                     tx = vdupq_n_f32(tr[0]), ty = vdupq_n_f32(tr[1]),
+                     tz = vdupq_n_f32(tr[2]), by = vdupq_n_f32(256),
+                     magic = vdupq_n_f32(12582912);
+   const int32x4_t mbits = vdupq_n_s32(0x4B400000);
+   const bool half = r->clip_halfz;
+   const float32x4_t gx = vdupq_n_f32(guard(c, 0)), gy = vdupq_n_f32(guard(c, 1));
+   const unsigned ucp = r->clip_plane_enable;
+   float32x4_t up[2][4];
+   for (unsigned k = 0; k < 2; k++)
+      for (int j = 0; j < 4; j++)
+         up[k][j] = vdupq_n_f32(c->clip.ucp[k][j]);
+   float *o = b->soa + from / 4 * b->step;
+   uint8_t any = 0, every = 255;
+   for (unsigned v = from; v < to; v += 4, o += b->step) {
+      /* the position's two lines of the group after next into the cache: the
+       * shader's stores then hit, and the loads of them below. All the group's
+       * lines cost more than they saved */
+      if (v + 8 < n) {
+         __builtin_prefetch(o + 2 * b->step + 16 + 16 * pos, 1);
+         __builtin_prefetch(o + 2 * b->step + 16 + 16 * pos + 8, 1);
+      }
+      if (kept)
+         four_flat(c, v, late, who, &j->f[who], o + 16);
+      else
+         four(c, v, late, who, &j->g, j->in[who], o + 16);
+      const float *p = o + 16 + 16 * pos;
+      const float32x4_t x = vld1q_f32(p), y = vld1q_f32(p + 4),
+                        z = vld1q_f32(p + 8), w = vld1q_f32(p + 12);
+      /* not a number: outside, so the comparisons are for inside */
+      const float32x4_t xf = vmulq_f32(x, gx), yf = vmulq_f32(y, gy);
+      const uint32x4_t i0 = vcgeq_f32(vsubq_f32(w, xf), zero),
+                       i1 = vcgeq_f32(vaddq_f32(xf, w), zero),
+                       i2 = vcgeq_f32(vsubq_f32(w, yf), zero),
+                       i3 = vcgeq_f32(vaddq_f32(yf, w), zero),
+                       i4 = vcgeq_f32(half ? z : vaddq_f32(z, w), zero),
+                       i5 = vcgeq_f32(vsubq_f32(w, z), zero);
+      uint32x4_t in6 = vandq_u32(
+         vandq_u32(vandq_u32(i0, i1), vandq_u32(i2, i3)), vandq_u32(i4, i5));
+      /* a user plane: the draw module's dot4, in its order. Two values, not an
+       * array, and only for a draw with one: as an array on the stack, with a
+       * branch for each plane, a tenth of this loop's time without any */
+      uint32x4_t iu0 = vdupq_n_u32(~0u), iu1 = iu0;
+#define USER(k)                                                                   vcgeq_f32(vaddq_f32(vaddq_f32(vaddq_f32(vmulq_f32(x, up[k][0]),                                                            vmulq_f32(y, up[k][1])),                                                 vmulq_f32(z, up[k][2])),                                                 vmulq_f32(w, up[k][3])),                                                  zero)
+      if (ucp) {
+         if (ucp & 1)
+            iu0 = USER(0);
+         if (ucp & 2)
+            iu1 = USER(1);
+         in6 = vandq_u32(in6, vandq_u32(iu0, iu1));
+      }
+#undef USER
+      if (all(in6)) {
+         memset(b->mask + v, 0, 4);
+         every = 0;
+      } else {
+#define BIT(m, k) vbicq_u32(vdupq_n_u32(1 << k), m)
+         uint32_t t[4];
+         vst1q_u32(t, vorrq_u32(
+                         vorrq_u32(vorrq_u32(BIT(i0, 0), BIT(i1, 1)),
+                                   vorrq_u32(BIT(i2, 2), BIT(i3, 3))),
+                         vorrq_u32(vorrq_u32(BIT(i4, 4), BIT(i5, 5)),
+                                   vorrq_u32(BIT(iu0, 6), BIT(iu1, 7)))));
+#undef BIT
+#pragma GCC unroll 4
+         for (int l = 0; l < 4; l++) {
+            b->mask[v + l] = t[l];
+            any |= t[l];
+            every &= t[l];
+         }
+      }
+      const float32x4_t i = inverse(w),
+                        wx = vaddq_f32(vmulq_f32(vmulq_f32(x, i), sx), tx),
+                        wy = vaddq_f32(vmulq_f32(vmulq_f32(y, i), sy), ty),
+                        wz = vaddq_f32(vmulq_f32(vmulq_f32(z, i), sz), tz);
+      /* 24.8, to the nearest, halves to even: the last bits of a number
+       * around 1.5 * 2^23. Right up to 16384, so for all that is not clipped */
+      const int32x4x2_t xy = {
+         {vsubq_s32(vreinterpretq_s32_f32(vaddq_f32(vmulq_f32(wx, by), magic)),
+                    mbits),
+          vsubq_s32(vreinterpretq_s32_f32(vaddq_f32(vmulq_f32(wy, by), magic)),
+                    mbits)}};
+      vst1q_s32((int32_t *)o, xy.val[0]);
+      vst1q_s32((int32_t *)o + 4, xy.val[1]);
+#ifdef __arm__
+      {
+         /* in two fixed registers: GCC 10 puts a pair it is given for
+          * vst2q_s32() on the stack, stores and loads it back */
+         register int32x4_t xa __asm__("q8") = xy.val[0];
+         register int32x4_t xb __asm__("q9") = xy.val[1];
+         __asm__ volatile("vst2.32 {d16-d19}, [%[d]]"
+                          :
+                          : [d] "r"(b->xy[v]), "w"(xa), "w"(xb)
+                          : "memory");
+      }
+#else
+      vst2q_s32(b->xy[v], xy);
+#endif
+      vst1q_f32(o + 12, i);
+      int32_t *oz = (int32_t *)o + 8;
+#ifdef __arm__
+      /* z in 24 bits: 0 up to 0, 0xFFFFFF from 1 on (and 0 for not a number),
+       * else z * 16777215 + 0.5 in float, truncated. All four in NEON: no trip
+       * to VFP, whose every switch with NEON costs the A9 about 16 cycles */
+      const int32x4_t q = vbslq_s32(
+         vcltq_f32(wz, vdupq_n_f32(1)),
+         vreinterpretq_s32_u32(vcvtq_u32_f32(
+            vaddq_f32(vmulq_f32(wz, vdupq_n_f32(16777215)), vdupq_n_f32(.5f)))),
+         vdupq_n_s32(0xFFFFFF));
+      vst1q_s32(oz, vandq_s32(q, vreinterpretq_s32_u32(vcgtq_f32(wz, zero))));
+#else
+      float t[4];
+      vst1q_f32(t, wz);
+      for (int l = 0; l < 4; l++)
+         oz[l] = mf_depth24(t[l]);
+#endif
+   }
+   j->any[who] |= any;
+   j->every[who] &= every;
+}
+
 /* Fills c->batch. False: the draw module's turn, nothing has been done */
 bool
 mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
@@ -985,132 +1146,17 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
 
    uint32_t reads = ~0u;
    const bool late = b->late = n >= 16 && mf_vs_lean(c->vs, &reads);
-   float *const in = mf_vs_places(c->vs, late);
-   same(b, in);
-   struct kinds g;
-   varying(b, reads, &g, in);
-   struct flat f;
-   const bool kept = flat(b, reads, in, &f);
    if (late)
       memset(b->need, 0, DIV_ROUND_UP(n, 4));
-   const float32x4_t zero = vdupq_n_f32(0), sx = vdupq_n_f32(sc[0]),
-                     sy = vdupq_n_f32(sc[1]), sz = vdupq_n_f32(sc[2]),
-                     tx = vdupq_n_f32(tr[0]), ty = vdupq_n_f32(tr[1]),
-                     tz = vdupq_n_f32(tr[2]), by = vdupq_n_f32(256),
-                     magic = vdupq_n_f32(12582912);
-   const int32x4_t mbits = vdupq_n_s32(0x4B400000);
-   const bool half = r->clip_halfz;
-   const float32x4_t gx = vdupq_n_f32(guard(c, 0)), gy = vdupq_n_f32(guard(c, 1));
-   const unsigned ucp = r->clip_plane_enable;
-   float32x4_t up[2][4];
-   for (unsigned k = 0; k < 2; k++)
-      for (int j = 0; j < 4; j++)
-         up[k][j] = vdupq_n_f32(c->clip.ucp[k][j]);
-   float *o = b->soa;
-   uint8_t any = 0, every = 255;
-   for (unsigned v = 0; v < n; v += 4, o += b->step) {
-      /* the position's two lines of the group after next into the cache: the
-       * shader's stores then hit, and the loads of them below. All the group's
-       * lines cost more than they saved */
-      if (v + 8 < n) {
-         __builtin_prefetch(o + 2 * b->step + 16 + 16 * pos, 1);
-         __builtin_prefetch(o + 2 * b->step + 16 + 16 * pos + 8, 1);
-      }
-      if (kept)
-         four_flat(c, v, late, &f, o + 16);
-      else
-         four(c, v, late, &g, in, o + 16);
-      const float *p = o + 16 + 16 * pos;
-      const float32x4_t x = vld1q_f32(p), y = vld1q_f32(p + 4),
-                        z = vld1q_f32(p + 8), w = vld1q_f32(p + 12);
-      /* not a number: outside, so the comparisons are for inside */
-      const float32x4_t xf = vmulq_f32(x, gx), yf = vmulq_f32(y, gy);
-      const uint32x4_t i0 = vcgeq_f32(vsubq_f32(w, xf), zero),
-                       i1 = vcgeq_f32(vaddq_f32(xf, w), zero),
-                       i2 = vcgeq_f32(vsubq_f32(w, yf), zero),
-                       i3 = vcgeq_f32(vaddq_f32(yf, w), zero),
-                       i4 = vcgeq_f32(half ? z : vaddq_f32(z, w), zero),
-                       i5 = vcgeq_f32(vsubq_f32(w, z), zero);
-      uint32x4_t in6 = vandq_u32(
-         vandq_u32(vandq_u32(i0, i1), vandq_u32(i2, i3)), vandq_u32(i4, i5));
-      /* a user plane: the draw module's dot4, in its order. Two values, not an
-       * array, and only for a draw with one: as an array on the stack, with a
-       * branch for each plane, a tenth of this loop's time without any */
-      uint32x4_t iu0 = vdupq_n_u32(~0u), iu1 = iu0;
-#define USER(k)                                                                   vcgeq_f32(vaddq_f32(vaddq_f32(vaddq_f32(vmulq_f32(x, up[k][0]),                                                            vmulq_f32(y, up[k][1])),                                                 vmulq_f32(z, up[k][2])),                                                 vmulq_f32(w, up[k][3])),                                                  zero)
-      if (ucp) {
-         if (ucp & 1)
-            iu0 = USER(0);
-         if (ucp & 2)
-            iu1 = USER(1);
-         in6 = vandq_u32(in6, vandq_u32(iu0, iu1));
-      }
-#undef USER
-      if (all(in6)) {
-         memset(b->mask + v, 0, 4);
-         every = 0;
-      } else {
-#define BIT(m, k) vbicq_u32(vdupq_n_u32(1 << k), m)
-         uint32_t t[4];
-         vst1q_u32(t, vorrq_u32(
-                         vorrq_u32(vorrq_u32(BIT(i0, 0), BIT(i1, 1)),
-                                   vorrq_u32(BIT(i2, 2), BIT(i3, 3))),
-                         vorrq_u32(vorrq_u32(BIT(i4, 4), BIT(i5, 5)),
-                                   vorrq_u32(BIT(iu0, 6), BIT(iu1, 7)))));
-#undef BIT
-#pragma GCC unroll 4
-         for (int l = 0; l < 4; l++) {
-            b->mask[v + l] = t[l];
-            any |= t[l];
-            every &= t[l];
-         }
-      }
-      const float32x4_t i = inverse(w),
-                        wx = vaddq_f32(vmulq_f32(vmulq_f32(x, i), sx), tx),
-                        wy = vaddq_f32(vmulq_f32(vmulq_f32(y, i), sy), ty),
-                        wz = vaddq_f32(vmulq_f32(vmulq_f32(z, i), sz), tz);
-      /* 24.8, to the nearest, halves to even: the last bits of a number
-       * around 1.5 * 2^23. Right up to 16384, so for all that is not clipped */
-      const int32x4x2_t xy = {
-         {vsubq_s32(vreinterpretq_s32_f32(vaddq_f32(vmulq_f32(wx, by), magic)),
-                    mbits),
-          vsubq_s32(vreinterpretq_s32_f32(vaddq_f32(vmulq_f32(wy, by), magic)),
-                    mbits)}};
-      vst1q_s32((int32_t *)o, xy.val[0]);
-      vst1q_s32((int32_t *)o + 4, xy.val[1]);
-#ifdef __arm__
-      {
-         /* in two fixed registers: GCC 10 puts a pair it is given for
-          * vst2q_s32() on the stack, stores and loads it back */
-         register int32x4_t xa __asm__("q8") = xy.val[0];
-         register int32x4_t xb __asm__("q9") = xy.val[1];
-         __asm__ volatile("vst2.32 {d16-d19}, [%[d]]"
-                          :
-                          : [d] "r"(b->xy[v]), "w"(xa), "w"(xb)
-                          : "memory");
-      }
-#else
-      vst2q_s32(b->xy[v], xy);
-#endif
-      vst1q_f32(o + 12, i);
-      int32_t *oz = (int32_t *)o + 8;
-#ifdef __arm__
-      /* z in 24 bits: 0 up to 0, 0xFFFFFF from 1 on (and 0 for not a number),
-       * else z * 16777215 + 0.5 in float, truncated. All four in NEON: no trip
-       * to VFP, whose every switch with NEON costs the A9 about 16 cycles */
-      const int32x4_t q = vbslq_s32(
-         vcltq_f32(wz, vdupq_n_f32(1)),
-         vreinterpretq_s32_u32(vcvtq_u32_f32(
-            vaddq_f32(vmulq_f32(wz, vdupq_n_f32(16777215)), vdupq_n_f32(.5f)))),
-         vdupq_n_s32(0xFFFFFF));
-      vst1q_s32(oz, vandq_s32(q, vreinterpretq_s32_u32(vcgtq_f32(wz, zero))));
-#else
-      float t[4];
-      vst1q_f32(t, wz);
-      for (int l = 0; l < 4; l++)
-         oz[l] = mf_depth24(t[l]);
-#endif
+   struct shade j = {.c = c, .every = {255, 255}};
+   for (unsigned w = 0; w < 2; w++) {
+      j.in[w] = mf_vs_places(c->vs, late, w);
+      same(b, j.in[w]);
+      varying(b, reads, &j.g, j.in[w]);
+      j.kept = flat(b, reads, j.in[w], &j.f[w]);
    }
+   mf_share(c, n, VERTS, shade_part, &j);
+   const uint8_t any = j.any[0] | j.any[1], every = j.every[0] & j.every[1];
    b->clipped = any != 0;
    b->edge[0] = c->guard ? tr[0] - fabsf(sc[0]) : 0;
    b->edge[1] = c->guard ? tr[1] - fabsf(sc[1]) : 0;
@@ -1122,7 +1168,7 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
 }
 
 /* the triangles' vertices as the GPU takes them */
-void
+static void
 mf_direct_indices(const struct mf_batch *b, uint16_t *o)
 {
 #define TRIS(E) MF_TRIANGLES(o, b->mode, b->tris, E)
@@ -1164,6 +1210,47 @@ mf_direct_indices(const struct mf_batch *b, uint16_t *o)
    } else {
       TRIS(E1)
    }
+}
+
+static void visible(struct mf_batch *, const uint16_t *, unsigned k, unsigned n,
+                    unsigned cull);
+struct triangles {
+   struct mf_batch *b;
+   uint16_t *t;
+   unsigned cull;
+   bool list, count;
+};
+static void
+triangles_part(void *data, unsigned from, unsigned to, unsigned who)
+{
+   const struct triangles *const j = data;
+   if (j->list) {
+      struct mf_batch part = {.from = (const uint8_t *)j->b->from +
+                                      3 * from * j->b->from_size,
+                              .from_size = j->b->from_size,
+                              .base = j->b->base,
+                              .mode = PIPE_PRIM_TRIANGLES,
+                              .tris = to - from};
+      mf_direct_indices(&part, j->t + 3 * from);
+   }
+   if (j->count)
+      memset(j->b->vis + from, 2, to - from);
+   else
+      visible(j->b, j->t, from, to, j->cull);
+}
+/* mf_direct_indices(), and for each triangle into b->vis: 0 reaches no pixel, 1
+ * does, 2 only mf_direct_seen() can tell. count: for PND_ES2_DIRECT=2, all 2,
+ * so that it counts them */
+void
+mf_direct_triangles(struct mf_context *c, uint16_t *t, unsigned cull,
+                    bool count)
+{
+   struct mf_batch *const b = &c->batch;
+   struct triangles j = {
+      b, t, cull, b->mode == PIPE_PRIM_TRIANGLES && b->from_size, count};
+   if (!j.list)
+      mf_direct_indices(b, t);
+   mf_share(c, b->tris, TRIS, triangles_part, &j);
 }
 
 /* Does a triangle that is not clipped reach a pixel of the viewport? The GPU
@@ -1209,18 +1296,16 @@ mf_direct_seen(struct mf_batch *b, const uint16_t *t, unsigned cull)
    return true;
 }
 
-/* mf_direct_seen() for n triangles, four at a time, into b->vis: 0 reaches no
- * pixel, 1 does, 2 only mf_direct_seen() can tell (a triangle with the centre
- * of one pixel in its box, or the last few). count: for PND_ES2_DIRECT=2, all
- * 2, so that it counts them. The same integers: the area exactly in 64 bits.
- * Triangles with a vertex beyond a plane get any answer; nobody asks */
-void
-mf_direct_visible(struct mf_batch *b, const uint16_t *t, unsigned n,
-                  unsigned cull, bool count)
+/* mf_direct_seen() for the triangles from k to n, four at a time, see
+ * mf_direct_triangles(). 2: a triangle with the centre of one pixel in its box,
+ * or the last few. The same integers: the area exactly in 64 bits. Triangles
+ * with a vertex beyond a plane get any answer; nobody asks */
+static void
+visible(struct mf_batch *b, const uint16_t *t, unsigned k, unsigned n,
+        unsigned cull)
 {
-   unsigned k = 0;
    uint8_t *const vis = b->vis;
-   if (!count) {
+   {
       const uint32x4_t away = vdupq_n_u32(cull & 4 ? ~0u : 0),
                        back = vdupq_n_u32(cull & 1 ? ~0u : 0),
                        front = vdupq_n_u32(cull & 2 ? ~0u : 0);
@@ -1382,9 +1467,10 @@ mf_direct_renamed(const struct mf_batch *b, const uint16_t *t, uint16_t *o,
 #define LANES(c0, c1)                                                          \
    static void lanes_##c0##c1(const struct mf_batch *b, const int *r,          \
                               const uint8_t *const *x, uint8_t *o,             \
-                              unsigned bytes, const uint8_t *used)             \
+                              unsigned bytes, const uint8_t *used,             \
+                              unsigned from, unsigned to)                      \
    {                                                                           \
-      const float *s = b->soa;                                                 \
+      const float *s = b->soa + from / 4 * b->step;                            \
       const float32x4_t zero = vdupq_n_f32(0);                                 \
       const unsigned w0 = r[0] >= 0 ? b->written[r[0]] : 0,                    \
                      w1 = r[1] >= 0 ? b->written[r[1]] : 0;                    \
@@ -1394,7 +1480,7 @@ mf_direct_renamed(const struct mf_batch *b, const uint16_t *t, uint16_t *o,
                            a2 __asm__("q14") = zero, a3 __asm__("q15") = zero;         \
       register float32x4_t e0 __asm__("q0") = zero, e1 __asm__("q1") = zero,           \
                            e2 __asm__("q2") = zero, e3 __asm__("q3") = zero;           \
-      for (unsigned v = 0; v < b->n; v += 4, s += b->step) {                   \
+      for (unsigned v = from; v < to; v += 4, s += b->step) {                  \
          if (used && v + 4 <= b->n) {                                          \
             uint32_t m;                                                        \
             memcpy(&m, used + v, 4);                                           \
@@ -1474,7 +1560,8 @@ LANES(4, 1) LANES(4, 2) LANES(4, 3) LANES(4, 4)
 #undef VERTEX
 static void (*const lanes_for[5][5])(const struct mf_batch *, const int *,
                                      const uint8_t *const *, uint8_t *,
-                                     unsigned, const uint8_t *) = {
+                                     unsigned, const uint8_t *, unsigned,
+                                     unsigned) = {
    {lanes_00},
    {lanes_10, lanes_11, lanes_12, lanes_13, lanes_14},
    {lanes_20, lanes_21, lanes_22, lanes_23, lanes_24},
@@ -1483,14 +1570,24 @@ static void (*const lanes_for[5][5])(const struct mf_batch *, const int *,
 };
 #endif
 
-/* its vertices for a program, all (used NULL) or those marked in used. src:
- * the shader's output for each varying, or -1. May write up to 12 bytes past
- * the last */
-void
-mf_direct_vertices(const struct mf_batch *b, const struct mf_prog *p,
-                   const int *src, uint8_t *o, unsigned bytes,
-                   const uint8_t *used)
+struct vertices {
+   const struct mf_batch *b;
+   const struct mf_prog *p;
+   const int *src;
+   uint8_t *o;
+   unsigned bytes;
+   const uint8_t *used;
+};
+static void
+vertices_part(void *data, unsigned from, unsigned to, unsigned who)
 {
+   const struct vertices *const j = data;
+   const struct mf_batch *const b = j->b;
+   const struct mf_prog *const p = j->p;
+   const int *const src = j->src;
+   const uint8_t *const used = j->used;
+   const unsigned bytes = j->bytes;
+   uint8_t *o = j->o + b->renamed[from] * bytes;
 #ifdef __arm__
    if (p->varyings <= 2) {
       const int r[2] = {p->varyings > 0 ? src[p->from[0]] : -1,
@@ -1498,13 +1595,13 @@ mf_direct_vertices(const struct mf_batch *b, const struct mf_prog *p,
       lanes_for[p->varyings > 0 ? p->var[0].comps : 0]
                [p->varyings > 1 ? p->var[1].comps : 0](
                   b, r, (const uint8_t *const[]){p->var[0].sel, p->var[1].sel}, o,
-                  bytes, used);
+                  bytes, used, from, to);
       return;
    }
 #endif
-   const float *s = b->soa;
-   for (unsigned v = 0; v < b->n; v += 4, s += b->step) {
-      if (used && v + 4 <= b->n) {
+   const float *s = b->soa + from / 4 * b->step;
+   for (unsigned v = from; v < to; v += 4, s += b->step) {
+      if (v + 4 <= b->n) {
          uint32_t m;
          memcpy(&m, used + v, 4);
          if (!m)
@@ -1534,13 +1631,27 @@ mf_direct_vertices(const struct mf_batch *b, const struct mf_prog *p,
          at += p->var[k].comps;
       }
       for (unsigned l = 0; l < MIN2(4, b->n - v); l++) {
-         if (used && !used[v + l])
+         if (!used[v + l])
             continue;
-         for (unsigned k = 0; k < at; k += 4)
-            vst1q_f32((float *)o + k, vld1q_f32(t[l] + k));
+         /* whole lines of four, except where another piece's vertex may follow */
+         if (v + 4 < to)
+            for (unsigned k = 0; k < at; k += 4)
+               vst1q_f32((float *)o + k, vld1q_f32(t[l] + k));
+         else
+            memcpy(o, t[l], at * 4);
          o += bytes;
       }
    }
+}
+/* the vertices marked in used for a program, each in the place b->renamed says.
+ * src: the shader's output for each varying, or -1 */
+void
+mf_direct_vertices(struct mf_context *c, const struct mf_prog *p,
+                   const int *src, uint8_t *o, unsigned bytes,
+                   const uint8_t *used)
+{
+   struct vertices j = {&c->batch, p, src, o, bytes, used};
+   mf_share(c, c->batch.n, VERTS, vertices_part, &j);
 }
 
 /* does the component keep within lo and hi in all vertices that are used? */
@@ -1644,10 +1755,6 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
    return false;
 }
 void
-mf_direct_indices(const struct mf_batch *b, uint16_t *o)
-{
-}
-void
 mf_direct_corner(const struct mf_batch *b, unsigned v, int output, float o[8])
 {
 }
@@ -1677,13 +1784,12 @@ mf_direct_renamed(const struct mf_batch *b, const uint16_t *t, uint16_t *o,
 {
 }
 void
-mf_direct_visible(struct mf_batch *b, const uint16_t *t, unsigned n,
-                  unsigned cull, bool count)
+mf_direct_triangles(struct mf_context *c, uint16_t *t, unsigned cull,
+                    bool count)
 {
-   memset(b->vis, 1, n);
 }
 void
-mf_direct_vertices(const struct mf_batch *b, const struct mf_prog *p,
+mf_direct_vertices(struct mf_context *c, const struct mf_prog *p,
                    const int *src, uint8_t *o, unsigned bytes,
                    const uint8_t *used)
 {
@@ -1719,6 +1825,7 @@ mf_direct_free(struct mf_batch *b)
    for (unsigned k = 0; k < MF_DEDUP_ENTRIES; k++) {
       FREE(b->dedup[k].elts);
       FREE(b->dedup[k].list);
+      align_free(b->dedup[k].flat);
       for (unsigned a = 0; a < MF_DEDUP_ATTR; a++)
          FREE(b->dedup[k].copy[a]);
    }

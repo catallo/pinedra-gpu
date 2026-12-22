@@ -46,6 +46,10 @@ for d in pinedra softpipe; do
     head -1 $O.log | grep -qi "^$d" || { echo "the scenes were not drawn by $d:"; head -3 $O.log; bad=1; }
 done
 python3 -B $T/check_scenes.py /w/es2/scenes/pinedra || bad=1
+echo "== The same with the vertices' work in pieces, the last first (PND_ES2_HELP=2)"
+O=/w/es2/scenes/pieces; rm -rf $O; mkdir -p $O
+GALLIUM_DRIVER=pinedra PND_ES2_GPU=model PND_ES2_HELP=2 $H/scenes $O > $O.log 2>&1 || { tail $O.log; bad=1; }
+python3 -B $T/check_scenes.py $O || bad=1
 echo "== The pictures left to the scaler (PND_ES2_SCALER=1)"
 # the driver decides it in its direct path (mf_direct.c), which needs NEON: on a PC without it (x86) every picture
 # is drawn, so there is nothing to check

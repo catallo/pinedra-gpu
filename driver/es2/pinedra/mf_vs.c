@@ -53,7 +53,7 @@ struct mem {
 }; /* vecs: how many uniforms there are. out: the outputs of the draw module's
       path (mf_vs_run); mf_direct.c gives each run its own place for them */
 struct mf_vs_code {
-   struct mem *mem;
+   struct mem *mem; /* two: the second for another thread */
    void (*run)(struct mem *, const float *constants, float *out);
    size_t size;
    unsigned nin, nout, cbytes;
@@ -945,8 +945,8 @@ mf_vs_compile(const struct tgsi_token *tokens,
    unsigned ni = 0;
    int ip = 0;
    g->c = MALLOC(CODE * 4);
-   v->mem = os_malloc_aligned(sizeof *v->mem, 16);
-   memset(v->mem, 0, sizeof *v->mem);
+   v->mem = os_malloc_aligned(2 * sizeof *v->mem, 16);
+   memset(v->mem, 0, 2 * sizeof *v->mem);
    if (info->num_inputs > MAX_IN || info->num_outputs > MAX_OUT ||
        info->file_count[TGSI_FILE_SYSTEM_VALUE])
       fail(g, "inputs or outputs");
@@ -1075,6 +1075,7 @@ mf_vs_compile(const struct tgsi_token *tokens,
          }
       }
    }
+   v->mem[1] = v->mem[0];
    v->nin = info->num_inputs;
    v->nout = info->num_outputs;
    v->cbytes = g->cbytes;
@@ -1167,17 +1168,17 @@ mf_vs_ready(struct mf_vs *v, unsigned bytes)
    return mf_vs_fits(v->code, bytes);
 }
 float *
-mf_vs_places(struct mf_vs *v, bool lean)
+mf_vs_places(struct mf_vs *v, bool lean, unsigned who)
 {
-   return (lean ? v->lean : v->code)->mem->in[0][0];
+   return (lean ? v->lean : v->code)->mem[who].in[0][0];
 }
 void
-mf_vs_four(struct mf_vs *v, bool lean, const float *constants, unsigned bytes,
-           float *out)
+mf_vs_four(struct mf_vs *v, bool lean, unsigned who, const float *constants,
+           unsigned bytes, float *out)
 {
    const struct mf_vs_code *k = lean ? v->lean : v->code;
-   k->mem->vecs = bytes / 16;
-   k->run(k->mem, constants, out);
+   k->mem[who].vecs = bytes / 16;
+   k->run(&k->mem[who], constants, out);
 }
 bool
 mf_vs_lean(struct mf_vs *v, uint32_t *inputs)
@@ -1243,14 +1244,14 @@ mf_vs_lean(struct mf_vs *v, uint32_t *inputs)
 } /* the whole shader, but then only the position is kept: what uses another
      output too early shows */
 float *
-mf_vs_places(struct mf_vs *v, bool lean)
+mf_vs_places(struct mf_vs *v, bool lean, unsigned who)
 {
    v->draw->prepare(v->draw, v->draw->draw);
    return four_in[0][0];
 }
 void
-mf_vs_four(struct mf_vs *v, bool lean, const float *constants, unsigned bytes,
-           float *out)
+mf_vs_four(struct mf_vs *v, bool lean, unsigned who, const float *constants,
+           unsigned bytes, float *out)
 {
    float a[4][16][4], b[4][PIPE_MAX_SHADER_OUTPUTS][4];
    const void *k[PIPE_MAX_CONSTANT_BUFFERS] = {constants};

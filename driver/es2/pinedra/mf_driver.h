@@ -83,7 +83,7 @@ struct mf_screen {
    struct pnd_es2 *gpu;
    struct mf_hw *hw;
    bool debug, stats, sync, overflow, dot, early, narrow, link, astc, minmax;
-   int parts, trace, less, direct, plain, dump, scaler, dedup;
+   int parts, trace, less, direct, plain, dump, scaler, dedup, help;
    int ahead;      /* PND_ES2_AHEAD: pictures the program may be ahead of the GPU by
                       without vertical sync, 1 or 2: screen() */
    int grab;       /* PND_ES2_GRAB=n: every nth picture to PND_ES2_GRAB_DIR */
@@ -200,12 +200,14 @@ struct mf_vs {
    unsigned links;
 }; /* lean: gives the position only. NULL if that saves little */
 bool mf_vs_ready(struct mf_vs *, unsigned const_bytes);
-float *mf_vs_places(struct mf_vs *, bool lean); /* where the inputs go */
+float *mf_vs_places(struct mf_vs *, bool lean,
+                    unsigned who); /* where the inputs go. who: 0 or 1, as two
+                                      threads can run a shader (mf_share()) */
 unsigned mf_vs_written(const struct mf_vs *,
                        unsigned output); /* the components the whole shader
                                             stores at mf_vs_four(): the others
                                             are 0 */
-void mf_vs_four(struct mf_vs *, bool lean, const float *constants,
+void mf_vs_four(struct mf_vs *, bool lean, unsigned who, const float *constants,
                 unsigned bytes, float *out); /* out: each output as
                                                 [component][vertex] */
 bool mf_vs_lean(
@@ -294,6 +296,7 @@ struct mf_context {
    const char *why;
    unsigned long long clip_tris, clip_plane[8], clip_sides;
    struct mf_frames *frames;
+   struct mf_help *help;
    struct mf_screen *screen;
    struct draw_context *draw;
    struct vbuf_render render;
@@ -534,32 +537,37 @@ void mf_turn(struct mf_resource *);
 /* mf_direct.c */
 bool mf_direct_shade(struct mf_context *, const struct pipe_draw_info *,
                      const struct pipe_draw_start_count_bias *);
-void mf_direct_indices(const struct mf_batch *, uint16_t *);
+void mf_direct_triangles(struct mf_context *, uint16_t *t, unsigned cull,
+                         bool count);
 void mf_direct_corner(const struct mf_batch *, unsigned v, int output,
                       float o[8]);
 void mf_direct_light(struct mf_context *, const uint16_t *t, unsigned tris);
 bool mf_direct_seen(struct mf_batch *, const uint16_t *t, unsigned cull);
-void mf_direct_visible(struct mf_batch *, const uint16_t *t, unsigned n,
-                       unsigned cull, bool count);
 static inline bool
 mf_direct_kept(struct mf_batch *b, const uint16_t *t, unsigned k,
                unsigned cull)
 {
    return b->vis[k] == 1 ||
           (b->vis[k] == 2 && mf_direct_seen(b, t + 3 * k, cull));
-} /* as mf_direct_seen() for the k-th of the triangles mf_direct_visible() had */
+} /* as mf_direct_seen() for the k-th of mf_direct_triangles()'s */
 unsigned mf_direct_used(struct mf_batch *, uint16_t *t, unsigned n);
 unsigned mf_direct_used_some(struct mf_batch *, const uint16_t *t,
                              const uint8_t *cross, unsigned n);
 void mf_direct_renamed(const struct mf_batch *, const uint16_t *t, uint16_t *o,
                        unsigned n);
-void mf_direct_vertices(const struct mf_batch *, const struct mf_prog *,
+void mf_direct_vertices(struct mf_context *, const struct mf_prog *,
                         const int *src, uint8_t *, unsigned bytes,
                         const uint8_t *used);
 bool mf_direct_within(const struct mf_batch *, int output, unsigned comp,
                       float lo, float hi);
 void mf_direct_clip(struct mf_context *, const uint16_t *tri, unsigned n);
 void mf_direct_free(struct mf_batch *);
+/* mf_help.c: fn for the parts of 0 to n, step long, some of them in a second
+ * thread (who 1); back when all are done */
+typedef void (*mf_piece)(void *data, unsigned from, unsigned to, unsigned who);
+void mf_share(struct mf_context *, unsigned n, unsigned step, mf_piece fn,
+              void *data);
+void mf_help_free(struct mf_help *);
 /* mf_thread.c */
 struct pipe_context *mf_thread(
    struct mf_context *); /* the context that records for ours, whose calls then

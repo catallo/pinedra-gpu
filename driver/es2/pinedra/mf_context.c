@@ -1727,8 +1727,7 @@ direct(struct mf_context *c, const struct pipe_draw_info *info,
       }
    }
    uint16_t *const t = b->tri;
-   mf_direct_indices(b, t);
-   mf_direct_visible(b, t, n, cull, c->screen->direct == 2);
+   mf_direct_triangles(c, t, cull, c->screen->direct == 2);
    unsigned total = n, used = 0;
    if (b->clipped) {
       /* Those beyond a plane are left out, those across one kept for the
@@ -1841,7 +1840,7 @@ direct(struct mf_context *c, const struct pipe_draw_info *info,
          if (!va[less] || seq[less] != c->seq) {
             va[less] = vertices(c, m, bytes);
             seq[less] = c->seq;
-            mf_direct_vertices(b, p, src, c->screen->mem + va[less], bytes,
+            mf_direct_vertices(c, p, src, c->screen->mem + va[less], bytes,
                                b->clipped ? b->used : b->mask); /* they differ
                                                 in what they read */
             b->had += b->n;
@@ -2464,6 +2463,7 @@ destroy(struct pipe_context *p)
    for (int i = 0; i < MF_ARENAS; i++)
       mf_free(c->screen, c->arenas[i], c->arena_size);
    align_free(c->verts);
+   mf_help_free(c->help);
    mf_direct_free(&c->batch);
    align_free(c->cb[0].data);
    align_free(c->cb[1].data);
