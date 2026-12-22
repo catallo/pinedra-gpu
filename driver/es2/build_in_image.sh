@@ -13,7 +13,8 @@ python3 -B /repo/model/es2_c/gen_tables.py $E/tables.h.new
 mkdir -p $D
 for f in /repo/driver/es2/pinedra/* /repo/driver/src/dev.c /repo/driver/src/dev.h /repo/driver/src/hud_core.c \
          /repo/driver/src/hud_core.h /repo/driver/src/hud_font.h /repo/driver/src/swap_rule.h /repo/driver/src/tv.c \
-         /repo/driver/src/tv.h /repo/driver/include/pinedra_area.h /repo/model/es2_c/pnd_es2.c \
+         /repo/driver/src/tv.h /repo/driver/src/cpu.c /repo/driver/src/cpu.h /repo/driver/src/cpu_clock.h \
+         /repo/driver/include/pinedra_area.h /repo/model/es2_c/pnd_es2.c \
          /repo/model/es2_c/pnd_es2.h $E/tables.h.new; do
     n=${f##*/}; n=${n%.new}; cmp -s $f $D/$n || cp $f $D/$n
 done

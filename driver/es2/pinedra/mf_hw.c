@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#include "cpu.h"
 #include "dev.h"
 #include "mf_rate.h"
 
@@ -171,6 +172,12 @@ mf_hw_open(struct mf_hw_info *i, const char **why)
    i->base = HEAP;
    i->size = HEAP_END - HEAP;
    i->level = dev_es2_level(h->d);
+   /* The ARM's clock while the program runs, as the GL core's driver sets it
+      (cpu.c: Pinedra Collection's Processor clock for its games, PND_CPU_FORCE,
+      PND_CPU_MHZ); back at the program's end, and when the core is lost, where
+      no exit handler may run */
+   cpu_clock_start();
+   dev_on_leave = cpu_clock_end;
    mf_rate_open(h->d); /* PND_HZ, PND_VRR, the TV's game mode */
    return h;
 bad:
