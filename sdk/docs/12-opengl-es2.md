@@ -82,10 +82,12 @@ SDL_GL_SetSwapInterval(1);
   core. A desktop 2.1 program has no library to link and always takes the first way.
 - Without a profile SDL asks for desktop OpenGL 2.1. ES 1.1 is `SDL_GL_CONTEXT_PROFILE_ES` with
   version 1.1.
+- **Ask for the vertical sync** (`SDL_GL_SetSwapInterval(1)`). Without it, SDL's default, every frame is
+  drawn into the framebuffer on the screen, and the picture tears.
 - One context at a time. It is current on the thread that called `SDL_GL_MakeCurrent` last.
 - A request for multisampling is ignored.
 - SDL's 2D renderer works, by its "opengl" renderer. There is no "opengles2" one on this core either.
-- Input, sound and the vertical sync are as in `04-sdl2.md`.
+- Input and sound are as in `04-sdl2.md`.
 
 ## Without SDL
 
@@ -112,7 +114,7 @@ while (running) {
 ```
 
 Every picture waits for one refresh of the screen. `eglSwapInterval` doesn't change that:
-`PND_ES2_VSYNC=0` in the start script does, or the driver's own call, found with
+`PND_ES2_VSYNC=0` in the start script does (the picture then tears), or the driver's own call, found with
 `dlsym(RTLD_DEFAULT, "pnd_es2_swap_interval")` once `eglInitialize` has loaded the driver
 (`void pnd_es2_swap_interval(int refreshes)`).
 
@@ -131,10 +133,11 @@ driver/es2/build.sh work          # the driver: work/es2/arm/lib/, a quarter of 
 
 The headers and the libraries to link with are in `work/es2/inst-arm/include` and
 `work/es2/inst-arm/lib`. SDL2 has to know this core and its driver: take the runtime of the same clone
-(`ports/runtime/build.sh work`), not another release's.
+(`ports/runtime/build.sh work`), not another release's. With an older one the picture tears.
 
-The core is the usual Quartus build with one macro in the project file, `PND_ES2`
-(the repository's README, "Building the core").
+The core is the usual Quartus build with the macro `PND_ES2` in the project file, and `PND_CLK125` for
+125 MHz (the repository's README, "Building the core"). The core has levels of its own, 10 now: the
+driver uses only what the loaded core has, so a newer driver works on an older core, but slower.
 
 On the card the driver's libraries go into a folder of their own, first in the library path:
 
@@ -157,18 +160,24 @@ daemon") has to look for `swrast_dri.so` beside `libGL.so` in the processes' map
 
 **The CPU is usually the limit here too.** Vertex shaders run on the ARM:
 
-- Straight vertex shaders are compiled to NEON code, four vertices at a time. One with a loop or a
-  branch left in it after Mesa's compiler is interpreted, which is much slower: use `mix` and `step`.
+- Vertex shaders are compiled to NEON code, four vertices at a time, branches and loops too. What the
+  compiler doesn't take (an array indexed in an unusual way, for example) is interpreted, which is much
+  slower: `PND_ES2_DIRECT=2` then says `an interpreted shader`.
+- A vertex that several triangles share is shaded once, also without indices. A large draw's vertices
+  are shared out to both CPUs when the second one is free.
 - Triangles, strips and fans have a fast path. Points, lines, flat shading, restarted strips and more
   than two clip planes go the long way through Mesa. `PND_ES2_DIRECT=2` says once why a draw does.
 - Few large draws beat many small ones, as on the GL core. For games with many vertices
   `PND_ES2_THREAD=1` puts the driver on a thread of its own on the second CPU.
 
 **In fragment shaders** the core works on quads of 2 x 2 pixels and starts an instruction for a quad
-every two clocks:
+every two clocks, or every clock for one that computes only one or two components (level 8):
 
 - **Instructions count.** One is a multiply-add of four components, a texture read, or a three-component
-  `dot`. One texture times a colour takes 8 clocks a quad.
+  `dot`.
+- **Read textures at a varying's own coordinates** where you can: `texture2D(t, uv)` with `uv` as it
+  comes from the vertex shader. The core fetches up to two such texels before the shader starts
+  (level 7). Offsets and scales belong into the vertex shader.
 - **Registers count.** A shader that needs at most 8, its varyings included, has twice as many quads
   in the core at a time, so texture reads are waited for less. Fewer varyings help.
 - **Both sides of an `if` are computed**, and the condition chooses between the results. It saves nothing.
@@ -179,14 +188,16 @@ every two clocks:
   don't need the repeat.
 - **Cube maps** take about 50 clocks a quad.
 
-For a sense of scale, measured on a MiSTer with the core at level 4: Neverball at 640 x 480 takes
-15.6 ms a frame without vertical sync. Celeste runs at 60 fps at 640 x 360 in the three rooms tried
-(with `PND_ES2_SCALER=1`), and its title takes 26 ms at 320 x 240, of which the GPU needs 9.
+For a sense of scale, measured on a MiSTer with the core at level 10 and 125 MHz: glmark2-es2 at
+1920 x 1080 without vertical sync scores 83 to 85. With it Maldita Castilla runs at 60 fps, Celeste at 60
+in the four rooms tried and at 37 to 38 on its title, and a replay in Neverball at 23 to 45, where the
+CPU is the limit.
 
 ## Environment variables
 
 Of the driver's variables in `06-environment.md` the ES2 driver takes these: `PND_VSYNC`, `PND_HZ`,
-`PND_VRR`, `PND_TV_GAME`, `PND_HDR`, `PND_PORTRAIT`, `PND_GONE_NOTE`, and three with a difference:
+`PND_VRR`, `PND_TV_GAME`, `PND_HDR`, `PND_CPU_MHZ`, `PND_PORTRAIT`, `PND_GONE_NOTE`, and three with a
+difference:
 
 - `PND_SAFE`: a 640 x 480 window isn't drawn reduced. Open the window at the reduced size (90 %:
   576 x 432), and the driver puts it into the middle of a 640 x 480 framebuffer.
@@ -200,7 +211,7 @@ Its own begin with `PND_ES2_`. The ones a port may want:
 | Variable | What |
 |---|---|
 | `PND_ES2_THREAD=1` | The driver on a thread of its own on the second CPU |
-| `PND_ES2_VSYNC=N` | Refreshes a picture waits for, 0 to 4 (1 without it). For programs without SDL: SDL sets the program's own interval |
+| `PND_ES2_VSYNC=N` | Refreshes a picture waits for, 0 to 4 (1 without it; 0: none, the picture tears). For programs without SDL: SDL sets the program's own interval |
 | `PND_ES2_SCALER=1` | A frame that only enlarges one finished texture by a whole number, with the nearest filter, isn't drawn: the core's scaler shows the texture. Saves 3.4 ms at 640 x 360. The picture's size can change between such frames and drawn ones when MiSTer's video filter is on, or on the analog output |
 | `PND_ES2_ASTC=0` | Don't offer ASTC, so that a program takes another format |
 | `PND_ES2_DEBUG=1` | Print shaders, and formats that were refused |
