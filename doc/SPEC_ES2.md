@@ -174,7 +174,8 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
   gl_FrontFacing: 1.0 or -1.0 in x. The driver sends gl_PointCoord as a varying.
 
 **The record** of a triangle in the bin heap (`CORE.md` §3.2) has 15 + 3n words for n components of varyings in all,
-0 to 32, filled up with zeros to lines of eight words. That is 2 to 14 lines.
+0 to 32, filled up with zeros to lines of eight words. That is 2 to 14 lines. Its entry in a tile's list has the lines in
+`[3:0]` and in `[5:4]` the padding at the end, in pairs of words, which the renderer does not read.
 
 | Word | Content |
 |---|---|
@@ -307,11 +308,11 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 | `model/pinedra/es2/` | the model; what is the same as in the GL core is imported from `model/pinedra/` |
 | `tests/test_es2_*.py`, `tests/es2_helpers.py` | the model's tests; `test_es2_gl_core.py` compares it with the GL core's model |
 | `model/es2_c/` | the model in C, for the driver's PC build and its checks; host only. `test_es2_c.py` compares it with the Python model, and `MODEL=c` runs the other ES2 tests on it |
-| `rtl/es2/` | the shader core: `sh_core` (scheduler), `sh_alu` (registers and arithmetic), `f24_lane`, `sh_scalar`, `sh_conv`; `varying_div`, the quotient of §4; `tex_request`, from a `TEX` to coordinates, with the faces of cube maps; `texel_coord`, `texel_lod`, `texel_level`, `texel_addr`, the coordinates, levels and addresses of §5; `texel_unit`, all of §5 with these, two pixels a clock; `setup_unit`, `setup_prog`, the planes of §4; `quad_inputs` with `plane_prep` and `plane_eval`, from planes to the shader core's input registers; `sh_banks`, what the banks of §3.3 hold; `pixel_lane`, §6; `tile_renderer`, one frame from the bin heap to the framebuffer |
+| `rtl/es2/` | the shader core: `sh_core` (scheduler), `sh_alu` (registers and arithmetic), `f24_lane`, `sh_scalar`, `sh_conv`; `varying_div`, the quotient of §4; `tex_request`, from a `TEX` to coordinates, with the faces of cube maps; `texel_coord`, `texel_lod`, `texel_level`, `texel_addr`, the coordinates, levels and addresses of §5; `texel_unit`, all of §5 with these, two pixels a clock; `setup_unit`, `setup_prog`, the planes of §4; `quad_inputs` with `plane_prep` and `plane_eval`, from planes to the shader core's input registers; `quad_walk`, the quads of a triangle in a tile; `early_tex`, the texels of §3.4; `sh_banks`, what the banks of §3.3 hold; `pixel_lane`, §6; `tile_renderer`, one frame from the bin heap to the framebuffer |
 | `sim/es2_*` | benches of the above, and `sim/es2_cmd` and `sim/es2_setup` for shared modules as the profile sets them; `sim/es2_top`, the whole core from the command ring to the framebuffer |
 
 - The profile's modules use these shared files so far: `sync_fifo`, `delay_ram`, `rec_fetch` (`rtl/core/`), `recip27`,
-  `recip_table` (`rtl/interp/`), `f32_mul`, `f32_add` (`rtl/setup/`), `quad_coverage` (`rtl/raster/`),
+  `recip_table` (`rtl/interp/`), `f32_mul`, `f32_add` (`rtl/setup/`),
   `depth_copy` (`rtl/tile/`), `tex_cache`, `tex_decode`, `bilinear` and `lerp8x2` (`rtl/texture/`).
 - `rtl/core/core_top.sv` is shared, with `ES2` = 1. It sets the parameters below.
 - **Shared modules** that differ for the profile have a parameter for what differs. With its default they are the GL

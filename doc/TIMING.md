@@ -246,7 +246,9 @@ FIFO tells the sequencer tile, record, tile end and frame end. A record
 then costs the sequencer its words, one a clock, not two memory latencies
 (the first line, then the rest once the header gave the length). Two reads
 out are enough to hide the latency; more only lengthen the queue that a
-state snapshot or a texture fill waits behind. The snapshot of a record
+state snapshot or a texture fill waits behind. (The ES2 profile has four: its
+short records of small triangles take fewer clocks than the memory needs to
+answer, and its textures have a port of their own.) The snapshot of a record
 with a new state is read as soon as its header is in, behind the record's
 other words (the sequencer's own port is free then, and nothing reads its
 copy of the registers before the record ends). Alone: 849 ALMs, 2 M10K,
@@ -777,7 +779,8 @@ with `DISCARD` after every swap (§3.8) no game frame loads. The decisions this
 settles:
 
 - **One port.** No second port; the framework's DDR plumbing stays as
-  upstream has it.
+  upstream has it. (The ES2 profile's core has a second one for its texture
+  reads, `core_top`'s `TEXPORT`.)
 - **Bin records keep the model's 200-byte layout** (SPEC §9.4); the
   triangle-table variant is not needed for bandwidth.
 - **The DDR arbiter keeps at least four read bursts in flight** and

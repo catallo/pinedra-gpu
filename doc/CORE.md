@@ -50,7 +50,8 @@ loaded, not written, SPEC §4.3).
 A list chunk is 64 bytes, 16 × 32-bit entries: entries 0 to 14 are the
 records in submission order, each the record's byte address (64-aligned)
 with its length in 64-byte lines in bits [3:0] (as in its header, §3.1), so
-the renderer reads a record in one burst; 0 ends the list. Entry 15 is the
+the renderer reads a record in one burst (in the ES2 profile bits [5:4] of a
+triangle's say how many pairs of words at its end are padding, which is not read); 0 ends the list. Entry 15 is the
 address of the next chunk (0 = none). The binner allocates chunks from the
 bin heap; a tile's list is the chain.
 
