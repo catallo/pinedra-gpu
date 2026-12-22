@@ -339,9 +339,11 @@ warning. The model used there is the C version in `model/es2_c/`.
   blocks. Seeds 4, 5 and 6 meet 100 MHz in all corners, the closest by 0.030 ns. (Level 1: 34,908 to 35,106 ALMs.)
 - The core starts one instruction for a quad every two clocks. A program of one texture read and one
   multiplication takes 8 clocks a quad in simulation, with texels 60 clocks after their request.
-- Setup takes 109 clocks for a triangle without varyings and 11 for each component; with polygon offset 75 more. The
-  GL core's programs take 106 to 172 clocks. The unit alone: 2,620 ALMs, 30 memory blocks, 117 to 130 MHz; the GL
-  core's in the same harness 2,575 ALMs, 43 memory blocks, 122 to 127 MHz.
+- Setup is a pipeline over the triangles' components: a triangle takes 11 clocks for each component of its varyings and 22
+  more, for Z and 1/w, and 54 clocks and one for each component at least, for its integer part. In simulation, small
+  triangles one after the other: 61 clocks with 2 components, 64 with 3, 67 with 4, 155 with 12. With polygon offset a
+  triangle waits until the unit is empty and takes 182 clocks and 11 for each component. (Before: 109 clocks and 11 for
+  each component, one triangle at a time.)
 - A `TEX` on a cube map takes about 50 clocks a quad in `tex_request`, which works on one such quad at a time.
 
 ## 11. Not built yet
