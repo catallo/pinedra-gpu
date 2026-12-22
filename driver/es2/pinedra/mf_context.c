@@ -995,7 +995,7 @@ state(struct mf_context *c, unsigned bytes)
          for (int k = 0; k < 4; k++) {
             const struct mf_scalar *x = &v->p.slot[s][k];
             unsigned at = x->index * 4 + x->comp;
-            u[s * 4 + k] = f24(x->imm ? x->value : at < n ? f[at] : 0);
+            u[s * 4 + k] = f24(x->imm ? x->value : at < n ? f[at] * x->value : 0);
          }
       if (!v->uni && bytes)
          v->uni = MALLOC(bytes);

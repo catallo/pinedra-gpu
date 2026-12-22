@@ -32,8 +32,9 @@ enum {
       FRC: a.x * b.x + c.x less its floor, if key->narrow */
 enum { R_IN = 0, R_OUT = 32, R_TEMP = 40, MAXR = 8192, MAXI = 8192 };
 
-/* A source: a register, or four scalars. A scalar's key is its float bits, or 1
- * << 40 with index and component */
+/* A source: a register, or four scalars. A scalar's key is its float bits, or of
+ * a uniform's component that, 1 << 63 and index and component << 40: the bits
+ * are what it is multiplied by, once for a draw */
 typedef uint64_t K;
 typedef struct {
    bool on, k, neg, abs;
@@ -344,7 +345,7 @@ operand(struct cc *c, const struct tgsi_full_src_register *r, unsigned m)
    case TGSI_FILE_CONSTANT:
       s = lit(0);
       for (int k = 0; k < 4; k++) {
-         s.c[k] = (K)1 << 40 | i << 2 | k;
+         s.c[k] = (K)1 << 63 | (K)(i << 2 | k) << 40 | imm(1);
          for (int f = 0; f < MF_FLAGS; f++)
             if (c->key->flag[f].at == (i << 2 | k) + 1)
                s.c[k] = imm(c->key->flag[f].one);
@@ -1007,6 +1008,23 @@ writer(const Ins *p, int n, int reg, int comp)
    return -1;
 }
 
+static int /* how many sources of the program read the component */
+uses(const struct cc *c, int reg, int comp)
+{
+   int n = 0;
+   for (int j = 0; j < c->n; j++)
+      for (int k = 0; k < 3; k++)
+         n += c->i[j].s[k].reg == reg && reads(&c->i[j], k) >> comp & 1;
+   return n;
+}
+static int /* the component of a register that source k reads, -1 if none or
+              more than one */
+only(const Ins *i, int k)
+{
+   const unsigned m = reads(i, k);
+   return util_is_power_of_two_nonzero(m) ? ffs(m) - 1 : -1;
+}
+
 /* What gives component x of register r before instruction n, if it is 1 where
  * a < b (SLT) or a >= b (SGE) holds and 0 elsewhere: that comparison, made at
  * *at. A "not" of such a value, -|y| >= 0, turns it round, which is exact: f24
@@ -1552,6 +1570,101 @@ optimise(struct cc *c, uint8_t *live, uint8_t *any)
          }
          break;
       }
+   }
+   for (int n = 0; n < c->n; n++) { /* (x * f) * (y * a + b), f a literal, a and
+                                       b literals or uniforms: f goes into those,
+                                       x * (y * (f * a) + f * b) */
+      Ins *const i = &p[n];
+      const bool frc = i->kind == SCL && i->op == FRC;
+      if (!frc && !(i->kind == ALU && (i->op == MUL || i->op == MAD)))
+         continue;
+      for (int k = 0; k < 2; k++) {
+         const Src r = i->s[k], t = i->s[1 - k];
+         const int x = only(i, k), y = only(i, 1 - k);
+         if (x < 0 || y < 0 || r.abs || t.abs || uses(c, r.reg, x) != 1 ||
+             uses(c, t.reg, y) != 1)
+            continue;
+         const int u = writer(p, n, r.reg, x), v = writer(p, n, t.reg, y);
+         if (u < 0 || v < 0 || u == v || p[u].kind != ALU || p[u].op != MUL ||
+             p[u].sat || p[v].kind != ALU || p[v].sat || p[v].mask != 1u << y ||
+             (p[v].op != MUL && p[v].op != MAD))
+            continue;
+         const int l = known(&p[u].s[0], 1 << x) ? 0 : 1;
+         const Src from = one(p[u].s[1 - l], x);
+         const int a = p[v].s[0].k ? 0 : 1;
+         if (!known(&p[u].s[l], 1 << x) || from.k || !p[v].s[a].k ||
+             (p[v].op == MAD && !p[v].s[2].k))
+            continue;
+         const float f = value(&p[u].s[l], x);
+         bool ok = f != 0 && isfinite(f);
+         for (int j = u; j < n; j++)
+            ok &= p[j].dst != from.reg;
+         if (!ok)
+            continue;
+         for (int q = a; q <= 2; q += 2 - a)
+            if (p[v].s[q].on)
+               for (int j = 0; j < 4; j++) {
+                  K *const z = &p[v].s[q].c[j];
+                  *z = (*z & ~(K)UINT32_MAX) | imm(val(*z) * fabsf(f));
+               }
+         i->s[k] = from;
+         i->s[k].neg = (from.neg ^ r.neg) != (f < 0);
+         changed = true;
+         break;
+      }
+   }
+   for (int n = 0; n < c->n; n++) { /* one of two results of the same operation,
+                                       which differ in one constant: the
+                                       operation with one of two constants */
+      Ins *const i = &p[n];
+      const int x = only(i, 1), y = only(i, 2);
+      if (i->kind != ALU || i->op != SEL || x < 0 || y < 0 || i->s[1].abs ||
+          i->s[1].neg || i->s[2].abs || i->s[2].neg ||
+          uses(c, i->s[1].reg, x) != 1 || uses(c, i->s[2].reg, y) != 1)
+         continue;
+      const int u = writer(p, n, i->s[1].reg, x), v = writer(p, n, i->s[2].reg, y);
+      if (u < 0 || v < 0 || u == v || p[u].kind != p[v].kind ||
+          p[u].op != p[v].op || p[u].sat != p[v].sat || p[u].dup || p[v].dup ||
+          p[v].mask != 1u << y || !(p[u].kind == ALU || scalar(&p[u]) ||
+                                    (p[u].kind == SCL && p[u].op == FRC)))
+         continue;
+      Src s[3], other = none;
+      int at = -1;
+      bool ok = true;
+      for (int k = 0; k < 3; k++) {
+         const Src a = p[u].s[k], b = p[v].s[k];
+         s[k] = none;
+         ok &= a.on == b.on;
+         if (!ok || !a.on)
+            continue;
+         s[k] = one(b, p[v].kind == ALU ? y : 0);
+         const Src o = one(a, p[u].kind == ALU ? x : 0);
+         for (int j = MIN2(u, v); j < n && !s[k].k; j++)
+            ok &= p[j].dst != s[k].reg;
+         if (same(&o, &s[k], 1) && o.neg == s[k].neg)
+            continue;
+         ok &= at < 0 && o.k && s[k].k;
+         at = k;
+         other = o;
+      }
+      if (!ok || at < 0)
+         continue;
+      const Ins was = p[v];
+      const Src cond = i->s[0], second = s[at];
+      const unsigned m = i->mask;
+      if (__builtin_popcount(cond.k ? 0 : reads(i, 0)) != 1)
+         continue;
+      s[at] = one(reg(was.dst), y);
+      i->kind = was.kind;
+      i->op = was.op;
+      i->sat |= was.sat;
+      memcpy(i->s, s, sizeof s);
+      memmove(&p[u], &p[u + 1], (n - 1 - u) * sizeof *p);
+      p[n - 1] = (Ins){.kind = ALU, .op = SEL, .mask = was.mask, .dst = was.dst};
+      p[n - 1].s[0] = one(cond, __builtin_ctz(m));
+      p[n - 1].s[1] = other;
+      p[n - 1].s[2] = second;
+      changed = true;
    }
    for (int n = 0; n < c->n; n++) { /* a * (1 - b) is a - a * b */
       Ins *i = &p[n];
@@ -2297,7 +2410,9 @@ finish(struct cc *c, int inputs)
          p->slot[n][k] =
             is_imm(x)
                ? (struct mf_scalar){.imm = true, .value = val(x)}
-               : (struct mf_scalar){.index = x >> 2 & 0xFFFF, .comp = x & 3};
+               : (struct mf_scalar){.index = x >> 42 & 0xFFFF,
+                                    .comp = x >> 40 & 3,
+                                    .value = val(x)};
       }
    free(slot);
    free(have);

@@ -46,7 +46,7 @@ struct mf_scalar {
    uint8_t comp;
    uint16_t index;
    float value;
-}; /* a literal, or a component of CONST[0][index] */
+}; /* a literal, or a component of CONST[0][index] times value */
 struct mf_varying {
    uint8_t name, index, comps, from[4], sel[4];
 }; /* TGSI semantic. comps are sent, each component sel of all[from] */

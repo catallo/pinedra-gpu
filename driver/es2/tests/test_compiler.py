@@ -124,7 +124,10 @@ def main():
         tot["inputs left out"] += p.sh.inputs - len({k for x in p.inputs.values() for k, _ in x})
         s = f[8 + n : at]
         p.consts = [
-            [("i", float(x[1:])) if x[0] == "i" else ("c", *map(int, x[1:].split("."))) for x in s[4 * k : 4 * k + 4]]
+            [
+                ("i", float(x[1:])) if x[0] == "i" else ("c", *map(int, x[1:].split("*")[0].split(".")), float(x.split("*")[1]))
+                for x in s[4 * k : 4 * k + 4]
+            ]
             for k in range(ns)
         ]
         assert len(s) == 4 * ns

@@ -82,7 +82,7 @@ int main(void)
                 if (s->imm)
                     printf(" i%.9g", s->value);
                 else
-                    printf(" c%u.%u", s->index, s->comp);
+                    printf(" c%u.%u*%.9g", s->index, s->comp, s->value);
             }
         printf(" from");
         for (unsigned k = 0; k < p.varyings; k++)

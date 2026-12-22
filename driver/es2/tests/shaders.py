@@ -73,7 +73,7 @@ def check(P, R, n=12, ones=(), links={}):
         uni = [[0] * 4 for _ in range(256)]
         for k, s in enumerate(P.consts):
             for j, x in enumerate(s):
-                uni[k][j] = f24.enc(x[1] if x[0] == "i" else const(x[1], x[2]))
+                uni[k][j] = f24.enc(x[1] if x[0] == "i" else const(x[1], x[2]) * x[3])
         regs = [[[0] * 4 for _ in range(200)] for _ in range(4)]
         for p in range(4):
             for r, parts in P.inputs.items():
@@ -176,6 +176,26 @@ def rand_shader(R, folds=False):
                 if R.random() < 0.2:
                     put(f"MOV TEMP[{R.choice([q, r])}].{mask()}, {src()}")
                 put(f"RCP{R.choice(['', '_SAT'])} TEMP[{R.randrange(NT)}].{mask()}, TEMP[{R.choice([r, e])}].{c * 4}")
+            if folds and R.random() < 0.08:  # (x * literal) * (y * uniform + uniform), or a selection between two such results
+                r, q, e = R.sample(range(NT), 3)
+                x, y = R.choice("xyzw"), R.choice("xyzw")
+                uni = lambda: R.choice(["CONST[0][%d]" % R.randrange(4), "IMM[%d]" % R.randrange(3)]) + "." + R.choice("xyzw") * 4
+                if R.random() < 0.5:
+                    a = [f"{src()}", f"{R.choice(['', '-'])}IMM[{R.randrange(3)}].{sw()}"]
+                    R.shuffle(a)
+                    put(f"MUL TEMP[{r}].{x}, {a[0]}, {a[1]}")
+                    put(f"MAD TEMP[{q}].{y}, {src()}, {uni()}, {R.choice(['', '-'])}{uni()}" if R.random() < 0.7 else f"MUL TEMP[{q}].{y}, {src()}, {uni()}")
+                    if R.random() < 0.2:
+                        put(f"MOV TEMP[{R.randrange(NT)}].{mask()}, {src()}")
+                    put(f"MUL TEMP[{e}].{mask()}, {R.choice(['', '-'])}TEMP[{r}].{x * 4}, TEMP[{q}].{y * 4}")
+                else:
+                    o, a, b = R.choice(["MUL", "ADD", "MAX"]), src(), R.random() < 0.3
+                    for t, c in ((r, x), (q, y)):
+                        put(f"{o} TEMP[{t}].{c}, {a}, {uni()}")
+                    if b:
+                        put(f"FRC TEMP[{r}].{x}, TEMP[{r}].{x * 4}")
+                        put(f"FRC TEMP[{q}].{y}, TEMP[{q}].{y * 4}")
+                    put(f"CMP TEMP[{e}].{mask()}, {src()}, TEMP[{r}].{x * 4}, TEMP[{q}].{y * 4}")
             if folds and R.random() < 0.08:  # a pixel discarded by a comparison, or by its "not", its sources changed after it now and then
                 r, c = R.randrange(NT), R.choice("xyzw")
                 put(f'{R.choice(["SLT", "SGE"])} TEMP[{r}].{c}, {src()}, {src()}')
