@@ -155,7 +155,7 @@ module binner #(
     logic        fresh;                      // no record in this frame yet: rtop and room from bin_lines
     logic [3:0]  lines;
     logic [RW-1:0] nwords;                     // words of the record before the zero padding
-    wire  [2:0]  pad = -3'(nwords);            // words of padding behind it
+    wire  [2:0]  pad = 3'd0 - nwords[2:0];          // words of padding behind it
     logic        is_clear;
     logic [63:0] clr_w0;
     logic [11:0] bx0, by0, bx1, by1;
