@@ -126,6 +126,8 @@ static void stage_reset(void);
 void tex_init(void)
 {
     nfree = nlater = 0;
+    up_full = up_sub = 0;
+    n_sub = waits_mark = 0;             /* g->st starts at 0 with each context */
     /* from 0x3500_0000, or behind a bin heap of more than 16 MB in the window (dev.c, pnd_tex_start) */
     heap_insert(pnd_tex_start(), PND_TEX + PND_TEX_SIZE - pnd_tex_start());
     stage_reset();                      /* an offer of the context before named a block of its heap */
