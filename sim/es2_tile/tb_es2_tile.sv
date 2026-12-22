@@ -66,10 +66,16 @@ module tb_es2_tile;
             pf[0] <= pf[0] + int'(dut.b_v && dut.b_rdy); pf[1] <= pf[1] + int'(dut.b_v && dut.b_tex && !dut.u_early.x_v);
             pf[2] <= pf[2] + int'(dut.in_v && !dut.in_rdy); pf[3] <= pf[3] + int'(!dut.b_v);
             pf[4] <= pf[4] + int'(dut.tq_v && dut.tq_rdy); pf[5] <= pf[5] + int'(dut.tq_v && !dut.tq_rdy);
+            st_n[6'(dut.state)] <= st_n[6'(dut.state)] + 1;
+            ph[0] <= ph[0] + int'(!dut.u_in.ctx_free); ph[1] <= ph[1] + int'(6'(dut.state) == 6'd13 && !dut.prep_done_seen); ph[2] <= ph[2] + int'(6'(dut.state) == 6'd13 && dut.prep_done_seen && !dut.w_ready);
+            ph[3] <= ph[3] + int'(!dut.w_idle); ph[4] <= ph[4] + int'(dut.u_in.q_wr); ph[5] <= ph[5] + int'(dut.u_in.qv); ph[6] <= ph[6] + int'(dut.u_core.ready != 0); ph[7] <= ph[7] + int'(dut.u_core.used[5]);
+            ph[8] <= ph[8] + int'(6'(dut.state) == 6'd13 && dut.prep_done_seen && dut.w_ready && dut.zc_dpend); ph[9] <= ph[9] + int'(dut.sh_v);
             pf[6] <= pf[6] + int'(6'(dut.state) == 6'd14); pf[7] <= pf[7] + int'(dut.q_stall); pf[8] <= pf[8] + int'(tm_rd && !tm_busy);
         end
     end
 
+    int st_n [64] = '{default: 0};
+    int ph [10] = '{default: 0};
     int pg [10] = '{default: 0};
     int pf [9] = '{default: 0};             // +prof: what the clocks went to
     initial begin
@@ -102,6 +108,11 @@ module tb_es2_tile;
         if ($test$plusargs("prof"))
             $display("rows: issue waits for the queue %0d, for places behind the core %0d, for the lanes %0d, no quad %0d; cache: lookup held %0d, queue full %0d, fills full %0d, head waits for its line %0d, no head %0d, read command waits %0d",
                      pg[0], pg[1], pg[2], pg[3], pg[4], pg[5], pg[6], pg[7], pg[9], pg[8]);
+        if ($test$plusargs("prof")) begin
+            for (int i = 0; i < 64; i++) if (st_n[i] > stat_cycles / 100) $display("state %0d: %0d", i, st_n[i]);
+            $display("no free context %0d; REC_LOAD waits for planes %0d, walker %0d, depth copy %0d; walker busy %0d; quads in %0d; quads waiting %0d; core: a ready quad %0d, full %0d; rows out %0d",
+                     ph[0], ph[1], ph[2], ph[8], ph[3], ph[4], ph[5], ph[6], ph[7], ph[9]);
+        end
         if (bad != 0) $fatal; $finish;
     end
 endmodule

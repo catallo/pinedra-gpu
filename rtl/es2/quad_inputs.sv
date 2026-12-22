@@ -17,6 +17,7 @@ module quad_inputs #(parameter int NB = 2, BW = $clog2(NB)) (    // tile buffers
     input  logic [11:0] bx0, by0, qx0, qy0,
     input  logic        item_v, item_last,
     input  logic [5:0]  item_i,
+    input  logic [2:0]  item_tl,                // the edges that own the points on them
     input  logic [2:0]  item_var,
     input  logic [1:0]  item_comp,
     input  logic signed [47:0] item_c0, item_c1, item_c2,
@@ -95,7 +96,7 @@ module quad_inputs #(parameter int NB = 2, BW = $clog2(NB)) (    // tile buffers
 
     // ------------------------------------------------------------------ planes into memory
     logic pv; logic [5:0] pi; logic signed [64:0] pp; logic signed [47:0] pc1, pc2;
-    plane_prep u_prep (.clk, .rst, .start, .bx0, .by0, .qx0, .qy0, .item_v, .item_i, .c0(item_c0), .c1(item_c1), .c2(item_c2),
+    plane_prep u_prep (.clk, .rst, .start, .bx0, .by0, .qx0, .qy0, .item_v, .item_i, .tl(item_tl), .c0(item_c0), .c1(item_c1), .c2(item_c2),
         .v(pv), .i(pi), .p(pp), .p_c1(pc1), .p_c2(pc2), .e_org, .z_p0);
     // what goes with an item beside plane_prep's five clocks
     typedef struct packed { logic last; logic [2:0] n; logic [1:0] c; logic signed [7:0] e; } tag_t;

@@ -346,6 +346,28 @@ def crate(mode, colour=0):
     return s
 
 
+def mesh(size, comps=1, behind=False):
+    """320 x 240 full of triangles whose sides are about `size` pixels, as a model of glmark2's: depth test LESS, a colour of
+    `comps` components. `behind`: a nearer plane first, so that all of them fail the depth test"""
+    s = Scene(320, 240)
+    s.gpu = Capture(s.mem)
+    s.cw.set_reg(S.DEPTH, 0x1F)
+    s.clear((20, 24, 40, 255))
+    s.cw.set_reg(S.DEPTH, 0x13)
+    c = lambda k: min(k, comps - 1)
+    s.shader([ins(core.END, op=2, a=src(0, swz=tuple(c(k) for k in range(4))), b=src(0, swz=tuple(c(k) for k in range(4))), sat=True)], flags=HALF)
+    if behind:
+        s.draw([(x, y, 0.1, 1.0, (0.5,) * comps) for x, y in ((0, 0), (0, 240), (320, 240), (320, 0))], (comps,), [0, 1, 2, 0, 2, 3])
+    r = random.Random(6)
+    nx, ny = int(320 / size), int(240 / size)
+    v = [((i + r.uniform(-0.3, 0.3)) * size, (j + r.uniform(-0.3, 0.3)) * size, 0.5 + 0.01 * r.random(), 1.0 + 0.1 * r.random(),
+          tuple(r.random() for _ in range(comps))) for j in range(ny + 1) for i in range(nx + 1)]
+    n = nx + 1
+    s.draw(v, (comps,), [k for j in range(ny) for i in range(nx) for a in (j * n + i,) for k in (a, a + n, a + 1, a + 1, a + n, a + n + 1)])
+    s.end(DISCARD)
+    return s
+
+
 def plain(on, load=False, sigs=False, z=False):
     """600 x 450 cleared; with the clear map (`on`), its colour in memory where most bits are set. Small triangles in some
     tiles, a clear of another colour over a block of whole tiles, so tiles kept, written plain and drawn alternate.
@@ -392,6 +414,9 @@ if __name__ == "__main__":
         s = plain(a != "plain0", "load" in a, "sig" in a, a.endswith("z"))
     elif sys.argv[1] in ("picture", "textures"):
         s = picture() if sys.argv[1] == "picture" else textures()
+    elif sys.argv[1].startswith("mesh"):  # meshS, meshSbehind, meshScC: C components
+        a = sys.argv[1][4:].removesuffix("behind").split("c")
+        s = mesh(int(a[0]), int(a[1]) if a[1:] else 1, sys.argv[1].endswith("behind"))
     elif sys.argv[1].startswith("crate"):
         s = crate(int(sys.argv[1][5:6] or 0), int(sys.argv[1][6:] or 0))
     elif sys.argv[1].startswith("early"):

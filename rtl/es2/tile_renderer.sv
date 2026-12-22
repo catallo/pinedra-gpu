@@ -192,7 +192,7 @@ module tile_renderer #(
     logic        rec_load, w_ready, w_idle, s_idle, q_stall;
     logic        q_valid, q_done;
     logic [11:0] q_x, q_y;
-    logic [15:0] q_mask;
+    logic [3:0]  q_mask;
     // early depth rejection: the record's test (from the latest snapshot at its load), its depth
     // bound's offset over the box, the depth copy
     logic        z_en, z_lt, q_zrej, zc_dpend;
@@ -235,15 +235,11 @@ module tile_renderer #(
         end
         z_kbox <= kb_m[0] + kb_m[1];
     end
-    quad_coverage #(.NB(NB)) u_walk (
+    quad_walk #(.NB(NB)) u_walk (
         .clk(clk), .rst(rst), .load_ready(w_ready), .load(rec_load),
-        .e_origin0(e_org[0]), .e_origin1(e_org[1]), .e_origin2(e_org[2]),
-        .dedx0(r_dedx[0]), .dedx1(r_dedx[1]), .dedx2(r_dedx[2]),
-        .dedy0(r_dedy[0]), .dedy1(r_dedy[1]), .dedy2(r_dedy[2]),
-        .top_left(r_tl), .msaa(1'b0), .qx0(r_qx0), .qy0(r_qy0), .qx1(r_qx1), .qy1(r_qy1),
+        .e_org(e_org), .dedx(r_dedx), .dedy(r_dedy), .qx0(r_qx0), .qy0(r_qy0), .qx1(r_qx1), .qy1(r_qy1),
         .bx0(r_bx0), .by0(r_by0), .bx1(r_bx1), .by1(r_by1),
-        .stall(q_stall), .out_valid(q_valid), .out_qx(q_x), .out_qy(q_y), .out_mask(q_mask), .out_row0(), .done(q_done),
-        .idle(w_idle),
+        .stall(q_stall), .out_valid(q_valid), .out_qx(q_x), .out_qy(q_y), .out_mask(q_mask), .done(q_done), .idle(w_idle),
         .z_en(z_en), .z_lt(z_lt), .z_buf(cur_buf), .z_bnd(z_bnd), .g_cur(g_cur), .g_z(g_zd),
         .zc_addr(zc_addr), .zc_gen(zc_gen), .zc_z(zc_z), .out_zrej(q_zrej));
 
@@ -263,12 +259,12 @@ module tile_renderer #(
     logic [1:0][31:0] sh_rgba;
     quad_inputs #(.NB(NB)) u_in (
         .clk(clk), .rst(rst), .ctx_free(ctx_free), .start(prep_start), .bx0(r_bx0), .by0(r_by0), .qx0(r_qx0), .qy0(r_qy0),
-        .item_v(item_valid), .item_last(item_last), .item_i(item_idx), .item_var(item_var), .item_comp(item_comp),
+        .item_v(item_valid), .item_last(item_last), .item_i(item_idx), .item_tl(r_tl), .item_var(item_var), .item_comp(item_comp),
         .item_c0(item_c0), .item_c1(item_c1), .item_c2(item_c2), .item_e(item_e),
         .prep_done(prep_done), .e_org(e_org), .z_p0(z_p0),
         .load(rec_load), .l_slot({cur_buf, cur_slot}), .l_nvar(r_nvar), .l_front(r_front),
         .q_stall(q_stall), .q_v(q_valid), .q_done(q_done), .q_x(q_x), .q_y(q_y),
-        .q_cov({q_mask[12], q_mask[8], q_mask[4], q_mask[0]}),
+        .q_cov(q_mask),
         .st_wr(st_wr), .st_slot(nsl), .st_sizes(regs2[3][15:0]), .st_early(regs2[3][31:16]), .st_coord(regs2[1][22]), .st_face(regs2[1][23]), .st_window(regs2[4]),
         .room(room), .is_px(is_px), .is_slot(is_slot), .slot_use(step_slots), .idle(s_idle),
         .in_v(b_v), .in_rdy(b_rdy), .in_row(b_row), .in_last(b_last), .in_reg(b_reg), .in_cov(b_cov), .in_slot(b_slot), .in_d(b_d),
