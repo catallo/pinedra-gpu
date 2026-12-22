@@ -59,7 +59,7 @@ module vtx_fetch #(
     logic [4:0]  tg_count;
     logic        tg_wr;
     logic [2:0]  tg_din;
-    sync_fifo #(.W(3), .DEPTH(16), .RAMSTYLE(VC ? "MLAB" : "M10K")) u_tags (.clk, .rst, .wr(tg_wr), .din(tg_din),
+    sync_fifo #(.W(3), .DEPTH(16), .RAMSTYLE(VC ? "MLAB, no_rw_check" : "M10K")) u_tags (.clk, .rst, .wr(tg_wr), .din(tg_din),
         .pop(tg_pop), .dout(tg_dout), .dvalid(tg_v), .count(tg_count));
 
     // beat FIFO to the output: {word mask, data}

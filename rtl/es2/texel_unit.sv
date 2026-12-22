@@ -111,7 +111,7 @@ module texel_unit #(
     logic        rq_pop, rq_v; logic [$clog2(RQ):0] rq_n;
     logic [1:0][2:0] r_face; logic [1:0][42:0] r_u, r_v; logic [4:0] r_at;
     wire         row_in = c_v_ && !c.step;
-    sync_fifo #(.W(5 + 2 * 89), .DEPTH(RQ)) u_rq (.clk, .rst, .wr(row_in), .din({c.at, c.face, c_u[1], c_u[0], c_v[1], c_v[0]}),
+    sync_fifo #(.W(5 + 2 * 89), .DEPTH(RQ), .RAMSTYLE("M10K, no_rw_check")) u_rq (.clk, .rst, .wr(row_in), .din({c.at, c.face, c_u[1], c_u[0], c_v[1], c_v[0]}),
         .pop(rq_pop), .dout({r_at, r_face, r_u, r_v}), .dvalid(rq_v), .count(rq_n));
     // a quad's three rows and what is between the request and the queue
     always_ff @(posedge clk) rq_room <= !rst && rq_n < ($clog2(RQ) + 1)'(RQ - 16);
@@ -142,7 +142,7 @@ module texel_unit #(
     // ------------------------------------------------------------------ the levels of a row's pixels
     logic        bq_v, bq_row; logic [1:0][21:0] bq_bias; logic [4:0] bq_at;
     logic        lg;                        // a row's levels are asked for
-    sync_fifo #(.W(50), .DEPTH(RQ)) u_bq (.clk, .rst, .wr(row_in), .din({c.row, c.at, c.bias}), .pop(lg), .dout({bq_row, bq_at, bq_bias}),
+    sync_fifo #(.W(50), .DEPTH(RQ), .RAMSTYLE("M10K, no_rw_check")) u_bq (.clk, .rst, .wr(row_in), .din({c.row, c.at, c.bias}), .pop(lg), .dout({bq_row, bq_at, bq_bias}),
         .dvalid(bq_v), .count());
     assign lg = bq_v && lf_v;
     assign lf_pop = lg && bq_row;
