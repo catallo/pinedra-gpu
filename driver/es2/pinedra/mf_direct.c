@@ -639,6 +639,34 @@ dedup_flat(const struct mf_batch *b, const uint32_t *list, unsigned n)
    return all;
 }
 
+/* memcmp() of client arrays with their copy: both are out of the caches as a
+ * rule, and the C library's version for the Cortex-A9 does not ask ahead */
+static bool
+same_bytes(const uint8_t *a, const uint8_t *b, size_t n)
+{
+   for (; n >= 128; n -= 128, a += 128, b += 128) {
+      uint8x16_t x = vdupq_n_u8(0);
+      __builtin_prefetch(a + 320);
+      __builtin_prefetch(b + 320);
+      __builtin_prefetch(a + 352);
+      __builtin_prefetch(b + 352);
+      __builtin_prefetch(a + 384);
+      __builtin_prefetch(b + 384);
+      __builtin_prefetch(a + 416);
+      __builtin_prefetch(b + 416);
+      for (unsigned k = 0; k < 128; k += 32) {
+         const uint8x16x2_t p = {{vld1q_u8(a + k), vld1q_u8(a + k + 16)}},
+                            q = {{vld1q_u8(b + k), vld1q_u8(b + k + 16)}};
+         x = vorrq_u8(x, vorrq_u8(veorq_u8(p.val[0], q.val[0]),
+                                  veorq_u8(p.val[1], q.val[1])));
+      }
+      const uint64x2_t y = vreinterpretq_u64_u8(x);
+      if (vgetq_lane_u64(y, 0) | vgetq_lane_u64(y, 1))
+         return false;
+   }
+   return !memcmp(a, b, n);
+}
+
 /* the draw's vertices each once into b->elts and b->list: their number, or 0
    (the draw as it is). An entry a draw: its table, kept while every attribute
    is as it was, by its buffer's generation or, without one, by a copy of its
@@ -684,10 +712,11 @@ dedup(struct mf_context *c, const uint32_t *gen, unsigned first, unsigned count)
       bool same = true;
       for (unsigned a = 0; a < key.na && same; a++)
          same = key.gen[a] ? d->gen[a] == key.gen[a]
-                           : d->copy[a] && !memcmp(d->copy[a],
-                                                   key.p[a] + (size_t)first *
-                                                                 key.stride[a],
-                                                   key.span[a]);
+                           : d->copy[a] &&
+                                same_bytes(d->copy[a],
+                                           key.p[a] +
+                                              (size_t)first * key.stride[a],
+                                           key.span[a]);
       room(b, 0, 0, count);
       if (!b->elts || !b->list)
          return 0;
