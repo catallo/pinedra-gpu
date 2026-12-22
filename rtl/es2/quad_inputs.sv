@@ -15,14 +15,13 @@ module quad_inputs #(parameter int NB = 2, BW = $clog2(NB)) (    // tile buffers
     output logic        ctx_free,               // `start` may come
     input  logic        start,
     input  logic [11:0] bx0, by0, qx0, qy0,
-    input  logic        item_v, item_last,
+    input  logic        item_v,
     input  logic [5:0]  item_i,
     input  logic [2:0]  item_tl,                // the edges that own the points on them
     input  logic [2:0]  item_var,
     input  logic [1:0]  item_comp,
     input  logic signed [47:0] item_c0, item_c1, item_c2,
     input  logic signed [7:0]  item_e,
-    output logic        prep_done,              // the last item is stored
     output logic signed [47:0] e_org [3],       // for the walker
     output logic signed [64:0] z_p0,
     // ---- with the record's load into the walker ----
@@ -99,14 +98,12 @@ module quad_inputs #(parameter int NB = 2, BW = $clog2(NB)) (    // tile buffers
     plane_prep u_prep (.clk, .rst, .start, .bx0, .by0, .qx0, .qy0, .item_v, .item_i, .tl(item_tl), .c0(item_c0), .c1(item_c1), .c2(item_c2),
         .v(pv), .i(pi), .p(pp), .p_c1(pc1), .p_c2(pc2), .e_org, .z_p0);
     // what goes with an item beside plane_prep's five clocks
-    typedef struct packed { logic last; logic [2:0] n; logic [1:0] c; logic signed [7:0] e; } tag_t;
-    tag_t t [1:5]; logic signed [7:0] ew; logic [1:0] done_d;
+    typedef struct packed { logic [2:0] n; logic [1:0] c; logic signed [7:0] e; } tag_t;
+    tag_t t [1:5]; logic signed [7:0] ew;
     always_ff @(posedge clk) begin
-        t[1] <= {item_last && item_v, item_var, item_comp, item_e};
+        t[1] <= {item_var, item_comp, item_e};
         for (int n = 2; n <= 5; n++) t[n] <= t[n-1];
         if (pv && pi == 6'd4) begin ew <= t[5].e; x_ew[cw] <= t[5].e; end
-        done_d <= rst ? 2'd0 : {done_d[0], t[5].last};
-        prep_done <= done_d[1] && !rst;         // a clock later than needed, so that a read finds the last write
     end
     wire w_comp = pv && pi >= 6'd5;
     logic wc_v [4]; logic [4:0] wc_a; logic [160:0] wc_d; logic [9:0] wc_e;

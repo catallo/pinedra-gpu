@@ -158,7 +158,8 @@ module rec_fetch #(
     logic [$clog2(GD) + 2:0] res;           // words reserved: in the FIFO (3 a group) or on the way
     logic        last_tile;
     logic [31:0] e;                         // entry k, registered (F_ENT0) before it is used
-    wire  [6:0]  rbeats = {e[3:0], 3'd0};
+    // with COMPS a triangle's entry says how many pairs of words of the last line are padding: they are not read
+    wire  [6:0]  rbeats = {e[3:0], 3'd0} - (VC ? 7'({e[5:4], 1'b0}) : 7'd0);
     // a command is pushed two clocks before the count shows it: every push waits below 12 of 16
     wire         cq_room = (cq_count < 5'd12);
     wire         room = ({1'b0, res} + ($clog2(GD)+4)'(rbeats) <= ($clog2(GD)+4)'(3 * GD));

@@ -150,7 +150,6 @@ module tile_renderer #(
     logic [191:0] rg;
     logic [5:0]  rg_k;
     logic [1:0]  es;                         // group 2: the edge whose item goes out
-    logic        rg_lastp;                   // the record's last plane
     logic [2:0]  rg_var, nx_var;             // the varying and component of this group, and of the next
     logic [1:0]  rg_comp, nx_comp;
     logic        nx_wrap;                    // the eighth varying is complete: nx_var is 0 again
@@ -170,7 +169,7 @@ module tile_renderer #(
     // Submodules
     // ==================================================================
     // ---- the record on its way into quad_inputs ----
-    logic        prep_start, item_valid, item_last, prep_done, ctx_free;
+    logic        prep_start, item_valid, ctx_free;
     logic [5:0]  item_idx;
     logic [2:0]  item_var;
     logic [1:0]  item_comp;
@@ -259,9 +258,9 @@ module tile_renderer #(
     logic [1:0][31:0] sh_rgba;
     quad_inputs #(.NB(NB)) u_in (
         .clk(clk), .rst(rst), .ctx_free(ctx_free), .start(prep_start), .bx0(r_bx0), .by0(r_by0), .qx0(r_qx0), .qy0(r_qy0),
-        .item_v(item_valid), .item_last(item_last), .item_i(item_idx), .item_tl(r_tl), .item_var(item_var), .item_comp(item_comp),
+        .item_v(item_valid), .item_i(item_idx), .item_tl(r_tl), .item_var(item_var), .item_comp(item_comp),
         .item_c0(item_c0), .item_c1(item_c1), .item_c2(item_c2), .item_e(item_e),
-        .prep_done(prep_done), .e_org(e_org), .z_p0(z_p0),
+        .e_org(e_org), .z_p0(z_p0),
         .load(rec_load), .l_slot({cur_buf, cur_slot}), .l_nvar(r_nvar), .l_front(r_front),
         .q_stall(q_stall), .q_v(q_valid), .q_done(q_done), .q_x(q_x), .q_y(q_y),
         .q_cov(q_mask),
@@ -487,7 +486,8 @@ module tile_renderer #(
     localparam logic [4:0] SN = 5'd19;       // groups of a snapshot: registers to group 9, texture units 2 to 7 from 10
     logic [4:0]  sn_g;
     logic [191:0] sf_d;
-    rec_fetch #(.SNAP_GROUPS(19), .SNAP_BYTES(512), .COMPS(32)) u_rf (.clk(clk), .rst(rst), .start(rf_start), .table_base(table_base), .tiles_x(tiles_x),
+    // four reads out: small triangles take a record in fewer clocks than the memory needs to answer
+    rec_fetch #(.RO(4), .SNAP_GROUPS(19), .SNAP_BYTES(512), .COMPS(32)) u_rf (.clk(clk), .rst(rst), .start(rf_start), .table_base(table_base), .tiles_x(tiles_x),
         .tiles_y(tiles_y), .state_base(state_base), .m_rd(rf_rd), .m_addr(rf_addr), .m_bcnt(rf_bcnt), .m_busy(rf_busy),
         .m_dout(ddr_dout), .m_dout_ready(rf_dout_ready), .c_v(rf_cv), .c_pop(rf_cpop), .c_kind(rf_kind), .c_tx(rf_tx),
         .c_ty(rf_ty), .c_lines(rf_lines), .d_v(rf_dv), .d_pop(rf_dpop), .d_out(rf_d), .s_v(sf_v), .s_pop(sf_pop),
@@ -616,7 +616,7 @@ module tile_renderer #(
     assign out_offscreen = offscreen;
 
     always_ff @(posedge clk) begin
-        done <= 1'b0; prep_start <= 1'b0; rf_start <= 1'b0; item_valid <= 1'b0; item_last <= 1'b0; rec_load <= 1'b0; st_wr <= 1'b0;
+        done <= 1'b0; prep_start <= 1'b0; rf_start <= 1'b0; item_valid <= 1'b0; rec_load <= 1'b0; st_wr <= 1'b0;
         rb_wr <= 1'b0; cm_we <= 1'b0; sig_we <= 2'b00; rb_commit <= 1'b0; rb_drop <= 1'b0; q_push <= 1'b0;
         cm_match <= resolve(g_color[cur_buf]) == cm_color;
         bk_look <= 1'b0; pb_take <= 1'b0; ub_take <= 1'b0; cfg_we <= 1'b0; prog_we <= 1'b0; uni_we <= 1'b0;
@@ -901,7 +901,7 @@ module tile_renderer #(
                         item_c2 <= 48'($signed(w[63:32]));
                     end
                     default: begin
-                        item_valid <= 1'b1; item_idx <= rg_k; item_last <= rg_lastp; item_e <= w0[55:48];
+                        item_valid <= 1'b1; item_idx <= rg_k; item_e <= w0[55:48];
                         item_var <= rg_var; item_comp <= rg_comp;
                         if (rg_k == 6'd3) begin r_zc1 <= w1[47:0]; r_zc2 <= w2[47:0]; end
                         item_c0 <= w0[47:0]; item_c1 <= w1[47:0]; item_c2 <= w2[47:0];
@@ -968,9 +968,10 @@ module tile_renderer #(
             end
             if (!rx_busy) state <= S_PROG;
         end
-        // ---- triangle: wait for its planes and a free walker ----
+        // ---- triangle: wait for its depth bound and a free walker. Its last planes are in memory before its first quad
+        // is issued, 8 clocks from here at the earliest (quad_inputs.sv) ----
         S_REC_LOAD: begin
-            if (prep_done_seen && w_ready && !zc_dpend) begin
+            if (zb_seen && w_ready && !zc_dpend) begin
                 rec_load <= 1'b1; pristine <= 1'b0;
                 // a depth function that can raise the depth: no early rejection in the tile from now on
                 if (regs[3][0] && regs[3][4] && regs[3][3:1] >= 3'd4) ez_inc[cur_buf] <= 1'b1;
@@ -1164,7 +1165,7 @@ module tile_renderer #(
         endcase
         if (rst) begin
             state <= S_IDLE; done <= 1'b0; ddr_rd <= 1'b0; cm_on <= 1'b0; cm_we <= 1'b0; ddr_we <= 1'b0; rx_left <= 8'd0; rx_busy <= 1'b0; r_snap <= 1'b0;
-            prep_start <= 1'b0; item_valid <= 1'b0; item_last <= 1'b0; rec_load <= 1'b0; st_wr <= 1'b0; dir_mode <= 1'b0;
+            prep_start <= 1'b0; item_valid <= 1'b0; rec_load <= 1'b0; st_wr <= 1'b0; dir_mode <= 1'b0;
             rb_wr <= 1'b0; loaded <= 1'b0; sg_busy <= 1'b0; q_push <= 1'b0; rb_commit <= 1'b0; rb_drop <= 1'b0;
             sig_we <= 2'b00;
             ez_inc <= '0;
@@ -1183,7 +1184,6 @@ module tile_renderer #(
     always_ff @(posedge clk) begin
         if (rf_take) begin
             rg_v <= 1'b1; rg <= rf_d; rg_k <= g_k; es <= 2'd0;
-            rg_lastp <= (r_left == 8'd1);
             rg_var <= nx_var; rg_comp <= nx_comp;
             if (g_k >= 6'd5) begin
                 nx_comp <= comp_last ? 2'd0 : nx_comp + 2'd1;
@@ -1243,10 +1243,13 @@ module tile_renderer #(
         end
     end
 
-    // the planes' completion for the current record (prep_done is a pulse)
-    logic prep_done_seen;
+    // the current record's edges and depth bound are what the walker takes with rec_load: z_bnd has settled 7 clocks after
+    // the depth's item, the edges before it
+    logic zb_seen; logic [4:0] zb_d;
     always_ff @(posedge clk) begin
-        if (rst || prep_start) prep_done_seen <= 1'b0;
-        else if (prep_done) prep_done_seen <= 1'b1;
+        zb_d <= {zb_d[3:0], item_valid && item_idx == 6'd3};
+        if (rst || prep_start) zb_seen <= 1'b0;
+        else if (zb_d[4]) zb_seen <= 1'b1;
+        if (rst) zb_d <= 5'd0;
     end
 endmodule

@@ -155,12 +155,13 @@ module binner #(
     logic        fresh;                      // no record in this frame yet: rtop and room from bin_lines
     logic [3:0]  lines;
     logic [RW-1:0] nwords;                     // words of the record before the zero padding
+    wire  [2:0]  pad = -3'(nwords);            // words of padding behind it
     logic        is_clear;
     logic [63:0] clr_w0;
     logic [11:0] bx0, by0, bx1, by1;
     logic [6:0]  tx0, tx1, ty0, ty1, tx, ty;
     logic [TA-1:0] row_base, ti;
-    logic [31:0] rec_addr;                   // list entry of the current record: byte address | lines
+    logic [31:0] rec_addr;                   // list entry of the current record: byte address | padding | lines
     logic [RW-1:0] rw;                       // record word being requested
     logic [3:0]  rv;                         // read pipeline: valid, aligned with rd_data at [3]
     logic [RW-1:0] rw_p [4];                   // ... and the word index
@@ -297,7 +298,8 @@ module binner #(
             end else if (!(qf_count < 5'd15 && df_count <= (VC ? (RW+2)'(DD - 112) : (RW+2)'(16))))
                 st <= B_HDR3;            // wait for room for the whole record
             else begin
-                rec_addr <= line_byte(rline) | {28'd0, lines};         // list entry: address | lines
+                // list entry: address | lines; with COMPS a triangle's also how many pairs of words of the last line are padding
+                rec_addr <= line_byte(rline) | {26'd0, VC && !is_clear ? pad[2:1] : 2'd0, lines};
                 qf_wr <= 1'b1; qf_din <= {8'({lines, 3'd0}), line_word(rline, 3'd0)};
                 rtop <= rline;
                 room <= room - 22'(lines);

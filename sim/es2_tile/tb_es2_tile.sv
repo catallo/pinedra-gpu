@@ -67,9 +67,9 @@ module tb_es2_tile;
             pf[2] <= pf[2] + int'(dut.in_v && !dut.in_rdy); pf[3] <= pf[3] + int'(!dut.b_v);
             pf[4] <= pf[4] + int'(dut.tq_v && dut.tq_rdy); pf[5] <= pf[5] + int'(dut.tq_v && !dut.tq_rdy);
             st_n[6'(dut.state)] <= st_n[6'(dut.state)] + 1;
-            ph[0] <= ph[0] + int'(!dut.u_in.ctx_free); ph[1] <= ph[1] + int'(6'(dut.state) == 6'd13 && !dut.prep_done_seen); ph[2] <= ph[2] + int'(6'(dut.state) == 6'd13 && dut.prep_done_seen && !dut.w_ready);
+            ph[0] <= ph[0] + int'(!dut.u_in.ctx_free); ph[1] <= ph[1] + int'(6'(dut.state) == 6'd13 && !dut.zb_seen); ph[2] <= ph[2] + int'(6'(dut.state) == 6'd13 && dut.zb_seen && !dut.w_ready);
             ph[3] <= ph[3] + int'(!dut.w_idle); ph[4] <= ph[4] + int'(dut.u_in.q_wr); ph[5] <= ph[5] + int'(dut.u_in.qv); ph[6] <= ph[6] + int'(dut.u_core.ready != 0); ph[7] <= ph[7] + int'(dut.u_core.used[5]);
-            ph[8] <= ph[8] + int'(6'(dut.state) == 6'd13 && dut.prep_done_seen && dut.w_ready && dut.zc_dpend); ph[9] <= ph[9] + int'(dut.sh_v);
+            ph[8] <= ph[8] + int'(6'(dut.state) == 6'd13 && dut.zb_seen && dut.w_ready && dut.zc_dpend); ph[9] <= ph[9] + int'(dut.sh_v);
             pf[6] <= pf[6] + int'(6'(dut.state) == 6'd14); pf[7] <= pf[7] + int'(dut.q_stall); pf[8] <= pf[8] + int'(tm_rd && !tm_busy);
         end
     end
