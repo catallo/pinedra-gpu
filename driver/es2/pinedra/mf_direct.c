@@ -509,6 +509,15 @@ mf_direct_light(struct mf_context *c, const uint16_t *t, unsigned tris)
    struct mf_batch *b = &c->batch;
    if (!b->late)
       return;
+   if (!b->clipped) { /* the mask marks the vertices, see mf_direct_used() */
+      for (unsigned v = 0; v < b->n; v += 4) {
+         uint32_t m;
+         memcpy(&m, b->mask + v, 4); /* it has room for whole fours */
+         if (m)
+            b->need[v / 4] |= 1;
+      }
+      tris = 0;
+   }
    for (const uint16_t *const end = t + 3 * tris; t < end; t += 3) {
       if (b->mask[t[0]] & b->mask[t[1]] & b->mask[t[2]])
          continue;
@@ -1388,15 +1397,13 @@ visible(struct mf_batch *b, const uint16_t *t, unsigned k, unsigned n,
    memset(vis + k, 2, n - k);
 }
 
-/* For a draw without clipping: the number of vertices that n indices use. They
- * get new numbers without gaps, and the mask, all 0 so far, then marks the
- * vertices */
+/* For a draw without clipping, whose mask is 1 for the vertices that the n
+ * indices use and 0 for the others: their number. The indices get new ones
+ * without gaps */
 unsigned
 mf_direct_used(struct mf_batch *b, uint16_t *t, unsigned n)
 {
    unsigned k = 0;
-   for (unsigned i = 0; i < n; i++)
-      b->mask[t[i]] = 1;
    for (unsigned v = 0; v < b->n; v++) {
       b->renamed[v] = k;
       k += b->mask[v];

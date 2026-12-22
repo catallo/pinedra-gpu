@@ -1782,6 +1782,8 @@ direct(struct mf_context *c, const struct pipe_draw_info *info,
             kind = x;
          else if (x != kind)
             break;
+         if (!b->clipped) /* for mf_direct_light() and mf_direct_used() */
+            b->mask[i[0]] = b->mask[i[1]] = b->mask[i[2]] = 1;
          if (from + kept != at)
             memcpy(t + 3 * (from + kept), i, 6);
          kept++;
