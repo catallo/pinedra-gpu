@@ -57,7 +57,11 @@ struct level {
 };
 struct cc {
    Ins *i;
-   int n, regs, ntemp, loops;
+   int n, regs, ntemp, loops, early;
+   struct {
+      int reg;
+      uint8_t samp, comps;
+   } fetch[2]; /* early() */
    struct mf_prog *p;
    bool fail;
    float (*imm)[4];
@@ -1400,6 +1404,47 @@ two_parts(struct cc *c)
    return false;
 }
 
+/* ---- texels before the program ----
+   A read of a texture at a varying's own coordinates, if nothing else reads the
+   varying: the core fetches the texel while the quad waits for its place, and
+   puts it into the varying's register (SPEC_ES2 3.4). Two for a program. */
+static void
+early(struct cc *c)
+{
+   struct mf_prog *p = c->p;
+   for (int n = 0, loop = 0; n < c->n && c->early < 2; n++) {
+      const Ins i = c->i[n];
+      const Src *a = &i.s[0];
+      if (i.kind == LOOP)
+         loop = 1; /* and what follows: rounds may not reach a read there */
+      if (loop || i.kind != TEX || i.op != MAX_ || !i.dup || i.bias || a->k ||
+          a->neg || a->abs || a->reg >= (int)p->varyings || a->sw[0] != 0 ||
+          a->sw[1] != 1 || (i.tc & 4 && a->sw[2] != 2))
+         continue;
+      bool ok = true;
+      for (int x = 0; x < c->n && ok; x++) {
+         if (x == n)
+            continue;
+         ok = c->i[x].dst != i.dst;
+         for (int k = 0; k < 3; k++)
+            ok &= !reads(&c->i[x], k) || c->i[x].s[k].reg != a->reg;
+      }
+      if (!ok)
+         continue;
+      c->fetch[c->early].reg = a->reg;
+      c->fetch[c->early].samp = i.samp;
+      c->fetch[c->early++].comps = i.tc & 4 ? 3 : 2;
+      memmove(&c->i[n], &c->i[n + 1], (c->n - n - 1) * sizeof *c->i);
+      c->n--;
+      for (int x = 0; x < c->n; x++)
+         for (int k = 0; k < 3; k++)
+            if (c->i[x].s[k].on && !c->i[x].s[k].k &&
+                c->i[x].s[k].reg == i.dst)
+               c->i[x].s[k].reg = i.s[0].reg;
+      n--;
+   }
+}
+
 /* ---- registers ---- */
 struct iv {
    int a, b, reg;
@@ -1679,6 +1724,11 @@ finish(struct cc *c, int inputs)
          const unsigned k = p->varyings++;
          p->var[k] = p->all[v];
          p->var[k].comps = m & 8 ? 4 : m & 4 ? 3 : m & 2 ? 2 : 1;
+         for (int e = 0; e < c->early; e++)
+            if (c->fetch[e].reg == v) {
+               p->var[k].comps = c->fetch[e].comps;
+               p->early |= (64 | c->fetch[e].samp << 3 | k) << 8 * e;
+            }
          p->from[k] = v;
       }
    }
@@ -2166,6 +2216,8 @@ mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,
                      a->reg == c.i[0].dst && a->sw[0] == 0 && a->sw[1] == 1 &&
                      a->sw[2] == 2;
       }
+      if (!c.fail && key->early)
+         early(&c);
       if (!c.fail)
          finish(&c, inputs);
    }

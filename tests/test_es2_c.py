@@ -348,7 +348,8 @@ def rand_scene(R):
             if R.random() < 0.4:
                 v = [(math.floor(q[0]) + 0.5, math.floor(q[1]) + 0.5, *q[2:]) for q in v]
                 v[1] = (*v[1][:1], v[0][1], *v[1][2:])  # edges through pixel centres, one level
-            s.draw(v, sizes, [R.randrange(n) for _ in range(3 * R.randrange(1, 4))] if R.random() < 0.4 else None)
+            s.draw(v, sizes, [R.randrange(n) for _ in range(3 * R.randrange(1, 4))] if R.random() < 0.4 else None,
+                   [(R.randrange(8), R.randrange(8)) for _ in range(R.choice([0, 0, 1, 2]))])
         cw.frame_end(R.randrange(16))
         if R.random() < 0.3:  # the frame again: tiles drawn as before, which signatures find in memory
             cw.words += cw.words[at:]

@@ -38,6 +38,7 @@ module quad_inputs (
     input  logic        st_wr,
     input  logic [1:0]  st_slot,
     input  logic [15:0] st_sizes,               // VARYING_SIZE
+    input  logic [15:0] st_early,               // its upper half: two of {-, on, unit, varying}
     input  logic        st_coord, st_face,
     input  logic [31:0] st_window,
     // ---- pixels begun: for the renderer's counts ----
@@ -53,6 +54,12 @@ module quad_inputs (
     output logic [3:0]  in_reg, in_cov,
     output logic [1:0]  in_slot,
     output logic [1:0][95:0] in_d,
+    output logic        in_tex,                 // the row's texels come in its place (early_tex.sv)
+    // ---- such a row on its way into the queue: its coordinates ----
+    output logic        rq_v, rq_row,
+    output logic [1:0]  rq_slot,
+    output logic [2:0]  rq_samp,
+    output logic [1:0][71:0] rq_c,
     // ---- a row's pixels, one entry for every row the core gives out ----
     input  logic        m_pop,
     output logic        m_v,
@@ -62,7 +69,8 @@ module quad_inputs (
     output logic        m_front,
     output logic [1:0][23:0] m_z
 );
-    localparam int QD = 32, BD = 64;            // quads waiting, registers waiting
+    localparam int QD = 32, BD = 256;           // quads waiting, rows of registers waiting: as many as wait for texels
+    localparam int MD = 256;                    // rows of pixels behind the core
     localparam int PL = 7;                      // from the planes' slopes to the pixels' values
     localparam int DL = 19;                     // varying_div
 
@@ -120,13 +128,13 @@ module quad_inputs (
     end
 
     // ------------------------------------------------------------------ issue: a register for two clocks
-    logic [15:0] s_sizes [4]; logic s_coord [4], s_face [4]; logic [31:0] s_window [4];
+    logic [15:0] s_sizes [4], s_early [4]; logic s_coord [4], s_face [4]; logic [31:0] s_window [4];
     always_ff @(posedge clk) if (st_wr) begin
-        s_sizes[st_slot] <= st_sizes; s_coord[st_slot] <= st_coord; s_face[st_slot] <= st_face; s_window[st_slot] <= st_window;
+        s_sizes[st_slot] <= st_sizes; s_early[st_slot] <= st_early; s_coord[st_slot] <= st_coord; s_face[st_slot] <= st_face; s_window[st_slot] <= st_window;
     end
     // the quad at work, with what its state says
     typedef struct packed {
-        quad_t q; logic [2:0] slot; logic [3:0] nvar, last; logic [3:0] i, j; logic front, coord, face; logic [15:0] sizes; logic [31:0] win;
+        quad_t q; logic [2:0] slot; logic [3:0] nvar, last; logic [3:0] i, j; logic front, coord, face; logic [15:0] sizes, early; logic [31:0] win;
     } work_t;
     work_t wk, wn; logic wv; logic [3:0] wr;    // wr: the register
     logic ph, go;
@@ -138,21 +146,23 @@ module quad_inputs (
         sl = x_slot[q.ctx][1:0];
         n = 5'(x_nvar[q.ctx]) + 5'(s_coord[sl]) + 5'(s_face[sl]);
         wn = {q, x_slot[q.ctx], x_nvar[q.ctx], n == 5'd0 ? 4'd0 : 4'(n - 5'd1), q.x[3:0] - x_i0[q.ctx], q.y[3:0] - x_j0[q.ctx],
-              x_front[q.ctx], s_coord[sl], s_face[sl], s_sizes[sl], s_window[sl]};
+              x_front[q.ctx], s_coord[sl], s_face[sl], s_sizes[sl], s_early[sl], s_window[sl]};
     end
     assign q_pop = qv && (empty ? !wv : ph && (!wv || w_end));
-    logic [6:0] owed;                           // registers issued and not yet taken by the core
+    logic [8:0] owed;                           // rows issued and not yet taken from the queue
+    logic [8:0] rows;                           // rows of pixels issued and not yet behind the core
     wire  beat = wv && (ph ? go_r : go);
     always_ff @(posedge clk) begin
         ph <= !ph && !rst;
-        go <= room && owed < 7'(BD - 4);
+        go <= room && owed < 9'(BD - 4) && rows < 9'(MD - 6);
         if (!ph) go_r <= go;
         if (w_end) begin wv <= 1'b0; wr <= 4'd0; end
         else if (beat && ph) wr <= wr + 4'd1;
         if (q_pop && !empty) begin wk <= wn; wv <= 1'b1; end
         fin <= (q_pop && empty) || (w_end && wk.q.done); fin_c <= empty && q_pop ? q.ctx : wk.q.ctx;
-        owed <= owed + {6'd0, beat} - {6'd0, in_v && in_rdy};
-        if (rst) begin wv <= 1'b0; wr <= 4'd0; owed <= 7'd0; fin <= 1'b0; end
+        owed <= owed + {8'd0, beat} - {8'd0, in_v && in_rdy};
+        rows <= rows + {8'd0, beat && wr == 4'd0} - {8'd0, m_pop};
+        if (rst) begin wv <= 1'b0; wr <= 4'd0; owed <= 9'd0; rows <= 9'd0; fin <= 1'b0; end
     end
     assign is_px = beat && wr == 4'd0 ? (ph ? wk.q.cov[3:2] : wk.q.cov[1:0]) : 2'b00;
     assign is_slot = wk.slot;
@@ -186,7 +196,7 @@ module quad_inputs (
     // ------------------------------------------------------------------ what goes with a row of a register
     typedef struct packed {
         logic v, row, first, last, coord, front; logic [3:0] r, cov; logic [2:0] slot; logic [3:0][1:0] fix; logic [10:0] x, y;
-        logic [31:0] win; logic [1:0] ctx;
+        logic [31:0] win; logic [1:0] ctx; logic tex; logic [2:0] samp;
     } row_t;
     localparam int RL = 3 + PL;                 // issue to `val`, and the clock that makes the dividers' inputs
     localparam logic [1:0] F_DIV = 2'd0, F_0 = 2'd1, F_1 = 2'd2, F_M1 = 2'd3;
@@ -201,6 +211,9 @@ module quad_inputs (
         for (int c = 0; c < 4; c++)
             r0.fix[c] = is_var && c[1:0] <= sz || r0.coord ? F_DIV : c == 3 ? F_1 : F_0;
         if (is_face) r0.fix[0] = wk.front ? F_1 : F_M1;
+        for (int k = 0; k < 2; k++) if (is_var && wk.early[8*k + 6] && wk.early[8*k +: 3] == wr[2:0]) begin
+            r0.tex = 1'b1; r0.samp = wk.early[8*k + 3 +: 3];
+        end
     end
     always_ff @(posedge clk) begin
         rr[1] <= r0; for (int n = 2; n <= RL; n++) rr[n] <= rr[n-1];
@@ -258,8 +271,8 @@ module quad_inputs (
         zz[n] <= zsat(val[5][n]);
     end
 
-    typedef struct packed { logic row, last; logic [3:0] r, cov; logic [1:0] slot; logic [3:0][1:0] fix; } side_t;
-    side_t si, so; assign si = {rd.row, rd.last, rd.r, rd.cov, rd.slot[1:0], rd.fix};
+    typedef struct packed { logic row, last; logic [3:0] r, cov; logic [1:0] slot; logic [3:0][1:0] fix; logic tex; logic [2:0] samp; } side_t;
+    side_t si, so; assign si = {rd.row, rd.last, rd.r, rd.cov, rd.slot[1:0], rd.fix, rd.tex, rd.samp};
     delay_ram #(.W($bits(side_t)), .D(DL)) u_side (.clk, .din(si), .dout(so));
     logic [1:0] ov; logic [1:0][3:0][23:0] vd, vf;
     generate for (l = 0; l < 2; l = l + 1) begin : dv_
@@ -269,13 +282,16 @@ module quad_inputs (
         always_comb for (int c = 0; c < 4; c++)
             vf[l][c] = so.fix[c] == F_DIV ? vd[l][c] : so.fix[c] == F_0 ? 24'd0 : {so.fix[c] == F_M1, 23'h3F0000};
     end endgenerate
-    logic b_wr; logic [203:0] b_di;
+    logic b_wr; logic [204:0] b_di; logic [2:0] b_samp;
     always_ff @(posedge clk) begin
         b_wr <= ov[0] && !rst;
-        b_di <= {so.row, so.last, so.r, so.cov, so.slot, vf};
+        b_samp <= so.samp;
+        b_di <= {so.tex, so.row, so.last, so.r, so.cov, so.slot, vf};
     end
-    sync_fifo #(.W(204), .DEPTH(BD)) u_b (.clk, .rst, .wr(b_wr), .din(b_di), .pop(in_v && in_rdy),
-        .dout({in_row, in_last, in_reg, in_cov, in_slot, in_d}), .dvalid(in_v), .count());
+    assign rq_v = b_wr && b_di[204]; assign rq_row = b_di[203]; assign rq_slot = b_di[193:192]; assign rq_samp = b_samp;
+    assign rq_c = {b_di[167:96], b_di[71:0]};
+    sync_fifo #(.W(205), .DEPTH(BD)) u_b (.clk, .rst, .wr(b_wr), .din(b_di), .pop(in_v && in_rdy),
+        .dout({in_tex, in_row, in_last, in_reg, in_cov, in_slot, in_d}), .dvalid(in_v), .count());
 
     // ------------------------------------------------------------------ rows for the pixels behind the core
     logic mw; logic [62:0] md;
@@ -283,7 +299,7 @@ module quad_inputs (
         mw <= rm.v && rm.first && !rst;
         md <= {rm.slot, rm.y[3:0], rm.row, rm.x[3:0], rm.row ? rm.cov[3:2] : rm.cov[1:0], rm.front, zz[1], zz[0]};
     end
-    sync_fifo #(.W(63), .DEPTH(256)) u_m (.clk, .rst, .wr(mw), .din(md), .pop(m_pop), .dout({m_slot, m_at, m_cov, m_front, m_z}),
+    sync_fifo #(.W(63), .DEPTH(MD)) u_m (.clk, .rst, .wr(mw), .din(md), .pop(m_pop), .dout({m_slot, m_at, m_cov, m_front, m_z}),
         .dvalid(m_v), .count());
 
     logic [7:0] u;

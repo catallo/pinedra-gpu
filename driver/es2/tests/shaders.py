@@ -5,7 +5,7 @@ interpreter running its TGSI. A pixel is right within 3/255."""
 
 import math, re
 import tgsi
-from pinedra.es2 import core, f24
+from pinedra.es2 import conv, core, f24
 
 
 def dumps(fn):
@@ -72,6 +72,10 @@ def check(P, R, n=12, ones=()):
         for p in range(4):
             for k, r in P.inputs.items():
                 regs[p][r] = [f24.enc(x) for x in inp[p][k]]
+        for r, samp in P.early:  # a texel in the place of its varying (ES2 §3.4)
+            for p in range(4):
+                s, t = (conv.f24_to_s18(x) / 262144 for x in regs[p][r][:2])
+                regs[p][r] = [conv.u8_to_f24(x) for x in tex(samp, s, t)]
         al, col, st = core.quad(
             P.ins, 0, uni, 0, regs, [True] * 4, lambda samp, st: [tex(samp, s / 262144, t / 262144) for s, t in st]
         )

@@ -122,6 +122,17 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
   all four. The bank that was not used for the longest time is replaced first. The renderer knows what a bank holds by
   address and length, and forgets it at a frame's start.
 
+### 3.4 Texels before the program (level 7)
+
+- `VARYING_SIZE` names up to two registers in `[23:16]` and `[31:24]`: `[2:0]` a varying, `[5:3]` a texture unit, `[6]` on,
+  `[7]` 0. Before the program starts, that register gets the texel of the unit at the varying's x and y (for a cube map x, y
+  and z), all four components, instead of the varying. The two may not name the same varying. A varying that the draw does not
+  have is ignored.
+- The texel is the one that `TEX` with the varying as its coordinates and without bias gives, level of detail included.
+- The core asks for the texels while the quad waits for its context, so their latency costs nothing as long as other quads
+  are ahead of it, and the program is an instruction shorter. The driver uses this for each read at a varying's own
+  coordinates, if the program does not read the varying otherwise.
+
 ## 4. Vertices and varyings (built)
 
 - A vertex is 16 bytes as bytes 0 to 15 of SPEC §6.1 (x, y, z, 1/w; the fog byte is 0), then the components of
@@ -132,7 +143,7 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
 
 | Index | Register | Fields | Reset |
 |---|---|---|---|
-| 0x43 | `VARYING_SIZE` | `[2n+1:2n]` components of varying n, minus 1 | 0 |
+| 0x43 | `VARYING_SIZE` | `[2n+1:2n]` components of varying n, minus 1; `[31:16]` texels before the program (§3.4) | 0 |
 | 0x44 | `WINDOW` | `[15:0]` x, `[31:16]` y: added to gl_FragCoord (§7) | 0 |
 
 - A missing component reads as 0, and a missing w as 1.

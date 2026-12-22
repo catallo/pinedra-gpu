@@ -24,8 +24,8 @@ module tb_es2_tile;
         .ddr_rd(m_rd), .ddr_we(m_we), .ddr_addr(m_addr), .ddr_burstcnt(m_bcnt), .ddr_din(m_din), .ddr_be(m_be),
         .ddr_busy(m_busy), .ddr_dout_ready(m_rdy));
 
-    // ---- memory: reads answer in order, 14 clocks later at the earliest ----
-    int BUSY = 25, seed = 1, t = 0, bad = 0;
+    // ---- memory: reads answer in order, LAT clocks later at the earliest ----
+    int BUSY = 25, LAT = 14, seed = 1, t = 0, bad = 0;
     logic [28:0] ra [$]; int rt [$]; int wl = 0; logic [28:0] wa;
     always @(posedge clk) begin
         t <= t + 1; m_busy <= $urandom_range(99) < BUSY; m_rdy <= 0;
@@ -34,7 +34,7 @@ module tb_es2_tile;
             for (int b = 0; b < 8; b++) if (m_be[b]) mem[a[MW-1:0]][8*b +: 8] <= m_din[8*b +: 8];
             wl <= wl == 0 ? int'(m_bcnt) - 1 : wl - 1; wa <= a + 29'd1;
         end
-        if (!rst && !m_busy && m_rd) for (int i = 0; i < int'(m_bcnt); i++) begin ra.push_back(m_addr + 29'(i)); rt.push_back(t + 14); end
+        if (!rst && !m_busy && m_rd) for (int i = 0; i < int'(m_bcnt); i++) begin ra.push_back(m_addr + 29'(i)); rt.push_back(t + LAT); end
         if (ra.size() != 0 && rt[0] <= t && $urandom_range(99) >= BUSY / 4) begin
             m_rdy <= 1; q <= mem[ra[0][MW-1:0]]; void'(ra.pop_front()); void'(rt.pop_front());
         end
@@ -42,13 +42,20 @@ module tb_es2_tile;
         if (!rst && dut.sh_v && !dut.m_v) begin $display("%0d: a row of the core without its pixels", t); bad++; end
         for (int l = 0; l < 2; l++)
             if (!rst && dut.cnt[l] > 10'd256) begin $display("%0d: lane %0d holds %0d pixels", t, l, dut.cnt[l]); bad++; end
-        if (!rst && dut.u_in.owed > 7'd64) begin $display("%0d: %0d registers are waiting", t, dut.u_in.owed); bad++; end
+        if (!rst && dut.u_in.owed > 9'd256) begin $display("%0d: %0d registers are waiting", t, dut.u_in.owed); bad++; end
         if (bad > 20) $fatal;
+        if (dut.busy) begin
+            pf[0] <= pf[0] + int'(dut.b_v && dut.b_rdy); pf[1] <= pf[1] + int'(dut.b_v && dut.b_tex && !dut.u_early.x_v);
+            pf[2] <= pf[2] + int'(dut.in_v && !dut.in_rdy); pf[3] <= pf[3] + int'(!dut.b_v);
+            pf[4] <= pf[4] + int'(dut.tq_v && dut.tq_rdy); pf[5] <= pf[5] + int'(dut.tq_v && !dut.tq_rdy);
+            pf[6] <= pf[6] + int'(dut.state == dut.S_LDEC); pf[7] <= pf[7] + int'(dut.q_stall); pf[8] <= pf[8] + int'(tm_rd && !tm_busy);
+        end
     end
 
+    int pf [9] = '{default: 0};             // +prof: what the clocks went to
     initial begin
         int fd, n, w, h, stride, recs, px; logic [31:0] fb;
-        void'($value$plusargs("busy=%d", BUSY)); void'($value$plusargs("seed=%d", seed)); void'($urandom(seed));
+        void'($value$plusargs("busy=%d", BUSY)); void'($value$plusargs("lat=%d", LAT)); void'($value$plusargs("seed=%d", seed)); void'($urandom(seed));
         fd = $fopen("info.txt", "r"); void'($fscanf(fd, "%h %h %d %d %d %d %d", desc_addr, fb, w, h, stride, recs, px)); $fclose(fd);
         for (int i = 0; i < 1 << MW; i++) begin mem[i] = 0; img[i] = '1; end
         for (int i = 0; i < 1 << 19; i++) want[i] = '1;
@@ -70,6 +77,9 @@ module tb_es2_tile;
         end
         fd = $fopen("got.hex", "w"); for (int i = 0; i < stride * h / 8; i++) $fdisplay(fd, "%h", mem[(fb >> 3) + i]); $fclose(fd);
         $display("%0dx%0d: %0d records, %0d of %0d pixels, %0d clocks, %0d wrong", w, h, recs, stat_pixels, px, stat_cycles, bad);
+        if ($test$plusargs("prof"))
+            $display("rows in %0d, waiting for early texels %0d, core refuses %0d, none %0d; requests %0d, refused %0d; S_LDEC %0d, walker stalled %0d, texture lines %0d",
+                     pf[0], pf[1], pf[2], pf[3], pf[4], pf[5], pf[6], pf[7], pf[8]);
         if (bad != 0) $fatal; $finish;
     end
 endmodule

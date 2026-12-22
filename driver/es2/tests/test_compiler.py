@@ -3,11 +3,12 @@
 """The ES2 driver's shader compiler (mf_compile.c, through mf_compile_test) against the model: each compiled fragment
 program runs on the ES2 profile's Python model and its TGSI on a floating-point interpreter, and the two must agree.
 
-    test_compiler.py RUN [FILE...] [--random=N] [--folds=N] [--dot] [--ones]
+    test_compiler.py RUN [FILE...] [--random=N] [--folds=N] [--dot] [--ones] [--early]
 
 RUN starts mf_compile_test, for example build/host/mf_compile_test. FILE holds TGSI dumps, each from a line "FRAG" to
 "END"; --random=N adds N generated programs, --folds=N others with a * (1 - b), a colour in two parts and pixels
-discarded by comparisons. --dot lets the compiler use the dot product (a core of level 3). --ones makes some of each
+discarded by comparisons. --dot lets the compiler use the dot product (a core of level 3). --early lets it have texels
+fetched before the program (level 7). --ones makes some of each
 program's varyings 1 and tells the compiler (mf_key.ones). Ends with status 1 when a program computes a wrong pixel."""
 
 import collections, os, random, re, shlex, subprocess, sys
@@ -33,13 +34,29 @@ class P:
     pass
 
 
+def own_inputs(t, R):
+    """Some of a generated program's texture reads at inputs of their own, up to three"""
+    inputs = [int(x) for x in re.findall(r"DCL IN\[(\d+)\]", t)]
+    more = []
+
+    def one(m):
+        if len(more) == 3 or R.random() < 0.3:
+            return m[0]
+        more.append(max(inputs + [-1]) + 1 + len(more))
+        return f"{m[1]}IN[{more[-1]}].xyyy, SAMP["
+
+    t = re.sub(r"(\bTEX [^,]+, )[^,]+, SAMP\[", one, t)
+    dcl = "".join(f"DCL IN[{k}], GENERIC[{20 + k}], PERSPECTIVE\n" for k in more)
+    return re.sub(r"(?m)^(?=DCL IN)", dcl, t, count=1) if inputs else t
+
+
 def main():
     run = shlex.split(sys.argv[1])
     R = K.R = random.Random(1)
     T = {}
     tot = collections.Counter()
     for a in sys.argv[2:]:
-        if a in ("--dot", "--ones"):
+        if a in ("--dot", "--ones", "--early"):
             continue
         if a.startswith("--random="):
             T.update({f"random {k}": K.rand_shader(R) for k in range(int(a[9:]))})
@@ -47,11 +64,14 @@ def main():
             T.update({f"folds random {k}": K.rand_shader(R, True) for k in range(int(a[8:]))})
         else:
             T.update({f"{n or a} {k}": t for k, (n, t) in enumerate(K.dumps(a))})
+    if "--early" in sys.argv:
+        T = {n: own_inputs(t, R) if "random" in n and "DCL IN" in t else t for n, t in T.items()}
     ones = [random.Random(k).randrange(1, 8) if "--ones" in sys.argv else 0 for k in range(len(T))]
     # immediates are declared in front of CONST etc. in the generated text: order does not matter to Mesa
     o = subprocess.run(
         run,
         input="DOT 1\n" * ("--dot" in sys.argv)
+        + "EARLY 1\n" * ("--early" in sys.argv)
         + "".join(f"ONES {o}\nFRAG\n{declare(t).rstrip()}\n" for o, t in zip(ones, T.values())),
         capture_output=True,
         text=True,
@@ -74,7 +94,9 @@ def main():
         }
         at = f.index("from")
         order = sorted(range(p.sh.inputs), key=lambda k: (cls[k], k))
-        p.inputs = {order[-1] if x == "F" else order[int(x)]: r for r, x in enumerate(f[at + 1 :])}
+        p.inputs = {order[-1] if x == "F" else order[int(x)]: r for r, x in enumerate(f[at + 1 :]) if x[0] != "E"}
+        p.early = [(int(x[1:]) & 7, int(x[1:]) >> 3) for x in f[at + 1 :] if x[0] == "E"]
+        tot["texels before the program"] += len(p.early)
         tot["inputs left out"] += p.sh.inputs - len(p.inputs)
         s = f[8 + n : at]
         p.consts = [

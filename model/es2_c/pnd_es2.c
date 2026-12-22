@@ -1099,6 +1099,18 @@ static void draw_tile(struct pnd_es2 *g, const struct rec *r, int tx, int ty)
             g->stats.quads++;
             for (int i = 0; i < 4; i++)
                 inputs(r, qx + (i & 1), qy + (i >> 1), s->r[WINDOW], flags, reg[i]);
+            for (int k = 0; k < 2; k++) { /* texels in place of a varying (SPEC_ES2 3.4) */
+                const uint32_t e = s->r[VARYING_SIZE] >> (16 + 8 * k) & 255, v = e & 7;
+                f24 res[4][4];
+                if (!(e >> 6 & 1) || (int)v >= r->nvar)
+                    continue;
+                for (int i = 0; i < 4; i++)
+                    for (int c = 0; c < 4; c++)
+                        res[i][c] = c < 3 ? reg[i][v][c] : 0;
+                sample_quad(g, &s->tex[e >> 3 & 7], res, false);
+                for (int i = 0; i < 4; i++)
+                    memcpy(reg[i][v], res[i], sizeof res[i]);
+            }
             int alive = quad(g, p, s, reg, cov, color);
             g->stats.killed += __builtin_popcount(cov & ~alive);
             g->stats.pixels += __builtin_popcount(alive);

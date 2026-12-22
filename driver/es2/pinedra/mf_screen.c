@@ -922,6 +922,8 @@ mf_create_screen(struct sw_winsys *w)
          4; /* GL_MIN and GL_MAX blending: equation 3, from level 4 on */
    s->dot = debug_get_bool_option("PND_ES2_DOT", true) &&
             (!s->hw || i.level >= 3); /* use the core's dot product */
+   s->early = debug_get_bool_option("PND_ES2_EARLY", true) &&
+              (!s->hw || i.level >= 7); /* texels before the program */
    s->parts = debug_get_num_option(
       "PND_ES2_PARTS",
       !s->hw || i.level >= 3

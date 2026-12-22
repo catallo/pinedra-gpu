@@ -64,6 +64,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/varying_div.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/plane_prep.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/plane_eval.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/quad_inputs.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/early_tex.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/sh_banks.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/tex_request.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/texel_coord.sv

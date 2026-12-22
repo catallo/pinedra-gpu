@@ -629,6 +629,7 @@ variant(struct mf_context *c)
    struct mf_key key;
    memset(&key, 0, sizeof key);
    key.dot = c->screen->dot;
+   key.early = c->screen->early;
    /* triangles that one side of is culled are all of the other; points and
       lines are always front */
    if (c->fs->face && u_reduced_prim(c->mode) == PIPE_PRIM_TRIANGLES &&
@@ -970,7 +971,7 @@ state(struct mf_context *c, unsigned bytes)
           v->p.coord << 22 | v->p.face << 23 |
           (MAX2(v->p.regs, v->p.varyings + v->p.coord + v->p.face) <= 8) << 24);
    reg(c, SHADER_UNI, c->uni_addr);
-   reg(c, VARYING_SIZE, vs);
+   reg(c, VARYING_SIZE, vs | (skip ? 0 : v->p.early) << 16);
    reg(c, SCISSOR_MIN, x0 | y0 << 16);
    reg(c, SCISSOR_MAX, x1 | y1 << 16);
    if (c->lines)

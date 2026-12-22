@@ -3,7 +3,7 @@
 import struct
 from dataclasses import replace
 
-from . import core
+from . import conv, core
 from .commands import (
     OP_NOP,
     OP_SET_REG,
@@ -285,6 +285,11 @@ class Gpu:
             self.stats["quads"] += 1
             regs = [(varyings(rec, *p, sh["coord"], sh["face"], state.regs[WINDOW]) + [[0] * 4] * 16)[:16] for p in pix]
             regs = [[list(v) for v in r] for r in regs]
+            for var, unit in state.early():
+                if var < len(rec.var):
+                    texels = texture(unit, [regs[p][var][:3] + [0] for p in range(4)], False)
+                    for p in range(4):
+                        regs[p][var] = [conv.u8_to_f24(x) for x in texels[p]]
             alive, color, steps = core.quad(prog, 0, uni, 0, regs, cov, texture, full=True)
             self.stats["instructions"] += steps
             for i, (px, py) in enumerate(pix):

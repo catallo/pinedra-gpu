@@ -177,7 +177,10 @@ def random_draws(r, s, w, h, shaders, textures, count):
         sizes = [r.randrange(1, 5) for _ in range(r.randrange(low, 9) if r.random() < 0.3 else min(8, low))]
         half = max(sh.regs, len(sizes) + coord + face) <= 8 and r.random() < 0.7
         s.cw.set_reg(S.SHADER_SIZE, sh.size | coord * COORD | face * FACE | half * HALF)
-        s.draw(vertices(r, w, h, r.choice([1, 2, 6]), sizes), sizes)
+        early = []
+        if sizes and r.random() < 0.5:
+            early = [(v, r.randrange(8)) for v in r.sample(range(len(sizes)), min(len(sizes), r.choice([1, 1, 2])))]
+        s.draw(vertices(r, w, h, r.choice([1, 2, 6]), sizes), sizes, early=early)
 
 
 def random_frame(seed):
@@ -288,6 +291,26 @@ def textures():
     return s
 
 
+def early(on):
+    """Two planes with a texture times a colour, as glmark2's texture scene: the texel by TEX, or before the program"""
+    s = Scene(320, 240)
+    s.gpu = Capture(s.mem)
+    s.cw.set_reg(S.DEPTH, 0x1F)
+    s.clear((20, 24, 40, 255))
+    r = random.Random(3)
+    s.texture(0, 256, 256, [tuple(r.randrange(256) for _ in range(4)) for _ in range(65536)], 0, min_filter=5)
+    prog = [ins(core.END, op=7, a=src(0), b=src(1), sat=True)]
+    if not on:
+        prog = [ins(core.TEX, op=2, dst=1, a=src(1), b=src(1), samp=0)] + prog
+    s.shader(prog, flags=HALF)
+    for k in range(2):
+        pts = [(4, 4 + 118 * k, 0.5, 1.0), (4, 116 + 118 * k, 0.5, 1.0), (312, 116 + 118 * k, 0.5, 1.0), (312, 4 + 118 * k, 0.5, 1.0)]
+        v = [(*p, (0.9, 0.8, 0.7, 1.0), uv) for p, uv in zip(pts, [(0, 0), (0, 1), (2, 1), (2, 0)])]
+        s.draw(v, (4, 2), [0, 1, 2, 0, 2, 3], early=[(1, 0)] if on else [])
+    s.end(DISCARD)
+    return s
+
+
 def plain(on, load=False, sigs=False, z=False):
     """600 x 450 cleared; with the clear map (`on`), its colour in memory where most bits are set. Small triangles in some
     tiles, a clear of another colour over a block of whole tiles, so tiles kept, written plain and drawn alternate.
@@ -334,6 +357,8 @@ if __name__ == "__main__":
         s = plain(a != "plain0", "load" in a, "sig" in a, a.endswith("z"))
     elif sys.argv[1] in ("picture", "textures"):
         s = picture() if sys.argv[1] == "picture" else textures()
+    elif sys.argv[1].startswith("early"):
+        s = early(sys.argv[1] == "early")
     else:
         s = random_frame(int(sys.argv[1]))
     before, after, g = s.gpu.before, s.mem.data, s.gpu
