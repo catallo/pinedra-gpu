@@ -8,5 +8,5 @@ struct pipe_screen *mf_create_screen(struct sw_winsys *);
 /* for SDL's "pinedra" drivers, by name (dri.sym): the vertical sync's
    interval, and the core's going (mf_screen.c) */
 void pnd_es2_swap_interval(int interval);
-int pnd_gl_core_gone(void);
+int pnd_es2_core_gone(void);
 #endif

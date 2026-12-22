@@ -742,11 +742,13 @@ pnd_es2_swap_interval(int asked)
    if (the_screen)
       the_screen->interval = interval(asked);
 }
-/* The GL core's driver's word that the core is gone and the program was asked
-   to end, under its name: SDL's audio driver looks for it (SDL_mraudio.c) and
-   then stops writing into the ring that the next core plays */
+/* Whether the core is gone and the program was asked to end, as the GL core's
+   driver says with pnd_gl_core_gone: SDL's audio driver asks (SDL_mraudio.c)
+   and then stops writing into the ring that the next core plays. A name of its
+   own: a program can have libGL.so.1 loaded as well, which never opened the
+   device on this core and so never says so */
 PUBLIC int
-pnd_gl_core_gone(void)
+pnd_es2_core_gone(void)
 {
    return mf_hw_gone();
 }
