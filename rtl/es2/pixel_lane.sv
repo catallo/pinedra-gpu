@@ -140,6 +140,9 @@ module pixel_lane #(
         return t < 19'sd128 ? 8'd0 : q[18:8] > 11'd255 ? 8'd255 : q[15:8];
     endfunction
 
+    typedef struct packed { logic [BW+8:0] addr; logic [31:0] color; logic [23:0] z; logic front; logic [1:0] slot; } op_t;
+    op_t        head;                        // the queue's first
+
     // ---- banks ----
     logic [BW+8:0] wr_addr;
     logic [9:0]  wr_gen;
@@ -176,9 +179,7 @@ module pixel_lane #(
     assign wb_v = wr_en && wr_px; assign wb_buf = wr_addr[BW+8:9];
 
     // ---- queue ----
-    typedef struct packed { logic [BW+8:0] addr; logic [31:0] color; logic [23:0] z; logic front; logic [1:0] slot; } op_t;
     (* ramstyle = "logic" *) op_t qw [3];
-    op_t        head;
     logic [1:0] qn;
     logic       head_v, hazard;
     logic       v1, v1b, v2a, v2b, v3, v4, v5, v6;
