@@ -29,7 +29,8 @@ MESA_URL=https://archive.mesa3d.org/older-versions/21.x/$MESA.tar.xz
 
 sha256() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 if [ ! -f "$W/$MESA.tar.xz" ]; then
-    curl -sSfL -o "$W/$MESA.tar.xz.part" "$MESA_URL"
+    # the server does not always answer: a try gives up after 30 s, and there are up to 6
+    curl -sSfL --connect-timeout 30 --retry 5 --retry-delay 10 --retry-all-errors -o "$W/$MESA.tar.xz.part" "$MESA_URL"
     mv "$W/$MESA.tar.xz.part" "$W/$MESA.tar.xz"
 fi
 if [ "$(sha256 "$W/$MESA.tar.xz")" != $MESA_SHA256 ]; then
