@@ -504,7 +504,7 @@ static void stats_tick(void)
         }
     }
     double t = dev_now_us(), w = dev_wait_us, c = cpu_us(), cp = dev_copy_cpu_us(dev), sc = dev_screen_us;
-    char vs[384] = "", dt[64] = "";
+    char vs[1024] = "", dt[64] = "";
     if (pnd_threaded)
         snprintf(dt, sizeof dt, ", the driver thread's %.2f", (thread_cpu_us - driver_mark) / stats_every / 1e3);
     if (g->swap_interval)
@@ -520,6 +520,7 @@ static void stats_tick(void)
     tex_memory(&tcpu, &tcore, &tn);
     snprintf(vs + strlen(vs), sizeof vs - strlen(vs), "; %u textures, %.1f MB on the CPU, %.1f MB in the core's memory",
              tn, tcpu / 1048576.0, tcore / 1048576.0);
+    tex_heap_line(vs + strlen(vs), sizeof vs - strlen(vs));
     if (g->zl_n > 1)
         snprintf(vs + strlen(vs), sizeof vs - strlen(vs), "; %d depth layers", g->zl_n);
     const pnd_gl_stats *qs = pnd_gl_get_stats();
@@ -838,7 +839,7 @@ void pnd_gl_close(void)
     pnd_say_flush();                    /* the lines said at the swaps before the close's own */
     const char *st = getenv("PND_STATS");
     uint32_t n = pnd_gl_get_stats()->frame;
-    if (st && st[0] == '1' && n) {
+    if (st && atoi(st) > 0 && n) {      /* PND_STATS=1 or =N: the summary at the end (before, only values starting with 1) */
         uint32_t frames, cycles;
         dev_status(dev, &frames, &cycles);
         double wall = dev_now_us() - t_open, wait = dev_wait_us - wait_open, copy = dev_copy_cpu_us(dev);

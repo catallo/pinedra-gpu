@@ -61,7 +61,7 @@ otherwise leave them unset. `12-opengl-es2.md` says which of them the ES2 core's
 | Variable | What |
 |---|---|
 | `PND_HUD=1` / `2` / `3` | The driver's overlay: 1 FPS, frame time, CPU and GPU time with a graph, 2 notices of what the start runs with, 3 both. Alt + Print Screen turns the statistics on and off while the program runs (`pnd_gl_hud`) |
-| `PND_STATS=1` | At the end: where the frames' time went, draws, uploads, unsupported calls. `PND_STATS=N`: the same every N frames |
+| `PND_STATS=1` | At the end: where the frames' time went, draws, uploads, unsupported calls. `PND_STATS=N`: the same every N frames, with the texture heap (free memory, the largest free block, the blocks waiting for frames in flight, the uploads and the waits for room since the last line), and at the end too |
 | `PND_LOG_THREAD=0` | The driver's lines during play (`PND_STATS=N`'s, what it says about the screen in the first frames) written at once in the thread that says them, as before 0.5.79. Without it a thread of their own writes them, so a stderr on the SD card holds no frame (`07-debugging.md`, Logs) |
 | `PND_TEXDUMP=PREFIX` | With `PND_STATS=N`: every texture with its size and memory, written to `PREFIX.N` at each statistics line, for finding textures that pile up (0.5.69) |
 | `PND_FRAMELOG=FILE` | A CSV line a frame: wall time, wait for the core, CPU times |
