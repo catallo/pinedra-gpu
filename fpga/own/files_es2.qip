@@ -43,7 +43,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/core/input_bridge.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/core/cmd_proc.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/core/vtx_fetch.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/core/binner.sv
-set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/core/rec_fetch.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/tile_fetch.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/core/sync_fifo.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/core/delay_ram.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/quad_walk.sv

@@ -54,6 +54,19 @@ module tb_es2_top;
         pf[0] <= pf[0] + int'(dut.u_render.busy); pf[1] <= pf[1] + int'(dut.u_setup.fp_busy); pf[2] <= pf[2] + int'(!dut.u_setup.idle);
         pf[3] <= pf[3] + int'(dut.u_render.busy && !dut.u_setup.idle);
     end
+    // ... and what the renderer does in the last frame
+    int rn [64] = '{default: 0}, rq [16] = '{default: 0}, last = 0;
+    `define RN dut.u_render
+    always @(posedge clk) if (frame && last > 1 && high[25'((CTRL + 32'h1000) >> 3)] == 64'(last - 1)) begin
+        rn[6'(`RN.state)] <= rn[6'(`RN.state)] + 1;
+        rq[0] <= rq[0] + int'(6'(`RN.state) == 6'd13 && !`RN.zb_seen); rq[1] <= rq[1] + int'(6'(`RN.state) == 6'd13 && `RN.zb_seen && !`RN.w_ready);
+        rq[2] <= rq[2] + int'(!`RN.u_in.ctx_free); rq[3] <= rq[3] + int'(!`RN.w_idle); rq[4] <= rq[4] + int'(`RN.q_stall);
+        rq[5] <= rq[5] + int'(`RN.u_in.q_wr); rq[6] <= rq[6] + int'(`RN.u_core.used[5]); rq[7] <= rq[7] + int'(`RN.sh_v);
+        rq[8] <= rq[8] + int'(`RN.in_v && !`RN.in_rdy); rq[9] <= rq[9] + int'(`RN.rs_run); rq[10] <= rq[10] + int'(`RN.wo_we && !`RN.wo_busy);
+        rq[11] <= rq[11] + int'(`RN.u_in.wv && !`RN.room); rq[12] <= rq[12] + int'(`RN.b_v && `RN.b_tex && !`RN.u_early.x_v);
+        rq[13] <= rq[13] + int'(`RN.rec_load); rq[14] <= rq[14] + int'(6'(`RN.state) == 6'd4 && !`RN.rf_cv);
+        rq[15] <= rq[15] + int'(6'(`RN.state) == 6'd5 && `RN.rf_dpop && !`RN.rf_dv);
+    end
     function automatic logic [24:0] idx(input logic [31:0] a);
         return a[27:3];
     endfunction
@@ -64,7 +77,7 @@ module tb_es2_top;
     initial begin
         int fd, n, words, frames;
         void'($value$plusargs("busy=%d", BUSY)); void'($value$plusargs("seed=%d", seed)); void'($urandom(seed));
-        fd = $fopen("info.txt", "r"); void'($fscanf(fd, "%d %d", words, frames)); $fclose(fd);
+        fd = $fopen("info.txt", "r"); void'($fscanf(fd, "%d %d", words, frames)); $fclose(fd); last = frames;
         for (int i = 0; i < 1 << 25; i++) high[i] = 0;
         for (int i = 0; i < 1 << MW; i++) begin low[i] = 0; img[i] = '1; end
         if (frame) begin                        // address, bytes, data, as often as needed
@@ -100,6 +113,11 @@ module tb_es2_top;
             for (int i = 0; i < 64; i++) if (cs[i] > n / 100) $display("command processor state %0d: %0d", i, cs[i]);
             for (int i = 0; i < 32; i++) if (bs[i] > n / 100) $display("binner state %0d: %0d", i, bs[i]);
             $display("busy: renderer %0d, setup's planes %0d, setup %0d, both %0d", pf[0], pf[1], pf[2], pf[3]);
+        end
+        if (frame) begin
+            for (int i = 0; i < 64; i++) if (rn[i] > 1000) $display("renderer state %0d: %0d", i, rn[i]);
+            $display("triangles %0d, quads %0d, rows out %0d; REC_LOAD waits for planes %0d, the walker %0d; no context %0d; walker busy %0d, stalled %0d; core full %0d, refuses %0d; lanes full %0d; waits for early texels %0d; resolve %0d; words written %0d; no command %0d, no record %0d",
+                rq[13], rq[5], rq[7], rq[0], rq[1], rq[2], rq[3], rq[4], rq[6], rq[8], rq[11], rq[12], rq[9], rq[10], rq[14], rq[15]);
         end
         if (bad != 0) $fatal; $finish;
     end

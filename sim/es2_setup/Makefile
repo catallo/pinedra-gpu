@@ -1,7 +1,7 @@
 VERILATOR ?= verilator
 R    = ../../rtl
 RTL  = $(R)/core/sync_fifo.sv $(R)/core/vtx_fetch.sv $(R)/setup/f32_mul.sv $(R)/setup/f32_add.sv $(R)/setup/setup_int.sv \
-       $(R)/es2/setup_prog.sv $(R)/es2/setup_unit.sv $(R)/core/binner.sv $(R)/core/rec_fetch.sv
+       $(R)/es2/setup_prog.sv $(R)/es2/setup_unit.sv $(R)/core/binner.sv $(R)/es2/tile_fetch.sv
 TB   = tb_es2_setup.sv
 SEEDS ?= 1 2 3 4 5 6 7 8
 FLAGS = --binary --timing -O3 -Wall -Wno-fatal -Wno-DECLFILENAME -Wno-BLKSEQ -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-WIDTHTRUNC \

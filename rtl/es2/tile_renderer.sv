@@ -486,8 +486,7 @@ module tile_renderer #(
     localparam logic [4:0] SN = 5'd19;       // groups of a snapshot: registers to group 9, texture units 2 to 7 from 10
     logic [4:0]  sn_g;
     logic [191:0] sf_d;
-    // four reads out: small triangles take a record in fewer clocks than the memory needs to answer
-    rec_fetch #(.RO(4), .SNAP_GROUPS(19), .SNAP_BYTES(512), .COMPS(32)) u_rf (.clk(clk), .rst(rst), .start(rf_start), .table_base(table_base), .tiles_x(tiles_x),
+    tile_fetch u_rf (.clk(clk), .rst(rst), .start(rf_start), .table_base(table_base), .tiles_x(tiles_x),
         .tiles_y(tiles_y), .state_base(state_base), .m_rd(rf_rd), .m_addr(rf_addr), .m_bcnt(rf_bcnt), .m_busy(rf_busy),
         .m_dout(ddr_dout), .m_dout_ready(rf_dout_ready), .c_v(rf_cv), .c_pop(rf_cpop), .c_kind(rf_kind), .c_tx(rf_tx),
         .c_ty(rf_ty), .c_lines(rf_lines), .d_v(rf_dv), .d_pop(rf_dpop), .d_out(rf_d), .s_v(sf_v), .s_pop(sf_pop),

@@ -58,7 +58,7 @@ module tb_es2_setup;
     // ---- the record reader, against the list
     logic start = 0, c_v, c_pop, d_v, d_pop, s_v, s_pop = 0; logic [1:0] c_kind; logic [6:0] c_tx, c_ty; logic [3:0] c_lines;
     logic [191:0] d_out, s_out; int at = 0, left = 0, sg = 0, seen = 0; logic ended = 0, pace = 0;
-    rec_fetch #(.SNAP_GROUPS(10), .COMPS(32)) u_r (.clk, .rst, .start, .table_base, .tiles_x(16'((width + 31) / 32)),
+    tile_fetch #(.SNAP_GROUPS(10), .SNAP_BYTES(256)) u_r (.clk, .rst, .start, .table_base, .tiles_x(16'((width + 31) / 32)),
         .tiles_y(16'((height + 31) / 32)), .state_base(32'h3100_0000), .m_rd(r_rd), .m_addr(r_addr), .m_bcnt(r_bcnt),
         .m_busy(busy), .m_dout(r_dout), .m_dout_ready(r_ready), .c_v, .c_pop, .c_kind, .c_tx, .c_ty, .c_lines,
         .d_v, .d_pop, .d_out, .s_v, .s_pop, .s_out);
@@ -138,8 +138,9 @@ module tb_es2_setup;
         fe_req = 1; while (!fe_done) begin @(posedge clk); #1; end fe_req = 0; @(posedge clk); #1;
         start = 1; @(posedge clk); #1; start = 0;
         for (int i = 0; i < 20000000 && !ended; i++) @(posedge clk);
+        for (int i = 0; i < 20000 && states.size() != 0; i++) @(posedge clk);       // the bench takes them slowly
         repeat (500) @(posedge clk);
-        if (!ended || states.size() != 0) begin $display("the reader did not end: word %0d", at); bad++; end
+        if (!ended || states.size() != 0) begin $display("the reader did not end (%b): word %0d, %0d snapshots missing", ended, at, states.size()); bad++; end
         if (tris != ntri || disc != nculled || overflow) begin $display("%0d triangles, %0d discarded", tris, disc); bad++; end
         $display("setup: %0d draws, %0d triangles, %0d culled, %0d clocks, %0d words of records read, %0d wrong", ndraws, ntri, nculled, t0, at, bad);
         if (bad != 0) $fatal; $finish;

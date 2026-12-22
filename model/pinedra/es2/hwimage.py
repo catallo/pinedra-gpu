@@ -58,7 +58,7 @@ def build_image(bins, fb, heap, desc, fence=0, fence_value=0, flags=0, cmap=(0, 
     for rec in order:
         if id(rec) not in where:
             w = record_words(rec, states[tuple(state_words(rec.state))])
-            n = 15 + 3 * (w[0] >> 57 & 63) if hasattr(rec, "er") else 8
+            n = 15 + 3 * (w[0] >> 57 & 63) if hasattr(rec, "er") else 4
             where[id(rec)] = put(w) | len(w) // 8 | (len(w) - n) // 2 << 4  # the padding is not read
     table = [0] * (tx * ty + 1 & -2)
     for (x, y), recs in bins.items():

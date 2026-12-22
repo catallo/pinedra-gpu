@@ -327,8 +327,9 @@ module binner #(
             end else if ((!VC || is_clear) && !(qf_count < 5'd15 && df_count <= (VC ? (RW+2)'(DD - 112) : (RW+2)'(16))))
                 st <= B_HDR3;            // wait for room for the whole record
             else begin
-                // list entry: address | lines; with COMPS a triangle's also how many pairs of words of the last line are padding
-                rec_addr <= line_byte(rline) | {26'd0, VC && !is_clear ? pad[2:1] : 2'd0, lines};
+                // list entry: address | lines; with COMPS also how many pairs of words of the last line are not to be read: a triangle's
+                // padding, and half of a clear's line
+                rec_addr <= line_byte(rline) | {26'd0, !VC ? 2'd0 : is_clear ? 2'd2 : pad[2:1], lines};
                 qf_wr <= 1'b1; qf_din <= {VC && !is_clear ? 8'(nwords) : 8'({lines, 3'd0}), line_word(rline, 3'd0)};
                 rtop <= rline;
                 room <= room - 22'(lines);
