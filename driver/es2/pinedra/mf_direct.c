@@ -348,13 +348,13 @@ four(struct mf_context *c, unsigned v, bool lean, const struct kinds *g,
       for (unsigned l = 0; l < 4; l++) {
          const unsigned k = MIN2(v + 8 + l, b->n - 1);
          __builtin_prefetch(
-            a->p + (size_t)(b->listed ? b->list[k] : b->first + k) * a->stride);
+            a->p + (size_t)(b->listed ? b->use[k] : b->first + k) * a->stride);
       }
    }
 #pragma GCC unroll 4
    for (unsigned l = 0; l < 4; l++) {
       const unsigned k = MIN2(v + l, b->n - 1);
-      e[l] = b->listed ? b->list[k] : b->first + k;
+      e[l] = b->listed ? b->use[k] : b->first + k;
    }
    const float32x4_t zero = vdupq_n_f32(0);
 #define AT(l) ((const float *)(a->p + (size_t)e[l] * a->stride))
@@ -667,7 +667,7 @@ same_bytes(const uint8_t *a, const uint8_t *b, size_t n)
    return !memcmp(a, b, n);
 }
 
-/* the draw's vertices each once into b->elts and b->list: their number, or 0
+/* the draw's vertices each once, in b->from and b->use: their number, or 0
    (the draw as it is). An entry a draw: its table, kept while every attribute
    is as it was, by its buffer's generation or, without one, by a copy of its
    bytes. A draw whose vertices changed twice since its first table (a buffer
@@ -721,8 +721,9 @@ dedup(struct mf_context *c, const uint32_t *gen, unsigned first, unsigned count)
       if (!b->elts || !b->list)
          return 0;
       if (same) {
-         memcpy(b->elts, d->elts, count * 2);
-         memcpy(b->list, d->list, d->n * 4);
+         /* where they are: the entry stays until another draw looks */
+         b->from = d->elts;
+         b->use = d->list;
          b->deduped++;
          b->flat = d->flat;
          return d->n;
@@ -779,6 +780,8 @@ dedup(struct mf_context *c, const uint32_t *gen, unsigned first, unsigned count)
    } else { /* no memory: this draw's table only */
       dedup_drop(d);
    }
+   b->from = b->elts;
+   b->use = b->list;
    b->deduped++;
    return n;
 }
@@ -936,6 +939,7 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
             b->elts[k] = m;
          }
          b->from = b->elts;
+         b->use = b->list;
          b->from_size = 2;
          b->base = 0;
       } else {
@@ -954,7 +958,6 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
       if (u) {
          n = u;
          listed = true;
-         b->from = b->elts;
          b->from_size = 2;
          b->base = 0;
       } else {

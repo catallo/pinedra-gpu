@@ -265,6 +265,7 @@ struct mf_batch {
    unsigned n, tris, nout, pos, step, mode, from_size, base;
    uint8_t written[PIPE_MAX_SHADER_OUTPUTS]; /* mf_vs_written(), each output */
    const void *from;
+   const uint32_t *use; /* listed: the buffers' vertices, in the shader's order */
    bool clipped;
    int edge[4]; /* the viewport's pixels: from x, y, up to x, y without those */
    bool late, listed;
