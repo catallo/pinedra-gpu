@@ -252,7 +252,7 @@ module tile_renderer #(
     logic        prog_we, uni_we, cfg_we;    // a program or uniforms on their way into the core
     logic [9:0]  ld_a;
     logic [63:0] ld_lo;                      // the first of an instruction's or a uniform slot's two words
-    logic [72:0] prog_d;
+    logic [73:0] prog_d;
     logic [95:0] uni_d;
     logic [1:0]  is_px, in_slot, m_cov, sh_alive;
     logic [BW+1:0] is_slot, m_slot;
@@ -293,7 +293,7 @@ module tile_renderer #(
         .tr_v(tr_v), .tr_rgba(tr_rgba));
     sh_core u_core (
         .clk(clk), .rst(rst), .prog_we(prog_we), .prog_a(ld_a), .prog_d(prog_d), .uni_we(uni_we), .uni_a(ld_a[7:0]), .uni_d(uni_d),
-        .cfg_we(cfg_we), .cfg_slot(cur_slot), .cfg_pc({pb_bank, 8'd0}), .cfg_u({ub_bank, 6'd0}), .cfg_half(regs2[1][24]),
+        .cfg_we(cfg_we), .cfg_slot(cur_slot), .cfg_pc({pb_bank, 8'd0}), .cfg_u({ub_bank, 6'd0}), .cfg_half(regs2[1][24]), .cfg_nar(regs2[1][25]),
         .in_v(in_v), .in_rdy(in_rdy), .in_row(in_row), .in_reg(in_reg), .in_d(in_d), .in_last(in_last), .in_cov(in_cov), .in_slot(in_slot),
         .tq_v(cq_v), .tq_rdy(cq_rdy), .tq_row(cq_row), .tq_slot(cq_slot), .tq_samp(cq_samp), .tq_bias(cq_bias), .tq_c(cq_c),
         .tr_v(cr_v), .tr_rgba(tr_rgba),
@@ -963,7 +963,7 @@ module tile_renderer #(
         S_PROG_RD: begin
             if (rx_beat) begin
                 ld_lo <= sq_dout;
-                prog_d <= {sq_dout[8:0], ld_lo}; uni_d <= {sq_dout[55:32], sq_dout[23:0], ld_lo[55:32], ld_lo[23:0]};
+                prog_d <= {sq_dout[9:0], ld_lo}; uni_d <= {sq_dout[55:32], sq_dout[23:0], ld_lo[55:32], ld_lo[23:0]};
                 prog_we <= rx_k[0] && !ld_uni; uni_we <= rx_k[0] && ld_uni;
             end
             if (!rx_busy) state <= S_PROG;

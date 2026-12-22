@@ -235,7 +235,18 @@ static f24 dot3(const f24 a[3], const f24 b[3])
     return q <= 0 ? 0 : q > 127 ? sign << 23 | F24_MAX : sign << 23 | (uint32_t)q << 16 | (r & 0xFFFF);
 }
 
-static f24 mad(f24 a, f24 b, f24 c)
+static f24 rounded(uint32_t sign, int e, uint32_t n)
+{
+    uint32_t m = (n >> 8) + (n >> 7 & 1);
+    if (m >> 17) {
+        e++;
+        m >>= 1;
+    }
+    return e <= 0 ? 0 : e > 127 ? sign << 23 | F24_MAX : sign << 23 | (uint32_t)e << 16 | (m & 0xFFFF);
+}
+
+/* a * b + c: its size in 25 bits, 0 if it is 0; its sign, and its exponent with 64 more than the bias */
+static uint32_t aligned(f24 a, f24 b, f24 c, uint32_t *sign, int *e)
 {
     int ea = ex(a), eb = ex(b), ec = ex(c);
     bool pz = !ea || !eb, cz = !ec;
@@ -248,18 +259,40 @@ static f24 mad(f24 a, f24 b, f24 c)
     bool big = pz ? false : cz ? true : pe > ce || (pe == ce && pm >= cm);
     uint32_t bs = big ? ps : cs, bm = big ? pm : cm, ss = big ? cs : ps, sm = big ? cm : pm;
     int be = big ? pe : ce, se = big ? ce : pe;
-    uint32_t small = pz || cz || be - se > 23 ? 0 : (sm << 4) >> (be - se),
-             t = bs != ss ? (bm << 4) - small : (bm << 4) + small;
+    uint32_t small = pz || cz || be - se > 23 ? 0 : (sm << 4) >> (be - se);
+    *sign = bs;
+    *e = be;
+    return bs != ss ? (bm << 4) - small : (bm << 4) + small;
+}
+
+static f24 mad(f24 a, f24 b, f24 c)
+{
+    uint32_t s = 0, t;
+    int e = 0;
+    t = aligned(a, b, c, &s, &e);
     if (!t)
         return 0;
-    int lz = 25 - bits(t);
-    uint32_t n = t << lz, m = (n >> 8) + (n >> 7 & 1);
-    int e = be + 1 - lz - 64;
-    if (m >> 17) {
-        e++;
-        m >>= 1;
-    }
-    return e <= 0 ? 0 : e > 127 ? bs << 23 | F24_MAX : bs << 23 | (uint32_t)e << 16 | (m & 0xFFFF);
+    const int lz = 25 - bits(t);
+    return rounded(s, e + 1 - lz - 64, t << lz);
+}
+
+/* a * b + c less its floor. See f24.py */
+static f24 frac(f24 a, f24 b, f24 c)
+{
+    uint32_t s = 0, t;
+    int e = 0;
+    t = aligned(a, b, c, &s, &e);
+    const int n = 150 - e;
+    const uint32_t mask = n <= 0 ? 0 : n >= 25 ? 0x1FFFFFF : (1u << n) - 1;
+    t &= mask;
+    if (!t)
+        return 0;
+    if (s && n > 25)
+        return rounded(0, 62, (((uint64_t)1 << 50) - 1 - t) << imax(50 - n, 0) >> 25 & 0x1FFFFFF);
+    if (s)
+        t = ~t & mask;
+    const int lz = 25 - (t ? bits(t) : 0);
+    return rounded(0, e + 1 - lz - 64, ((t + s) << lz) - s);
 }
 
 static bool lt(f24 a, f24 b)
@@ -917,7 +950,7 @@ static int quad(struct pnd_es2 *g, const struct program *p, const struct state *
                 for (int c = 0; c < 4; c++)
                     o[1][c] = ONE;
             if (i->kind == K_SCL && !deriv) {
-                f24 r = i->op == 6 ? dot3(o[0], o[1]) : scalar(i->op, o[0][0]);
+                f24 r = i->op == 7 ? frac(o[0][0], o[1][0], o[2][0]) : i->op == 6 ? dot3(o[0], o[1]) : scalar(i->op, o[0][0]);
                 if (i->sat)
                     r = saturate(r);
                 for (int c = 0; c < 4; c++)

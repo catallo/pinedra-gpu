@@ -5,17 +5,19 @@
 // for the first kind, and for the second, where that is 0, its own: an OR of both, made at the issue (`at8`).
 //
 // A quad takes its context, gets its inputs written into registers, runs its program and leaves in the order it came.
-// It has one instruction in flight at a time: a plain one comes round again after 16 clocks, so eight ready quads
-// keep the ALU busy. A quad waiting for a texture does not hold up the others.
+// It has one instruction in flight at a time: a plain one comes round again after 16 clocks. An instruction takes the ALU
+// for two clocks, a row each, or for one if it is narrow (sh_alu.sv). The pick has to know which, before the instruction is
+// read: the one before says so (insn_t's `nn`), and of a program's first one, the slot. So 8 to 16 ready quads keep the ALU
+// busy. A quad waiting for a texture does not hold up the others.
 //
-//   pick  -> state -> program memory (2) -> decode -> issue row 0, row 1 -> ... LAT clocks ... -> result
+//   pick  -> state -> program memory (2) -> decode -> issue (row 0, row 1) -> ... LAT clocks ... -> result
 module sh_core import sh_pkg::*; #(parameter int PA = 10) (
     input  logic          clk, rst,
     // program, uniforms, and per state slot the program's first instruction and first uniform. A slot, its program and
     // uniforms may change when no quad of the slot is inside
     input  logic          prog_we,
     input  logic [PA-1:0] prog_a,
-    input  logic [72:0]   prog_d,
+    input  logic [73:0]   prog_d,
     input  logic          uni_we,
     input  logic [7:0]    uni_a,
     input  logic [95:0]   uni_d,
@@ -24,6 +26,7 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
     input  logic [PA-1:0] cfg_pc,
     input  logic [7:0]    cfg_u,
     input  logic          cfg_half,     // the program uses registers 0 to 7 only
+    input  logic          cfg_nar,      // its first instruction is narrow
     // a quad's inputs: one register of a pixel row a clock; `last` ends the quad and brings its coverage and slot
     input  logic          in_v,
     output logic          in_rdy,
@@ -57,18 +60,18 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
     wire        r = rs[1];
 
     // ---- contexts ----
-    logic [NQ-1:0] ready, first, done;
+    logic [NQ-1:0] ready, first, done, nar;     // nar: the next instruction is narrow
     logic [3:0]  run [NQ];              // pixels still in the loop
     logic [3:0]  alive [NQ];
     logic [1:0]  slot [NQ];
     logic [QB-1:0] tail, head; logic [QB:0] used; logic free;
-    logic [PA-1:0] s_start [4]; logic [7:0] s_u [4]; logic [3:0] s_half;
-    always_ff @(posedge clk) if (cfg_we) begin s_start[cfg_slot] <= cfg_pc; s_u[cfg_slot] <= cfg_u; s_half[cfg_slot] <= cfg_half; end
+    logic [PA-1:0] s_start [4]; logic [7:0] s_u [4]; logic [3:0] s_half, s_nar;
+    always_ff @(posedge clk) if (cfg_we) begin s_start[cfg_slot] <= cfg_pc; s_u[cfg_slot] <= cfg_u; s_half[cfg_slot] <= cfg_half; s_nar[cfg_slot] <= cfg_nar; end
     function automatic logic [3:0] at8(input logic [3:0] r, input logic [QB-1:0] q); return {r[3] | q[0], r[2:0]}; endfunction
     logic [NQ-1:0] wide, skip;          // takes the next context too; an odd one left out before such a quad
 
-    // ---- pick, on every second clock: the next ready quad after the last one picked ----
-    logic ph, p1_v; logic [QB-1:0] p1_q;
+    // ---- pick: the next ready quad after the last one picked. None after one whose instruction takes two clocks ----
+    logic hold, go, p1_v, p1_n; logic [QB-1:0] p1_q;
     logic [NQ-1:0] above, hi; logic [QB-1:0] pq; logic pv;
     function automatic logic [QB-1:0] low(input logic [NQ-1:0] x);
         low = '0; for (int i = NQ - 1; i >= 0; i--) if (x[i]) low = i[QB-1:0];
@@ -76,13 +79,14 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
     assign hi = ready & above;
     assign pq = |hi ? low(hi) : low(ready);
     assign pv = |ready;
+    assign go = pv && !hold;
 
     // ---- state: program counter, loop count, loop start. Read after the pick, written at the decode ----
     typedef struct packed { logic [PA-1:0] pc; logic [7:0] cnt; logic [PA-1:0] lpc; } st_t;
     (* ramstyle = "MLAB, no_rw_check" *) logic [2*PA+7:0] stm [NQ];
-    st_t s1, s2, s3, sn; logic v1, v2, v3; logic [QB-1:0] q1, q2, q3; logic [1:0] sl1, sl2, sl3;
-    (* ramstyle = "M10K, no_rw_check" *) logic [72:0] prog [1 << PA];
-    logic [72:0] pr2, pr3; insn_t d3;
+    st_t s1, s2, s3, sn; logic v1, v2, v3, n1, n2, n3; logic [QB-1:0] q1, q2, q3; logic [1:0] sl1, sl2, sl3;
+    (* ramstyle = "M10K, no_rw_check" *) logic [73:0] prog [1 << PA];
+    logic [73:0] pr2, pr3; insn_t d3;
     assign d3 = insn_t'(pr3);
     always_ff @(posedge clk) begin
         if (prog_we) prog[prog_a] <= prog_d;
@@ -100,35 +104,30 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
             default: ;
         endcase
     end
-    wire dec = v3 && ph;                // v3 lasts two clocks
+    wire dec = v3;
     always_ff @(posedge clk) if (dec) stm[q3] <= sn;
 
-    insn_t is; logic is_v, is_row; logic [QB-1:0] is_q; logic [1:0] is_s;
+    insn_t is; logic is_v, is_row, is_n; logic [QB-1:0] is_q; logic [1:0] is_s;
     always_ff @(posedge clk) begin
-        ph <= !ph && !r;
-        if (!ph) begin
-            p1_v <= pv; p1_q <= pq;
-            if (pv) above <= ~ONE << pq;
+        p1_v <= go; p1_q <= pq; p1_n <= nar[pq]; hold <= go && !nar[pq];
+        if (go) above <= ~ONE << pq;
+        v1 <= p1_v; q1 <= p1_q; n1 <= p1_n; sl1 <= slot[p1_q];
+        s1 <= first[p1_q] ? {s_start[slot[p1_q]], {(PA+8){1'b0}}} : stm[p1_q];
+        v2 <= v1; q2 <= q1; s2 <= s1; sl2 <= sl1; n2 <= n1;
+        v3 <= v2; q3 <= q2; s3 <= s2; sl3 <= sl2; n3 <= n2;
+        // an instruction of two clocks stays for the second: row 1. None comes then
+        is_v <= v3 || (is_v && !is_n && !is_row); is_row <= !v3;
+        if (v3) begin
+            is_n <= n3; is <= d3; is.u <= d3.u + s_u[sl3]; is.a.r <= at8(d3.a.r, q3); is.b.r <= at8(d3.b.r, q3); is.c.r <= at8(d3.c.r, q3); is.dst <= at8(d3.dst, q3); is_q <= q3; is_s <= sl3;
         end
-        // s1 from p1 on the clock after the pick; each stage then holds for two clocks
-        if (ph) begin
-            v1 <= p1_v; q1 <= p1_q; sl1 <= slot[p1_q];
-            s1 <= first[p1_q] ? {s_start[slot[p1_q]], {(PA+8){1'b0}}} : stm[p1_q];
-        end
-        v2 <= v1; q2 <= q1; s2 <= s1; sl2 <= sl1;
-        v3 <= v2; q3 <= q2; s3 <= s2; sl3 <= sl2;
-        if (ph) begin
-            is_v <= v3; is <= d3; is.u <= d3.u + s_u[sl3]; is.a.r <= at8(d3.a.r, q3); is.b.r <= at8(d3.b.r, q3); is.c.r <= at8(d3.c.r, q3); is.dst <= at8(d3.dst, q3); is_q <= q3; is_s <= sl3;
-        end
-        is_row <= !ph;                  // the first clock of an instruction is row 0
-        if (r) begin p1_v <= 1'b0; v1 <= 1'b0; v2 <= 1'b0; v3 <= 1'b0; is_v <= 1'b0; above <= '0; end
+        if (r) begin p1_v <= 1'b0; hold <= 1'b0; v1 <= 1'b0; v2 <= 1'b0; v3 <= 1'b0; is_v <= 1'b0; above <= '0; end
     end
 
     // ---- ALU, and what goes with an instruction beside it ----
     logic ext_ready; logic [1:0] ext_we; logic [8:0] ext_a; logic [3:0] ext_mask; logic [1:0][95:0] ext_d, res;
     wire [1:0] is_run = {run[is_q][{is_row, 1'b1}], run[is_q][{is_row, 1'b0}]};
     sh_alu u_alu (.clk, .wr(is_v && (is.kind == K_ALU || is.kind == K_SCL)), .quad(is_q[QB-1:1]), .row(is_row),
-        .insn(is), .mask(is_run),
+        .nar(is_n), .insn(is), .mask(is_n ? run[is_q] : {is_run & {2{is_row}}, is_run & {2{!is_row}}}),
         .ext_we, .ext_a, .ext_mask, .ext_d, .ext_ready, .uni_we, .uni_a, .uni_d, .res);
     typedef struct packed {
         logic row; logic [QB-1:0] q; kind_t kind; logic [1:0] run; logic [3:0] dst, wmask;
@@ -149,8 +148,8 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
     always_comb begin
         wake = '0;
         if (is_v && !is_row && (is.kind == K_LOOP || is.kind == K_ENDLOOP)) wake[is_q] = 1'b1;
-        if (gv[9] && !g[9].row && (g[9].kind == K_ALU || g[9].kind == K_SCL)) wake[g[9].q] = 1'b1;
-        if (gv[10] && !g[10].row && (g[10].kind == K_KILL || g[10].kind == K_BRK)) wake[g[10].q] = 1'b1;
+        if (gv[10] && !g[10].row && (g[10].kind == K_ALU || g[10].kind == K_SCL)) wake[g[10].q] = 1'b1;
+        if (gv[11] && !g[11].row && (g[11].kind == K_KILL || g[11].kind == K_BRK)) wake[g[11].q] = 1'b1;
         if (tx_wake) wake[tx_wq] = 1'b1;
         if (in_wake) wake[tail] = 1'b1;
     end
@@ -160,9 +159,9 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
     assign nz = {res[1][22:16] != 7'd0, res[0][22:16] != 7'd0} & gl.run;
     logic rrow, o_go;
     always_ff @(posedge clk) begin
-        ready <= (ready | wake) & ~((!ph && pv) ? ONE << pq : '0);
-        if (in_wake) begin first[tail] <= 1'b1; alive[tail] <= in_cov; slot[tail] <= in_slot; run[tail] <= 4'hF; end
-        if (dec) first[q3] <= 1'b0;
+        ready <= (ready | wake) & ~(go ? ONE << pq : '0);
+        if (in_wake) begin first[tail] <= 1'b1; alive[tail] <= in_cov; slot[tail] <= in_slot; run[tail] <= 4'hF; nar[tail] <= s_nar[in_slot]; end
+        if (dec) begin first[q3] <= 1'b0; nar[q3] <= d3.nn; end
         if (dec && d3.kind == K_ENDLOOP && !again) run[q3] <= 4'hF;
         for (int n = 0; n < 2; n++) if (glv && nz[n]) begin
             if (gl.kind == K_KILL) alive[gl.q][{gl.row, n[0]}] <= 1'b0;

@@ -22,19 +22,26 @@ def value(base=None):
     return R.getrandbits(1) << 23 | R.randint(52, 80) << 16 | R.getrandbits(16)
 
 
+def near(v, n):
+    """v, or a value up to n steps from it"""
+    return v if R.random() < 0.4 else (v & 0xFF0000) | (v + R.randint(-n, n)) & 0xFFFF
+
+
 with open(sys.argv[3], "w") as out:
     for _ in range(int(sys.argv[1])):
         op, sat = R.choice([0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7]), R.random() < 0.2
         a = value()
         b = value(a)
         c = value(f24.mad(a, b, 0)) if op == 0 else value(a)  # often close to the product: cancellation
-        word = op << 100 | int(sat) << 96 | a << 72 | b << 48 | c << 24 | f24.lane(op, sat, a, b, c)
+        r = f24.lane(op, sat, a, b, c)
+        fr = op == 0 and R.random() < 0.5
+        if fr:
+            if R.random() < 0.3:  # whole numbers, halves, and a last place from them
+                a, b, c = near(f24.enc(R.randint(-300, 300) / 2), 1), f24.ONE, near(f24.enc(R.randint(-300, 300) / 2), 1)
+            r = f24.frac(a, b, c)
+            r = f24.saturate(r) if sat else r
+        word = fr << 97 | op << 100 | int(sat) << 96 | a << 72 | b << 48 | c << 24 | r
         out.write("%026x\n" % word)
-
-
-def near(v, n):
-    """v, or a value up to n steps from it"""
-    return v if R.random() < 0.4 else (v & 0xFF0000) | (v + R.randint(-n, n)) & 0xFFFF
 
 
 with open(sys.argv[4], "w") as out:
