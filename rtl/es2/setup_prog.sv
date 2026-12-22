@@ -36,7 +36,7 @@ module setup_prog #(parameter UCODE = "setup_prog.hex") (
     } ins_t;
 
     // ---- the triangle that waits, the one whose components start, and the components on their way ----
-    typedef struct packed { logic v, last, z, w; logic [1:0] slot; logic swap; logic [4:0] vi; logic [5:0] c; } comp_t;
+    typedef struct packed { logic v, fin, z, w; logic [1:0] slot; logic swap; logic [4:0] vi; logic [5:0] c; } comp_t;
     typedef struct packed { logic [1:0] slot; logic swap; logic [5:0] n; } tri_t;
     logic pend, p_off, feed; tri_t p_t, f_t, o_t; logic [5:0] f_c; logic [1:0] held; comp_t next, tg [0:10];
     logic [3:0] round;                      // names the registers of the component that starts in it
@@ -62,7 +62,7 @@ module setup_prog #(parameter UCODE = "setup_prog.hex") (
         if (turn) begin
             round <= round + 4'd1;
             tg[0] <= next; for (int k = 1; k <= 10; k++) tg[k] <= tg[k-1];
-            if (feed) begin f_c <= f_c + 6'd1; if (next.last) feed <= 1'b0; end
+            if (feed) begin f_c <= f_c + 6'd1; if (next.fin) feed <= 1'b0; end
             else if (pend && !p_off) begin pend <= 1'b0; feed <= 1'b1; f_t <= p_t; f_c <= 6'd1; end
         end
         if (off_go) begin                   // its first component is 1/w; what is in the pipeline belongs to nothing
@@ -82,7 +82,7 @@ module setup_prog #(parameter UCODE = "setup_prog.hex") (
     function automatic comp_t comp(input logic [3:0] s);        // a fixed operation belongs to the last triangle with offset
         comp_t c;
         c = tg[s > 4'd10 ? 4'd0 : s];
-        if (s == 4'd15) begin c.v = 1'b1; c.last = 1'b0; c.z = 1'b1; c.w = 1'b0; c.c = 6'd0; c.slot = o_t.slot; c.swap = o_t.swap; end
+        if (s == 4'd15) begin c.v = 1'b1; c.fin = 1'b0; c.z = 1'b1; c.w = 1'b0; c.c = 6'd0; c.slot = o_t.slot; c.swap = o_t.swap; end
         return c;
     endfunction
     function automatic logic [5:0] areg(input logic rel, input logic [5:0] x, input logic [2:0] c);
@@ -126,12 +126,12 @@ module setup_prog #(parameter UCODE = "setup_prog.hex") (
     f32_mul u_mul (.clk, .a(op_ma), .b(op_mb), .r(mul_r));
     f32_add u_add (.clk, .a(op_aa), .b(op_ab), .r(add_r));
 
-    typedef struct packed { logic w; logic [5:0] d; logic q; logic [1:0] j; logic z, last; logic [1:0] slot; logic [5:0] c; logic [3:0] e; } tag_t;
+    typedef struct packed { logic w; logic [5:0] d; logic q; logic [1:0] j; logic z, fin; logic [1:0] slot; logic [5:0] c; logic [3:0] e; } tag_t;
     typedef struct packed { logic [2:0] o; logic [5:0] d; logic w, z; logic [3:0] e; } xtag_t;
     tag_t tm [1:LW_MUL], ta [1:LW_ADD]; xtag_t tx [1:LW_AUX];
     always_ff @(posedge clk) begin
-        tm[1] <= {mv && ui.mw, ui.md, mv && ui.mq, ui.mj, mk.z, mk.last, mk.slot, mk.c, mr1};
-        ta[1] <= {av && ui.aw, ui.ad, av && ui.aq, ui.aj, ak.z, ak.last, ak.slot, ak.c, ar1};
+        tm[1] <= {mv && ui.mw, ui.md, mv && ui.mq, ui.mj, mk.z, mk.fin, mk.slot, mk.c, mr1};
+        ta[1] <= {av && ui.aw, ui.ad, av && ui.aq, ui.aj, ak.z, ak.fin, ak.slot, ak.c, ar1};
         tx[1] <= {xo, ui.xd, ui.xw, xk.z, xr1};
         for (int k = 2; k <= LW_MUL; k++) tm[k] <= tm[k-1];
         for (int k = 2; k <= LW_ADD; k++) ta[k] <= ta[k-1];
@@ -184,7 +184,7 @@ module setup_prog #(parameter UCODE = "setup_prog.hex") (
         q1_sh <= $signed({3'b000, v[30:23]}) - 11'sd150 + (t.z ? 11'sd8 : 11'sd31);
         q1_w <= 7'd9 + 7'(t.c) + {t.c, 1'b0} + 7'(t.j); q1_slot <= t.slot;
         q1_e <= t.z || t.j != 2'd0 ? 8'd0 : ereg2[t.e];
-        q1_last <= t.q && t.last && t.j == 2'd0;      // a component's C0 comes after its slopes
+        q1_last <= t.q && t.fin && t.j == 2'd0;      // a component's C0 comes after its slopes
 
         q2_v <= q1_v; q2_s <= q1_s; q2_w <= q1_w; q2_e <= q1_e; q2_last <= q1_last; q2_slot <= q1_slot;
         q2_sat <= !q1_zero && (q1_inf || q1_sh >= 11'sd24);
