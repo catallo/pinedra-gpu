@@ -49,7 +49,7 @@ jobs:
           # against or the build image changed
           es2=false
           if [ "$EVENT" != pull_request ] || [ -z "$range" ]; then es2=$code
-          elif echo "$files" | grep -qE '^(driver/es2/|driver/src/dev\.[ch]$|driver/src/hud_(core\.[ch]|font\.h)$|driver/docker/|model/es2_c/|model/pinedra/es2/)'; then es2=true
+          elif echo "$files" | grep -qE '^(driver/es2/|driver/src/(dev|tv)\.[ch]$|driver/src/swap_rule\.h$|driver/src/hud_(core\.[ch]|font\.h)$|driver/docker/|model/es2_c/|model/pinedra/es2/)'; then es2=true
           fi
           echo "$(echo "$files" | grep -c .) files changed, code=$code, es2=$es2"
           echo "code=$code" >> "$GITHUB_OUTPUT"
