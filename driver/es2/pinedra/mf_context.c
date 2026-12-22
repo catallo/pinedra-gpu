@@ -67,7 +67,8 @@ enum {
    P_FENCE,
    P_BIND_TEXTURE,
    P_SET_FB,
-   P_SET_DEPTH
+   P_SET_DEPTH,
+   P_SET_CLEAR_MAP
 };
 enum {
    VARYINGS = 0x10
@@ -156,7 +157,7 @@ use(struct mf_context *c,
 static uint32_t
 pieces(struct mf_context *c, unsigned pw, unsigned ph)
 {
-   static const uint8_t len[9] = {1, 2, 4, 1, 1, 3, 9, 4, 2};
+   static const uint8_t len[10] = {1, 2, 4, 1, 1, 3, 9, 4, 2, 3};
    uint8_t *mem = c->screen->mem;
    uint32_t *w = malloc(4 * (c->ncmd + 2));
    int lx = 0, ly = 0;
@@ -295,7 +296,7 @@ traced(struct mf_context *c)
    const uint64_t t = os_time_get_nano();
    const uint32_t k = mf_run(c->screen, c->cmd, c->ncmd);
    mf_wait(c->screen, k);
-   const uint32_t a = c->ending[2] >> 16;
+   const uint32_t a = c->ending[5] >> 16;
    fprintf(stderr, "pinedra pass %ux%u%s%s%s: %.2f ms%.*s\n", c->fb.width,
            c->fb.height, c->full_color ? "" : " loaded",
            a & LOAD_DEPTH ? ", depth loaded" : "",
@@ -305,8 +306,8 @@ traced(struct mf_context *c)
    return k;
 }
 
-/* PND_ES2_DUMP=n: the commands of the first frame with at least ten draws after
-   picture n, and all memory they read, to /tmp/pinedra.dump for model/c/cost.c
+/* PND_ES2_DUMP=n: the commands of the first frame with at least ten draws
+   (PND_ES2_DUMP_DRAWS) after picture n, and all memory they read, to /tmp/pinedra.dump for model/c/cost.c
    and the core's simulation. Words: "MFG2", the number of command words, they;
    then address, bytes, data, as often as needed; the target comes first */
 static void
@@ -319,13 +320,13 @@ part(struct mf_context *c, FILE *f, uint32_t a, uint32_t n)
 static void
 dump(struct mf_context *c)
 {
-   static const uint8_t len[9] = {1, 2, 4, 1, 1, 3, 9, 4, 2};
+   static const uint8_t len[10] = {1, 2, 4, 1, 1, 3, 9, 4, 2, 3};
    unsigned draws = 0;
    uint32_t prog = 0;
    for (unsigned i = 0; i < c->ncmd; i += len[c->cmd[i] >> 24])
       draws += c->cmd[i] >> 24 == P_DRAW;
    FILE *f;
-   if (draws < 10 || !(f = fopen("/tmp/pinedra.dump", "wb")))
+   if (draws < debug_get_num_option("PND_ES2_DUMP_DRAWS", 10) || !(f = fopen("/tmp/pinedra.dump", "wb")))
       return;
    const uint32_t h[2] = {0x3247464D, c->ncmd};
    c->screen->dump = -1;
@@ -369,6 +370,12 @@ opaque_target(const struct mf_context *c)
 }
 /* The colour's old contents do not matter: its tiles start with colour 0, or
  * without alpha, which must stay 255, with a clear to (0, 0, 0, 1) */
+/* a CLEAR_COLOR as the GPU stores it: 0xAARRGGBB (tile_renderer.sv, resolve) */
+static uint32_t
+stored(uint32_t v)
+{
+   return (v & 0xFF00FF00) | (v & 0xFF) << 16 | (v >> 16 & 0xFF);
+}
 static void
 fresh_color(struct mf_context *c)
 {
@@ -376,7 +383,8 @@ fresh_color(struct mf_context *c)
       c->full_color = !opaque_target(c); /* else loaded */
       return;
    }
-   c->full_color = true;
+   c->full_color = c->cmap_full = true;
+   c->cmap_color = 0xFF000000;
    reg(c, CLEAR_COLOR, 0xFF000000);
    reg(c, COLOR_MASK, 15);
    reg(c, SCISSOR_MIN, 0);
@@ -393,12 +401,24 @@ ending(struct mf_context *c)
    const bool deep = c->fb.zsbuf && c->deep;
    if (deep)
       mf_resource(c->fb.zsbuf->texture)->lost = c->depth_dead;
-   c->ending[0] = deep ? P_SET_DEPTH << 24 : 0;
-   c->ending[1] =
+   const struct mf_cmap *e = c->cmap ? &c->screen->cmap[c->cmap - 1] : NULL;
+   if (e && e->fb == c->cmap_fb) { /* the bits are wrong, or of another colour:
+                                      the GPU forgets them */
+      const uint32_t color = c->cmap_full ? c->cmap_color : e->color;
+      c->cmap_gen = e->gen;
+      c->cmap_sent_color = color;
+      c->ending[0] = P_SET_CLEAR_MAP << 24;
+      c->ending[1] = e->map | (e->gen != e->sent || color != e->color) |
+                     (c->screen->sigs ? 2 : 0); /* FORGET, SIGS */
+      c->ending[2] = color;
+   } else
+      c->ending[0] = c->ending[1] = c->ending[2] = 0;
+   c->ending[3] = deep ? P_SET_DEPTH << 24 : 0;
+   c->ending[4] =
       deep
          ? c->depth_at
          : 0; /* nothing looked at depth or stencil: neither loaded nor stored */
-   c->ending[2] = P_FRAME_END << 24 |
+   c->ending[5] = P_FRAME_END << 24 |
                   ((c->show ? 0 : OFFSCREEN) |
                    (c->full_color || !c->fb.cbufs[0] ? DISCARD : 0) |
                    (deep ? (c->screen->less & LESS_DEPTH || c->depth_dead
@@ -422,8 +442,11 @@ early(struct mf_context *c, unsigned tris)
 static void
 whole(struct mf_context *c)
 {
-   for (int i = 0; i < 3; i++)
+   for (int i = 0; i < 6; i++)
       word(c, c->ending[i]);
+   mtx_lock(&c->screen->lock);
+   mf_cmap_sent(c);
+   mtx_unlock(&c->screen->lock);
 } /* the end among the commands */
 void
 mf_flush(struct mf_context *c)
@@ -552,10 +575,12 @@ begin(struct mf_context *c)
    c->seq = p_atomic_inc_return(&c->screen->seq);
    c->ncmd = c->known = c->given = c->fresh = 0;
    c->cut = c->again = false;
+   c->parts_ok = c->fb.width <= MF_MAX_SIDE && c->fb.height <= MF_MAX_SIDE &&
+                 DIV_ROUND_UP(c->fb.width, 32) *
+                       DIV_ROUND_UP(c->fb.height, 32) <=
+                    MF_MAX_TILES; /* else drawn in pieces */
    c->parts = c->screen->parts && !c->screen->trace && c->screen->dump < 0 &&
-              c->fb.width <= MF_MAX_SIDE && c->fb.height <= MF_MAX_SIDE &&
-              DIV_ROUND_UP(c->fb.width, 32) * DIV_ROUND_UP(c->fb.height, 32) <=
-                 MF_MAX_TILES; /* those need all commands at once */
+              c->parts_ok; /* those need all commands at once */
    c->uni_ok = c->full_color = c->full_depth = c->drawn = false;
    c->changed = true;
    c->states = c->draws = 0;
@@ -580,6 +605,14 @@ begin(struct mf_context *c)
    word(c, a);
    word(c, c->fb.width | c->fb.height << 16);
    word(c, st);
+   /* a target drawn in pieces has none: the GPU knows the target of a piece */
+   c->cmap_full = false;
+   c->cmap_fb = a;
+   c->cmap = cs && c->parts_ok
+                ? mf_cmap_take(c->screen, a, c->fb.width, c->fb.height, st)
+                : 0;
+   if (!c->cmap)
+      mf_cmap_forget(c->screen, a, st * c->fb.height);
    c->deep = c->depth_dead = false;
    if (zaddr)
       c->depth_at = zaddr;
@@ -596,6 +629,10 @@ variant(struct mf_context *c)
    struct mf_key key;
    memset(&key, 0, sizeof key);
    key.dot = c->screen->dot;
+   key.narrow = c->screen->narrow;
+   key.grey = c->screen->grey;
+   key.early = c->screen->early;
+   key.pack = c->screen->pack;
    /* triangles that one side of is culled are all of the other; points and
       lines are always front */
    if (c->fs->face && u_reduced_prim(c->mode) == PIPE_PRIM_TRIANGLES &&
@@ -632,30 +669,48 @@ variant(struct mf_context *c)
                     (s->wrap_s == PIPE_TEX_WRAP_MIRROR_REPEAT) << 2 |
                     (s->wrap_t == PIPE_TEX_WRAP_MIRROR_REPEAT) << 3;
    }
+   /* points get coordinates in a varying's place, lines go through line() */
+   if (c->screen->link && u_reduced_prim(c->mode) != PIPE_PRIM_POINTS)
+      for (unsigned i = 0; i < c->fs->nin; i++)
+         for (unsigned k = 0; k < c->vs->links; k++)
+            if (c->fs->in[i].name == TGSI_SEMANTIC_GENERIC &&
+                c->vs->link[k].name == TGSI_SEMANTIC_GENERIC &&
+                c->vs->link[k].index == c->fs->in[i].index)
+               key.link[i] = c->vs->link[k].link;
    for (unsigned i = 0; i < c->fs->flags; i++) {
       const unsigned at = c->fs->flag[i] - 1;
       const float f = at < c->cb[1].size / 4 ? c->cb[1].data[at] : 0;
-      if (f == 0 || (f == 1 && !(c->fs->factors >> i & 1))) {
+      const bool limit = c->fs->limits >> i & 1;
+      if (f == 0 || (f == 1 && !(c->fs->factors >> i & 1)) ||
+          (limit && f > 0 && f <= 32 && f == (int)f)) {
          key.flag[i].at = at + 1;
-         key.flag[i].one = f == 1;
+         key.flag[i].one = f;
       }
    }
-   bool flagged = false;
-   for (unsigned i = 0; i < MF_FLAGS; i++)
-      flagged |= key.flag[i].at != 0;
-   if (flagged) { /* at most MF_VERSIONS programs made for such values, then one
-                     for any */
+   /* at most MF_VERSIONS programs made for numbers of rounds, then at most as
+      many for the other values, then one for any */
+   for (unsigned way = 0; way < 2; way++) {
+      const unsigned of = way ? 0xFF : c->fs->limits;
       unsigned n = 0;
-      bool have = false;
+      bool have = false, flagged = false;
+      for (unsigned i = 0; i < MF_FLAGS; i++)
+         flagged |= of >> i & 1 && key.flag[i].at;
+      if (!flagged)
+         continue;
       for (struct mf_variant *v = c->fs->variants; v && !have; v = v->next) {
+         bool f = false, l = false;
          have = !memcmp(&v->key, &key, sizeof key);
-         bool f = false;
-         for (unsigned i = 0; i < MF_FLAGS; i++)
+         for (unsigned i = 0; i < MF_FLAGS; i++) {
             f |= v->key.flag[i].at != 0;
-         n += f;
+            l |= c->fs->limits >> i & 1 && v->key.flag[i].at;
+         }
+         n += way ? f && !l : l;
       }
-      if (!have && n >= MF_VERSIONS)
-         memset(key.flag, 0, sizeof key.flag);
+      if (have || n < MF_VERSIONS)
+         break;
+      for (unsigned i = 0; i < MF_FLAGS; i++)
+         if (of >> i & 1)
+            memset(&key.flag[i], 0, sizeof key.flag[i]);
    }
    return keyed(c, &key);
 }
@@ -671,6 +726,39 @@ keyed(struct mf_context *c, const struct mf_key *key)
    c->fs->variants = v;
    const uint64_t t = os_time_get_nano();
    v->ok = mf_compile(c->fs->tokens, key, &v->p);
+   /* a component that is always 0 or 1 can cost the program more than the
+      varying: the cheaper of both ways */
+   struct mf_key sent = *key;
+   for (unsigned i = 0; i < 8; i++)
+      for (unsigned x = 0, zero = 0, one = 0; x < 4; x++) {
+         const unsigned l = key->link[i] >> 3 * x & 7;
+         unsigned *const first = l == 4 ? &zero : &one;
+         if (l < 4)
+            continue;
+         sent.link[i] ^= (l ^ *first) << 3 * x;
+         if (!*first)
+            *first = x + 1;
+      }
+   /* and varyings that share registers can need too many of them */
+   for (int way = 1; way < 4; way++) {
+      struct mf_key other = way & 1 ? sent : *key;
+      struct mf_prog q;
+      if (way >= 2) {
+         if (!key->pack || (v->ok && v->p.regs <= 8))
+            break;
+         other.pack = false;
+      }
+      if (way & 1 && !memcmp(&sent, key, sizeof sent))
+         continue;
+      const bool ok = mf_compile(c->fs->tokens, &other, &q);
+      if (ok && (!v->ok || q.cost < v->p.cost)) {
+         if (v->ok)
+            mf_prog_free(&v->p);
+         v->p = q;
+         v->ok = true;
+      } else if (ok)
+         mf_prog_free(&q);
+   }
    if (c->screen->stats)
       fprintf(stderr,
               "pinedra shader: %.1f ms, %u instructions, after picture %llu\n",
@@ -908,7 +996,7 @@ state(struct mf_context *c, unsigned bytes)
          for (int k = 0; k < 4; k++) {
             const struct mf_scalar *x = &v->p.slot[s][k];
             unsigned at = x->index * 4 + x->comp;
-            u[s * 4 + k] = f24(x->imm ? x->value : at < n ? f[at] : 0);
+            u[s * 4 + k] = f24(x->imm ? x->value : at < n ? f[at] * x->value : 0);
          }
       if (!v->uni && bytes)
          v->uni = MALLOC(bytes);
@@ -935,9 +1023,10 @@ state(struct mf_context *c, unsigned bytes)
    reg(c, SHADER_SIZE,
        (v->p.n - 1 - skip) | v->p.slots << 10 | v->p.kill << 21 |
           v->p.coord << 22 | v->p.face << 23 |
-          (MAX2(v->p.regs, v->p.varyings + v->p.coord + v->p.face) <= 8) << 24);
+          (MAX2(v->p.regs, v->p.varyings + v->p.coord + v->p.face) <= 8) << 24 |
+          (!skip && v->p.narrow) << 25);
    reg(c, SHADER_UNI, c->uni_addr);
-   reg(c, VARYING_SIZE, vs);
+   reg(c, VARYING_SIZE, vs | (skip ? 0 : v->p.early) << 16);
    reg(c, SCISSOR_MIN, x0 | y0 << 16);
    reg(c, SCISSOR_MAX, x1 | y1 << 16);
    if (c->lines)
@@ -1013,8 +1102,10 @@ clear(struct pipe_context *p, unsigned buffers,
                     opaque_target(c) ? 1 : color->f[3]};
       reg(c, CLEAR_COLOR, rgba(f));
       reg(c, COLOR_MASK, 15);
-      if (full)
-         c->full_color = true;
+      if (full) {
+         c->full_color = c->cmap_full = true;
+         c->cmap_color = stored(rgba(f));
+      }
       c->black = full && !(rgba(color->f) & 0xFFFFFF);
    }
    if (c->drawn)
@@ -1160,14 +1251,9 @@ vertex(uint8_t *o, const float *f, const struct mf_prog *p)
    t.f[3] = f[3];
    for (unsigned k = 0; k < p->varyings; k++) {
       const unsigned n = p->var[k].comps;
-      const float *s = f + 4 + 4 * p->from[k];
-      q[0] = s[0];
-      if (n > 1)
-         q[1] = s[1];
-      if (n > 2)
-         q[2] = s[2];
-      if (n > 3)
-         q[3] = s[3];
+      const struct mf_varying *const v = &p->var[k];
+      for (unsigned x = 0; x < n; x++)
+         q[x] = f[4 + 4 * v->from[x] + v->sel[x]];
       q += n;
    }
 #if defined(__ARM_NEON) && defined(__arm__)
@@ -1656,8 +1742,7 @@ direct(struct mf_context *c, const struct pipe_draw_info *info,
       }
    }
    uint16_t *const t = b->tri;
-   mf_direct_indices(b, t);
-   mf_direct_visible(b, t, n, cull, c->screen->direct == 2);
+   mf_direct_triangles(c, t, cull, c->screen->direct == 2);
    unsigned total = n, used = 0;
    if (b->clipped) {
       /* Those beyond a plane are left out, those across one kept for the
@@ -1697,6 +1782,8 @@ direct(struct mf_context *c, const struct pipe_draw_info *info,
             kind = x;
          else if (x != kind)
             break;
+         if (!b->clipped) /* for mf_direct_light() and mf_direct_used() */
+            b->mask[i[0]] = b->mask[i[1]] = b->mask[i[2]] = 1;
          if (from + kept != at)
             memcpy(t + 3 * (from + kept), i, 6);
          kept++;
@@ -1770,7 +1857,7 @@ direct(struct mf_context *c, const struct pipe_draw_info *info,
          if (!va[less] || seq[less] != c->seq) {
             va[less] = vertices(c, m, bytes);
             seq[less] = c->seq;
-            mf_direct_vertices(b, p, src, c->screen->mem + va[less], bytes,
+            mf_direct_vertices(c, p, src, c->screen->mem + va[less], bytes,
                                b->clipped ? b->used : b->mask); /* they differ
                                                 in what they read */
             b->had += b->n;
@@ -2003,8 +2090,13 @@ create_fs(struct pipe_context *p, const struct pipe_shader_state *t)
    tgsi_scan_shader(f->tokens, &i);
    f->samplers = i.samplers_declared;
    f->face = i.uses_frontface;
-   f->flags = mf_flags(f->tokens, f->flag, &f->factors);
+   f->flags = mf_flags(f->tokens, f->flag, &f->factors, &f->limits);
    mf_coords(f->tokens, f->coord);
+   for (unsigned k = 0; k < i.num_inputs && f->nin < 8; k++)
+      if (i.input_semantic_name[k] != TGSI_SEMANTIC_POSITION &&
+          i.input_semantic_name[k] != TGSI_SEMANTIC_FACE)
+         f->in[f->nin++] = (struct mf_link){i.input_semantic_name[k],
+                                            i.input_semantic_index[k], 0};
    f->draw = draw_create_fragment_shader(mf_context(p)->draw, &s);
    return f;
 }
@@ -2046,6 +2138,7 @@ create_vs(struct pipe_context *p, const struct pipe_shader_state *t)
    s.stream_output = t->stream_output;
    v->draw = draw_create_vertex_shader(mf_context(p)->draw, &s);
    mf_vs_hook(v, mf_context(p)->screen->debug);
+   v->links = mf_links(v->tokens, v->link, PIPE_MAX_SHADER_OUTPUTS);
    return v;
 }
 static void
@@ -2387,6 +2480,7 @@ destroy(struct pipe_context *p)
    for (int i = 0; i < MF_ARENAS; i++)
       mf_free(c->screen, c->arenas[i], c->arena_size);
    align_free(c->verts);
+   mf_help_free(c->help);
    mf_direct_free(&c->batch);
    align_free(c->cb[0].data);
    align_free(c->cb[1].data);

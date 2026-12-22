@@ -8,7 +8,7 @@ the GL core's; each program's start script chooses its library by the path it se
 
 | Path | What it holds |
 |---|---|
-| `pinedra/` | The Gallium driver, in Mesa's style. `mf_screen.c` the screen and its capabilities, `mf_context.c` the state and the frames, `mf_compile.c` the fragment-program compiler, `mf_vs.c` the vertex shaders on the CPU, `mf_direct.c` the triangles' fast path, `mf_resource.c` textures and buffers, `mf_thread.c` the driver thread, `mf_overlay.c` the performance overlay (the GL driver's `hud_core.c`), `mf_hw.c` the core through `dev.c` |
+| `pinedra/` | The Gallium driver, in Mesa's style. `mf_screen.c` the screen and its capabilities, `mf_context.c` the state and the frames, `mf_compile.c` the fragment-program compiler, `mf_vs.c` the vertex shaders on the CPU, `mf_direct.c` the triangles' fast path, `mf_help.c` a large draw's vertices on both CPUs, `mf_resource.c` textures and buffers, `mf_thread.c` the driver thread, `mf_overlay.c` the performance overlay (the GL driver's `hud_core.c`), `mf_hw.c` the core through `dev.c` |
 | `hook.py` | Adds the driver to Mesa's tree, and the changes it needs in Mesa itself: array indices without integers, a pbuffer as the screen (with the overlay at its swap), faster vertex fetching, the draw module's guard band with GL's depth range |
 | `build.sh` | Downloads Mesa 21.3.9 (checked against its SHA-256) and builds it with the driver in the `pinedra-arm` image, for the MiSTer and for the PC |
 | `tests/` | The checks on the PC build: `run.sh`, the compiler against the model (`test_compiler.py`, `shaders.py`, `tgsi.py`, `mf_compile_test.c`) and the scenes (`scenes.c`, `compare.py`), the scaler (`scaler.c`), depth and stencil loaded and kept (`depth.c`), the alpha of RGB textures (`alpha.c`) |
@@ -55,8 +55,9 @@ results.
 | Variable | Meaning |
 |---|---|
 | `PND_HUD=1`, `5` | Pinedra's performance overlay at the top right, as the GL driver's (`driver/src/hud_core.c`): frames a second, the frame's time, the CPU's, the driver thread's (`DRV`, with `PND_ES2_THREAD=1`) and the GPU's time a frame, a graph of the last frames; `5` with Linux's figures (each CPU's load, the clock, the memory). Without it, Pinedra Collection's Performance overlay for its games (`all.cfg`'s `overlay=`); Alt + Print Screen steps it through compact, detailed and off. Drawn at `eglSwapBuffers` into the program's frame (`mf_overlay.c`); no notices (`2`) |
+| `PND_CPU_MHZ=n` | The ARM's clock while the program runs, 800, 1000 or 1200 MHz, as with the GL driver (`driver/src/cpu.c`): the clock it found comes back at the program's end. Pinedra Collection's Processor clock (`all.cfg`'s `cpu_mhz=`) goes over it for Collection's games, `PND_CPU_FORCE` over both |
 | `PND_ES2_THREAD=1` | The driver in a thread of its own on the second CPU, for games with many vertices. `PND_ES2_THREAD_CPU`, `PND_ES2_THREAD_NICE`: its CPU and priority (1, -10) |
-| `PND_ES2_VSYNC=n` | The screen's refreshes a picture waits for, 0 to 4; 1 without it, `0`: none. A number: a word such as `no` or `false` counts as not set. For programs that use EGL themselves: SDL sets the program's own interval with the context (`pnd_es2_swap_interval`; 0 unless the program asks for one) |
+| `PND_ES2_VSYNC=n` | The screen's refreshes a picture waits for, 0 to 4; 1 without it, `0`: none. A number: a word such as `no` or `false` counts as not set. With `0` every frame is drawn into the framebuffer on the screen, which shows parts of two frames (tearing, in whole tiles); a program's interval of 0 and `PND_VSYNC=0` do the same. For programs that use EGL themselves: SDL sets the program's own interval with the context (`pnd_es2_swap_interval`; 0 unless the program asks for one) |
 | `PND_VSYNC=n` | The same, over `PND_ES2_VSYNC` and the program's interval, as with the GL driver (Pinedra Collection's Vertical sync: Off 0, On 1) |
 | `PND_HZ=n` | A fixed frame rate, 25 to 100, decimals too: the screen's mode at that rate, at twice it under 45, and every picture waits for one refresh of it, two under 45, unless `PND_VSYNC=0`. Which TVs take which rate, and the 1080p mode it needs, are as with the GL driver (`sdk/docs/06-environment.md`; `mf_rate.c`) |
 | `PND_VRR=1` | Pictures are shown when they are finished (variable refresh), on a TV that names a FreeSync range; `PND_VRR_MIN` (49): the lowest rate. Not beside `PND_HZ` |
@@ -64,9 +65,16 @@ results.
 | `PND_SAFE=n` | The CRT's visible area, percent (without it the core's OSD's, as for the OpenGL driver): a window of 640 x 480 or 320 x 240 reduced by it (the start script passes it, `pinedra_area.h`) gets that size's framebuffer, itself unscaled in the middle, black around it. Unlike the OpenGL driver a 640 x 480 window is not drawn reduced |
 | `PND_WIDE=0`, `PND_PORTRAIT=0` | A window wider than 4:3 (16:9: 640 x 360, 320 x 180) gets a 4:3 framebuffer of its width, black above and below, and a window on end one of its height, black at the sides (left edges on 16 pixels): the analog output spreads any framebuffer over the 4:3 screen, HDMI fits it by its size, so both keep the shape. These turn each off |
 | `PND_240P=1` | A 640 x 480 framebuffer is shown as 640 x 240, every second line, which a 15 kHz CRT shows without interlace; all 480 lines are still drawn |
+| `PND_ES2_GRAB=n` | Every nth picture (32-bit pixels), once drawn, to `PND_ES2_GRAB_DIR` (default `/tmp/pnd_grab`) as `NNNNN.argb`: width, height (32 bits each), then rows of 0xAARRGGBB |
+| `PND_ES2_SIGS=0` | No signatures in the clear maps: the core writes a tile out that memory holds already, but for the clear map's colour (cores of level 6) |
+| `PND_ES2_CMAP=0` | No clear maps (SPEC_ES2 §7): the core writes every tile out, also one that holds the clear's colour in memory already (cores of level 5) |
 | `PND_ES2_PARTS=n` | Give the core a frame in parts of at least n triangles, so that it starts drawing sooner (200 from level 3 on; 0: whole frames) |
+| `PND_ES2_HELP=0` | A large draw's vertices on the program's CPU alone; without it a second thread takes pieces of them when its CPU is free (`mf_help.c`) |
+| `PND_ES2_LINK=0` | Send a varying's components also where they are equal or constant |
+| `PND_ES2_PACK=0`, `PND_ES2_NARROW=0` | Each varying in a register of its own, also on a core of level 9; no instructions of one clock (level 8, for a grey colour level 10) |
 | `PND_ES2_DOT=0` | No dot product, also on a core of level 3 |
 | `PND_ES2_ASTC=0` | Do not offer ASTC textures, which Mesa decodes on the CPU (0.6 to 0.9 s for 1024 x 1024) |
+| `PND_ES2_DEDUP=0` | Shade each vertex of a non-indexed triangle list as often as it comes, not once for all its places that are the same in every byte (`mf_direct.c`, `dedup()`) |
 | `PND_ES2_DIRECT=0`, `2` | Triangles through Mesa's draw module instead of `mf_direct.c`; or say once why a draw takes that way |
 | `PND_ES2_PLAIN=0` | Read textures also where they are of one colour |
 | `PND_ES2_MB=n` | The C model's memory, in MB (256); on a MiSTer the core's window sets it |

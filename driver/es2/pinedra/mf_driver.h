@@ -58,6 +58,20 @@ enum {
    FMT_ROWS = 8
 };
 
+/* The clear map of a target (SPEC_ES2 §7, SET_CLEAR_MAP): a bit for each tile,
+ * in 256 bytes of the GPU's memory that the GPU reads and writes at each frame.
+ * A tile whose bit is set holds the map's colour in memory, and the GPU does
+ * not write it again if it ends in that colour. The target is fb .. fb + bytes,
+ * of size (width | height << 16) and stride. gen counts what made the bits
+ * wrong (a write by the CPU, a frame without the map); sent: the gen and colour
+ * of the last frame given with the map. Until gen == sent, the next frame
+ * forgets the bits */
+enum { MF_CMAPS = 8 };
+struct mf_cmap {
+   uint32_t fb, bytes, size, stride, map;
+   uint32_t gen, sent, color;
+   uint64_t used;
+};
 struct mf_screen {
    struct pipe_screen base;
    struct mf_context *partial;
@@ -68,8 +82,17 @@ struct mf_screen {
    mtx_t lock;
    struct pnd_es2 *gpu;
    struct mf_hw *hw;
-   bool debug, stats, sync, overflow, dot, astc, minmax;
-   int parts, trace, less, direct, plain, dump, scaler;
+   bool debug, stats, sync, overflow, dot, early, narrow, grey, pack, link, astc, minmax;
+   int parts, trace, less, direct, plain, dump, scaler, dedup, help;
+   int ahead;      /* PND_ES2_AHEAD: pictures the program may be ahead of the GPU by
+                      without vertical sync, 1 or 2: screen() */
+   int grab;       /* PND_ES2_GRAB=n: every nth picture to PND_ES2_GRAB_DIR */
+   unsigned grabs; /* pictures counted for it */
+   uint32_t gens; /* the last of the buffers' generations (mf_resource.gen) */
+   bool cmaps; /* PND_ES2_CMAP: targets have clear maps (cores of level 5) */
+   bool sigs;  /* PND_ES2_SIGS: the maps have the tiles' signatures (level 6) */
+   struct mf_cmap cmap[MF_CMAPS];
+   uint64_t cmap_use;
    int area;                  /* the CRT's visible area, percent (pinedra_area.h) */
    bool half, wide, portrait; /* PND_240P, PND_WIDE, PND_PORTRAIT: mf_frame() */
    uint64_t seq, runs, ns, shown, last_show;
@@ -82,7 +105,7 @@ struct mf_screen {
    struct slab_parent_pool transfers;
    struct util_idalloc_mt
       buffer_ids; /* PND_ES2_THREAD: Mesa's threaded context in front of ours */
-   uint32_t last, picture;
+   uint32_t last, picture, earlier;
    struct mf_freed {
       uint32_t addr, bytes, number;
    } *freed;
@@ -113,6 +136,10 @@ struct mf_resource {
       cpp; /* textures in the GPU's. rows: as a render target, else in blocks.
               pitch: 0, or rows are at least so many bytes apart */
    uint64_t used, written;
+   uint32_t gen; /* a buffer: new from the screen's count at each change of its
+                    bytes (a map for writing, new storage), see mf_direct.c */
+   bool persistent; /* a buffer mapped for writing at any time: its generation
+                       says nothing */
    uint32_t busy, drawn; /* the batches that last read and drew it, and their
                             submissions once they are on their way */
    struct sw_displaytarget *dt;
@@ -159,22 +186,28 @@ struct mf_fs {
    unsigned samplers, flags;
    bool face; /* reads gl_FrontFacing */
    uint16_t flag[MF_FLAGS];
-   uint8_t factors; /* as mf_flags() gives them */
+   uint8_t factors, limits; /* as mf_flags() gives them */
    struct mf_coord coord[8];
+   struct mf_link in[8]; /* its varyings, in the order of mf_prog.all */
+   unsigned nin;
 };
 struct mf_vs_code; /* a vertex shader as ARM code, mf_vs.c */
 struct mf_vs {
    struct tgsi_token *tokens;
    struct draw_vertex_shader *draw;
    struct mf_vs_code *code, *lean;
+   struct mf_link link[PIPE_MAX_SHADER_OUTPUTS];
+   unsigned links;
 }; /* lean: gives the position only. NULL if that saves little */
 bool mf_vs_ready(struct mf_vs *, unsigned const_bytes);
-float *mf_vs_places(struct mf_vs *, bool lean); /* where the inputs go */
+float *mf_vs_places(struct mf_vs *, bool lean,
+                    unsigned who); /* where the inputs go. who: 0 or 1, as two
+                                      threads can run a shader (mf_share()) */
 unsigned mf_vs_written(const struct mf_vs *,
                        unsigned output); /* the components the whole shader
                                             stores at mf_vs_four(): the others
                                             are 0 */
-void mf_vs_four(struct mf_vs *, bool lean, const float *constants,
+void mf_vs_four(struct mf_vs *, bool lean, unsigned who, const float *constants,
                 unsigned bytes, float *out); /* out: each output as
                                                 [component][vertex] */
 bool mf_vs_lean(
@@ -200,7 +233,25 @@ struct mf_attr {
    enum pipe_format f;
    util_format_fetch_rgba_func_ptr fetch;
 }; /* an attribute of the program's vertices */
+/* the vertices of a non-indexed triangle list, each once (mf_direct.c,
+   dedup()): what the batch takes for a draw with the same buffers, unchanged */
+enum { MF_DEDUP_ATTR = 16, MF_DEDUP_ENTRIES = 8 };
+struct mf_dedup {
+   const uint8_t *p[MF_DEDUP_ATTR];
+   uint32_t gen[MF_DEDUP_ATTR], stride[MF_DEDUP_ATTR], fmt[MF_DEDUP_ATTR];
+   unsigned na, first, count;
+   unsigned n;       /* different vertices; 0: not to be done for this draw */
+   unsigned changes; /* tables made again since the first */
+   uint64_t age;
+   uint16_t *elts;
+   uint32_t *list;
+   uint8_t *copy[MF_DEDUP_ATTR]; /* an attribute without a generation: the
+                                    different vertices' bytes, one after the
+                                    other */
+   float *flat; /* the vertices in the shader's layout, see dedup_flat() */
+};
 struct mf_batch {
+   const float *flat; /* this draw's, or NULL */
    float *soa;
    uint8_t *mask;
    uint16_t *elts;
@@ -216,12 +267,18 @@ struct mf_batch {
    unsigned n, tris, nout, pos, step, mode, from_size, base;
    uint8_t written[PIPE_MAX_SHADER_OUTPUTS]; /* mf_vs_written(), each output */
    const void *from;
+   const uint32_t *use; /* listed: the buffers' vertices, in the shader's order */
    bool clipped;
    int edge[4]; /* the viewport's pixels: from x, y, up to x, y without those */
    bool late, listed;
    uint8_t *need;
    unsigned first, nin;
    struct mf_attr at[16];
+   struct mf_dedup dedup[MF_DEDUP_ENTRIES];
+   uint32_t *dtab; /* dedup()'s table */
+   unsigned dtab_room;
+   uint64_t dedup_age;
+   unsigned long long deduped, dedup_built; /* draws so taken; tables made */
    unsigned long long
       lit; /* late: the outputs besides the position are there only for groups
               of four whose need is 2, see mf_direct_light() */
@@ -239,6 +296,7 @@ struct mf_context {
    const char *why;
    unsigned long long clip_tris, clip_plane[8], clip_sides;
    struct mf_frames *frames;
+   struct mf_help *help;
    struct mf_screen *screen;
    struct draw_context *draw;
    struct vbuf_render render;
@@ -295,10 +353,15 @@ struct mf_context {
    unsigned states;
    unsigned given, fresh;
    bool parts, cut, again;
-   uint32_t ending[3]; /* commands that the GPU has already, triangles since
+   uint32_t ending[6]; /* commands that the GPU has already, triangles since
                           then; may it be given parts; another context's frame
                           came between the parts; the state must be repeated.
-                          ending: what ends the frame as it is */
+                          ending: what ends the frame as it is: SET_CLEAR_MAP,
+                          SET_DEPTH, FRAME_END, or 0s in place of the first two */
+   unsigned cmap; /* the target's clear map: its index + 1, or 0 */
+   uint32_t cmap_fb, cmap_gen, cmap_color, cmap_sent_color;
+   bool cmap_full; /* a clear of the whole target gave cmap_color */
+   bool parts_ok; /* the GPU takes the target whole, not in pieces */
    struct pipe_resource **refs;
    unsigned nrefs, refs_room;
    struct mf_verts {
@@ -342,17 +405,23 @@ enum {
    MF_LOAD_DEPTH = 8
 }; /* FRAME_END, field A */
 static inline void
-mf_split(uint32_t w[3])
+mf_split(uint32_t w[6])
 {
-   w[2] &= ~(MF_DISCARD << 16);
-   if (w[0])
-      w[2] |= MF_LOAD_DEPTH << 16;
+   w[5] &= ~(MF_DISCARD << 16);
+   if (w[3])
+      w[5] |= MF_LOAD_DEPTH << 16;
 } /* the end of a frame whose beginning was cut off: it goes on with that one's
      picture */
 
 /* mf_screen.c */
 uint32_t mf_alloc(struct mf_screen *, uint32_t bytes); /* 0: no room */
 void mf_free(struct mf_screen *, uint32_t addr, uint32_t bytes);
+/* clear maps: the one of a target (its index + 1, 0 for none); the bytes from
+   addr changed without the GPU's frames; the context's ending was given */
+unsigned mf_cmap_take(struct mf_screen *, uint32_t fb, unsigned w, unsigned h,
+                      uint32_t stride);
+void mf_cmap_forget(struct mf_screen *, uint32_t addr, uint32_t bytes);
+void mf_cmap_sent(struct mf_context *);
 uint32_t mf_give(struct mf_context *,
                  bool last); /* the frame's commands so far. last: and its end;
                                 then as mf_run() */
@@ -468,32 +537,37 @@ void mf_turn(struct mf_resource *);
 /* mf_direct.c */
 bool mf_direct_shade(struct mf_context *, const struct pipe_draw_info *,
                      const struct pipe_draw_start_count_bias *);
-void mf_direct_indices(const struct mf_batch *, uint16_t *);
+void mf_direct_triangles(struct mf_context *, uint16_t *t, unsigned cull,
+                         bool count);
 void mf_direct_corner(const struct mf_batch *, unsigned v, int output,
                       float o[8]);
 void mf_direct_light(struct mf_context *, const uint16_t *t, unsigned tris);
 bool mf_direct_seen(struct mf_batch *, const uint16_t *t, unsigned cull);
-void mf_direct_visible(struct mf_batch *, const uint16_t *t, unsigned n,
-                       unsigned cull, bool count);
 static inline bool
 mf_direct_kept(struct mf_batch *b, const uint16_t *t, unsigned k,
                unsigned cull)
 {
    return b->vis[k] == 1 ||
           (b->vis[k] == 2 && mf_direct_seen(b, t + 3 * k, cull));
-} /* as mf_direct_seen() for the k-th of the triangles mf_direct_visible() had */
+} /* as mf_direct_seen() for the k-th of mf_direct_triangles()'s */
 unsigned mf_direct_used(struct mf_batch *, uint16_t *t, unsigned n);
 unsigned mf_direct_used_some(struct mf_batch *, const uint16_t *t,
                              const uint8_t *cross, unsigned n);
 void mf_direct_renamed(const struct mf_batch *, const uint16_t *t, uint16_t *o,
                        unsigned n);
-void mf_direct_vertices(const struct mf_batch *, const struct mf_prog *,
+void mf_direct_vertices(struct mf_context *, const struct mf_prog *,
                         const int *src, uint8_t *, unsigned bytes,
                         const uint8_t *used);
 bool mf_direct_within(const struct mf_batch *, int output, unsigned comp,
                       float lo, float hi);
 void mf_direct_clip(struct mf_context *, const uint16_t *tri, unsigned n);
 void mf_direct_free(struct mf_batch *);
+/* mf_help.c: fn for the parts of 0 to n, step long, some of them in a second
+ * thread (who 1); back when all are done */
+typedef void (*mf_piece)(void *data, unsigned from, unsigned to, unsigned who);
+void mf_share(struct mf_context *, unsigned n, unsigned step, mf_piece fn,
+              void *data);
+void mf_help_free(struct mf_help *);
 /* mf_thread.c */
 struct pipe_context *mf_thread(
    struct mf_context *); /* the context that records for ours, whose calls then

@@ -589,6 +589,52 @@ static void s_branch_loop(void)
     glUniform1i(glGetUniformLocation(p, "b"), 1);
     quad(-.9, -.9, .9, .9, 0, 1, 1);
 }
+/* loops whose number of rounds is a uniform: written out for a few of its values, a loop for the others */
+static void s_loop_rounds(void)
+{
+    static const float N[] = {0, 1, 5, 2.5, 5, 32, 3, 7, 40, 1, 12, -2};
+    GLuint p = prog("uniform float n, most; void main() { float d = fract(v.x * 0.37 + v.y * 0.11), e = 0.0; for (float i "
+                    "= 0.0; i < n; i += 1.0) { d = fract(d + 0.37); if (i >= most) break; e += d * 0.1; } for (float j = "
+                    "0.0; j < 3.0; j += 1.0) { if (d > 0.5) e += 0.1 * j; else d += 0.2; } gl_FragColor = vec4(d, e, "
+                    "e * 0.3, 1.0); }");
+    for (int i = 0; i < 12; i++) {
+        const float x = -.95 + i % 4 * .48, y = -.95 + i / 4 * .64;
+        glUniform1f(glGetUniformLocation(p, "n"), N[i]);
+        glUniform1f(glGetUniformLocation(p, "most"), i & 1 ? 100 : 4);
+        quad(x, y, x + .44, y + .6, 0, 1, 1);
+    }
+}
+/* branches, loops and breaks in the vertex shader, each vertex its own way through them */
+static void s_vertex_flow(void)
+{
+    enum { X = 24, Y = 16 };
+    static float p[Y * (X - 1) * 6][2], a[Y * (X - 1) * 6][4];
+    const char *const usual = VS;
+    VS = "attribute vec4 p; attribute vec4 a; varying vec4 v; uniform mat4 m; uniform float k; void main() { gl_Position "
+         "= m * p; float s = 0.0, t = a.y, n = floor(a.x * 9.0); vec2 q = vec2(0.0); for (float i = 0.0; i < k; i += "
+         "1.0) { if (i >= n) break; if (fract(i * 0.5) < 0.25) s += 0.1; else { t = fract(t * 1.5 + 0.1); if (t > 0.8) "
+         "{ q.x = 1.0; break; } q.y += t * 0.1; } } if (a.z > 0.5) { if (a.x > 0.5) s = 1.0 - s; else t *= 0.5; } else "
+         "gl_Position.x += 0.01; for (float j = 0.0; j < k - 8.0; j += 1.0) s *= 0.95; v = vec4(s, t, q.x * 0.5 + "
+         "q.y, 1.0); }";
+    GLuint g = prog("void main() { gl_FragColor = v; }");
+    VS = usual;
+    glUniform1f(glGetUniformLocation(g, "k"), 12);
+    int n = 0;
+    for (int y = 0; y < Y; y++)
+        for (int x = 0; x < X - 1; x++)
+            for (int c = 0; c < 6; c++, n++) {
+                static const int DX[] = {0, 1, 0, 1, 1, 0}, DY[] = {0, 0, 1, 0, 1, 1};
+                const int i = x + DX[c], j = y + DY[c];
+                p[n][0] = -.95 + 1.9 * i / (X - 1);
+                p[n][1] = -.95 + 1.9 * j / Y;
+                a[n][0] = i / (X - 1.);
+                a[n][1] = j / (double)Y;
+                a[n][2] = (i * 7 + j * 3) % 5 / 4.;
+                a[n][3] = 1;
+            }
+    arr(p[0], 2, a[0], 4);
+    glDrawArrays(GL_TRIANGLES, 0, n);
+}
 static void s_math(void)
 {
     prog("void main() { vec2 q = v.xy * 4.0 - 2.0; float r = length(q); gl_FragColor = vec4(0.5 + 0.5 * sin(r * 6.0), "
@@ -1238,6 +1284,8 @@ static const struct {
          S(fragcoord),
          S(discard),
          S(branch_loop),
+         S(loop_rounds),
+         S(vertex_flow),
          S(math),
          S(fbo),
          S(fbo_big),

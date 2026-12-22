@@ -1,11 +1,14 @@
 // One shader component on 24-bit floats (1.7.16, bias 63). One result per clock, 10 clocks latency.
 // Bit-exact with model/pinedra/es2/f24.py. op: 0 a*b+c, 1 min, 2 max, 3 a<0?b:c, 4 a<b, 5 a>=b, 6 floor(a),
 // 7 a*b: a product that leaves c, and so the instruction's uniform, free.
+// With `frac`, op 0 gives the sum less its floor, taken from the sum's bits before they are rounded (f24.py). Only in lanes
+// built with FRAC.
 // f24_dot3 adds the products of three lanes; the first of them, with `dot`, rounds that sum in place of its own.
-module f24_lane (
+module f24_lane #(parameter bit FRAC = 1'b0) (
     input  logic        clk,
     input  logic [2:0]  op,
     input  logic        sat,
+    input  logic        frac,           // 6 clocks after a, b and c
     input  logic [23:0] a, b, c,
     output logic [23:0] r,
     output logic [30:0] prod,           // a*b, 3 clocks after them: is 0, sign, 9 bits of exponent, 20 of mantissa
@@ -43,7 +46,20 @@ module f24_lane (
         for (int i = 0; i < 25; i++) if (v[i]) clz25 = 5'(24 - i);
     endfunction
     logic [4:0] lz7;
-    assign lz7 = clz25(t7);
+    // the fraction (FRAC): of the sum's bits, 2^(i - 150) times 2^be7 each, those below the point. A negative sum's is the
+    // complement, with ones from below. If the sum is below 1/4 in size, the complement also has ones from above: then its
+    // top bit is 1/2, and the shifter takes 25 bits from ones and the complement in a row
+    logic [24:0] mask7, u7, low8; (* altera_attribute = "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF" *) logic neg7, tiny7, fr7;
+    generate if (FRAC) begin : g_f
+        always_ff @(posedge clk) begin
+            fr7 <= frac; neg7 <= frac && bs6; tiny7 <= frac && bs6 && be6 < 9'd125;
+            for (int i = 0; i < 25; i++) mask7[i] <= !frac || be6 < 9'(150 - i);
+        end
+    end else begin : g_f
+        assign fr7 = 1'b0; assign mask7 = '1; assign neg7 = 1'b0; assign tiny7 = 1'b0;
+    end endgenerate
+    assign u7 = (t7 ^ {25{neg7}}) & mask7;
+    assign lz7 = clz25(u7);
     logic [4:0] lz7r; logic [24:0] t7r; logic [8:0] be7r; logic bs7r, z7r, ones;
     assign prod = {pz3, ps3, pe3, pm3};
 
@@ -78,10 +94,16 @@ module f24_lane (
         t7 <= sub6 ? {1'b0, bm6} - {1'b0, sm6} : {1'b0, bm6} + {1'b0, sm6};
         be7 <= be6; bs7 <= bs6; z7 <= z6;
 
-        lz7r <= lz7; t7r <= t7; be7r <= be7; bs7r <= bs7; z7r <= z7 || t7 == 0; ones <= 1'b0;
-        if (dot) {z7r, bs7r, ones, be7r, lz7r, t7r} <= sum;
+        lz7r <= lz7; t7r <= u7; be7r <= be7; bs7r <= bs7; z7r <= z7 || (t7 & mask7) == 0; ones <= neg7; low8 <= {25{neg7}};
+        if (FRAC) begin
+            if (fr7) bs7r <= 1'b0;
+            if (tiny7) begin
+                t7r <= '1; low8 <= ~t7; be7r <= be7 > 9'd100 ? be7 + 9'd25 : 9'd125; lz7r <= be7 > 9'd100 ? 5'(be7 - 9'd100) : 5'd0;
+            end
+        end
+        if (dot) begin {z7r, bs7r, ones, be7r, lz7r, t7r} <= sum; low8 <= {25{sum[39]}}; end
 
-        n8 <= 25'(({t7r, {25{ones}}} << lz7r) >> 25);
+        n8 <= 25'(({t7r, FRAC ? low8 : {25{ones}}} << lz7r) >> 25);
         e8 <= {1'b0, be7r} - 10'd63 - {5'd0, lz7r};     // +1 - 64
         bs8 <= bs7r; z8 <= z7r;
     end

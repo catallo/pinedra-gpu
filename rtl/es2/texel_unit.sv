@@ -111,7 +111,7 @@ module texel_unit #(
     logic        rq_pop, rq_v; logic [$clog2(RQ):0] rq_n;
     logic [1:0][2:0] r_face; logic [1:0][42:0] r_u, r_v; logic [4:0] r_at;
     wire         row_in = c_v_ && !c.step;
-    sync_fifo #(.W(5 + 2 * 89), .DEPTH(RQ)) u_rq (.clk, .rst, .wr(row_in), .din({c.at, c.face, c_u[1], c_u[0], c_v[1], c_v[0]}),
+    sync_fifo #(.W(5 + 2 * 89), .DEPTH(RQ), .RAMSTYLE("M10K, no_rw_check")) u_rq (.clk, .rst, .wr(row_in), .din({c.at, c.face, c_u[1], c_u[0], c_v[1], c_v[0]}),
         .pop(rq_pop), .dout({r_at, r_face, r_u, r_v}), .dvalid(rq_v), .count(rq_n));
     // a quad's three rows and what is between the request and the queue
     always_ff @(posedge clk) rq_room <= !rst && rq_n < ($clog2(RQ) + 1)'(RQ - 16);
@@ -142,7 +142,7 @@ module texel_unit #(
     // ------------------------------------------------------------------ the levels of a row's pixels
     logic        bq_v, bq_row; logic [1:0][21:0] bq_bias; logic [4:0] bq_at;
     logic        lg;                        // a row's levels are asked for
-    sync_fifo #(.W(50), .DEPTH(RQ)) u_bq (.clk, .rst, .wr(row_in), .din({c.row, c.at, c.bias}), .pop(lg), .dout({bq_row, bq_at, bq_bias}),
+    sync_fifo #(.W(50), .DEPTH(RQ), .RAMSTYLE("M10K, no_rw_check")) u_bq (.clk, .rst, .wr(row_in), .din({c.row, c.at, c.bias}), .pop(lg), .dout({bq_row, bq_at, bq_bias}),
         .dvalid(bq_v), .count());
     assign lg = bq_v && lf_v;
     assign lf_pop = lg && bq_row;
@@ -171,7 +171,7 @@ module texel_unit #(
     assign rq_pop = go && (second || !two);
     always_ff @(posedge clk) second <= !rst && (go ? two && !second : second);
     // p: the pass with its texture
-    logic [AL:0] pv; pass_t p; mode_t pm; logic [25:0] pb; size_t ps; logic pc;
+    logic [AL:0] pv; pass_t p; mode_t pm; logic [25:0] pb; size_t ps; logic pc; logic [7:0] pq; logic [20:0] pf [3];
     logic [1:0][42:0] p_u, p_v; logic [1:0][2:0] p_face; logic [1:0][3:0] p_lev;
     wire  [49:0] r_cf = cf_c[r_at];
     always_ff @(posedge clk) begin
@@ -181,7 +181,7 @@ module texel_unit #(
             p.f[i] <= second ? s_l[i].f : 8'd0; p.lin[i] <= s_l[i].lin;
             p_lev[i] <= second ? s_l[i].l1 : s_l[i].l0;
         end
-        {pb, pm} <= r_cf; pc <= cube[r_at]; ps <= sides(cf_t[r_at], r_cf[3:0], r_cf[7:4]);
+        {pb, pm} <= r_cf; pc <= cube[r_at]; pq <= cf_q[r_at]; pf[0] <= cf_f[r_at]; pf[1] <= pf[0]; pf[2] <= pf[1]; ps <= sides(cf_t[r_at], r_cf[3:0], r_cf[7:4]);
         p_u <= r_u; p_v <= r_v; p_face <= r_face;
     end
 
@@ -204,34 +204,45 @@ module texel_unit #(
         r.ones = l > hi ? l - hi - 4'd1 : 4'd0;
         return r;
     endfunction
-    logic [3:0] bp, bq;                     // log2 of the blocks in a row, and of the rows of blocks
+    // of each texture, when its descriptor comes: log2 of the blocks in a row and of the rows of blocks, and the lines of
+    // all its levels, which a face of a cube map takes. No quad needs them before 3 clocks have passed
+    (* ramstyle = "MLAB, no_rw_check" *) logic [7:0]  cf_q [32];
+    (* ramstyle = "MLAB, no_rw_check" *) logic [20:0] cf_f [32];
+    mode_t dm; logic [3:0] bp, bq, dt; logic [3:1] dv; logic [4:0] da [1:3]; logic [7:0] dq; sum_t gf; logic [20:0] face_len;
+    always_ff @(posedge clk) begin
+        dv <= rst ? 3'd0 : {dv[2:1], d_we[0]};
+        da[1] <= d_at[0]; da[2] <= da[1]; da[3] <= da[2];
+        dm <= dw0[23:0];
+        dq <= {bp, bq}; dt <= dm.top + 4'd1;
+        gf <= sum_below(dq[7:4], dq[3:0], dt);
+        if (dv[2]) cf_q[da[2]] <= dq;
+        if (dv[3]) cf_f[da[3]] <= face_len;
+    end
+    assign face_len = gf.bits + 21'(gf.ones);
     always_comb begin
         logic [2:0] x, y;
-        case (bpp_of(pm.fmt))
+        case (bpp_of(dm.fmt))
             2'd0:    begin x = 3'd2; y = 3'd2; end
             2'd1:    begin x = 3'd3; y = 3'd2; end
             2'd2:    begin x = 3'd3; y = 3'd3; end
             default: begin x = 3'd4; y = 3'd0; end
         endcase
-        bp = pm.lw > {1'b0, x} ? pm.lw - {1'b0, x} : 4'd0;
-        bq = pm.lh > {1'b0, y} ? pm.lh - {1'b0, y} : 4'd0;
+        bp = dm.lw > {1'b0, x} ? dm.lw - {1'b0, x} : 4'd0;
+        bq = dm.lh > {1'b0, y} ? dm.lh - {1'b0, y} : 4'd0;
     end
-    sum_t g1 [2], gf; logic [1:0][2:0] face1; logic [25:0] pb1, pb2; 
-    logic [20:0] g2 [2], gf2; logic [23:0] fo2 [2]; logic [25:0] base [2]; logic [1:0][2:0] face2;
-    logic [20:0] face_len; assign face_len = gf.bits + 21'(gf.ones);
+    sum_t g1 [2]; logic [1:0][2:0] face1; logic [25:0] pb1, pb2; 
+    logic [20:0] g2 [2]; logic [23:0] fo2 [2]; logic [25:0] base [2]; logic [1:0][2:0] face2;
     always_ff @(posedge clk) begin
         for (int i = 0; i < 2; i++) begin
-            g1[i] <= sum_below(bp, bq, p_lev[i]);
+            g1[i] <= sum_below(pq[7:4], pq[3:0], p_lev[i]);
             g2[i] <= g1[i].bits + 21'(g1[i].ones);
             base[i] <= pb2 + 26'(g2[i]) + 26'(fo2[i]);
         end
-        gf <= sum_below(bp, bq, pm.top + 4'd1);
         face1 <= pc ? p_face : 6'd0; pb1 <= pb; pb2 <= pb1;
     end
     // a face is as long as all its levels
-    always_ff @(posedge clk) begin
-        gf2 <= face_len; face2 <= face1;
-    end
+    wire [20:0] gf2 = pf[2];
+    always_ff @(posedge clk) face2 <= face1;
     always_comb for (int i = 0; i < 2; i++)
         fo2[i] = (face2[i][0] ? 24'(gf2) : 24'd0) + (face2[i][1] ? {2'd0, gf2, 1'b0} : 24'd0) + (face2[i][2] ? {1'd0, gf2, 2'b00} : 24'd0);
 

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 /* Reads TGSI programs between lines "FRAG" and "END" from stdin; a line "KEY
  * abcd n" sets the swizzle of sampler n, "DOT 1" lets it use the core's dot
- * product, and "ONES n" says which varyings are 1 (mf_key.ones). Prints each
+ * product, "EARLY 1" fetch texels before the program, "NARROW 1" use a core of level 8, "PACK 1" let varyings share registers (level 9),
+ * "LINK a b c d e f g h" (hexadecimal) says which components of the varyings are equal (mf_key.link), and "ONES n" says which varyings are 1 (mf_key.ones). Prints each
  * compiled program for test_compiler.py. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -28,6 +29,25 @@ int main(void)
         }
         if (!strncmp(line, "DOT", 3)) {
             key.dot = line[4] == '1';
+            continue;
+        }
+        if (!strncmp(line, "EARLY", 5)) {
+            key.early = line[6] == '1';
+            continue;
+        }
+        if (!strncmp(line, "LINK", 4)) {
+            char *e = line + 4;
+            for (int k = 0; k < 8; k++)
+                key.link[k] = strtoul(e, &e, 16);
+            continue;
+        }
+        if (!strncmp(line, "PACK", 4)) {
+            key.pack = line[5] == '1';
+            continue;
+        }
+        if (!strncmp(line, "NARROW", 6)) {
+            key.narrow = line[7] >= '1';
+            key.grey = line[7] == '2';
             continue;
         }
         if (!strncmp(line, "ONES", 4)) {
@@ -63,15 +83,27 @@ int main(void)
                 if (s->imm)
                     printf(" i%.9g", s->value);
                 else
-                    printf(" c%u.%u", s->index, s->comp);
+                    printf(" c%u.%u*%.9g", s->index, s->comp, s->value);
             }
         printf(" from");
         for (unsigned k = 0; k < p.varyings; k++)
-            printf(" %u", p.from[k]);
+        {
+            printf(" :");
+            for (unsigned x = 0; x < p.var[k].comps; x++)
+                printf("%u%u", p.var[k].from[x], p.var[k].sel[x]);
+        }
         if (p.coord)
             printf(" %u", p.inputs);
         if (p.face)
             printf(" F");
+        for (unsigned k = 0; k < 2; k++)
+            if (p.early >> 8 * k & 64)
+                printf(" E%u", (p.early >> 8 * k & 191) | k << 8);
+        if (p.narrow)
+            printf(" N");
+        struct mf_link l;
+        if (mf_links(tok, &l, 1))
+            printf(" L%x", l.link);
         printf("\n");
         mf_prog_free(&p);
     }

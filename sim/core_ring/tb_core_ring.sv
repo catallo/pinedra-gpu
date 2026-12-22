@@ -79,6 +79,7 @@ module tb_core_ring;
     logic        pic_fill;                 // core 1.5.0: Full screen (option bit 7), not used here
     logic        opt_set;
     logic [63:0] opt_new;
+    logic        tx_rd, tx_busy = 1, tx_dout_ready = 0; logic [28:0] tx_addr; logic [7:0] tx_burstcnt; logic [63:0] tx_dout = '0;  // not used: TEXPORT is 0
     core_top #(.POLL(64)) dut (.*);
 
     logic [63:0] mem [logic [28:0]];

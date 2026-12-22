@@ -1,4 +1,4 @@
-"""A scene of several frames for tb_es2_top.sv: gen.py SEED
+"""A scene of several frames for tb_es2_top.sv: gen.py SEED or meshS
 
 ring.hex: the command words. mem.hex: {address, word} of the memory before them, want.hex: the words that are different
 afterwards. info.txt: the number of command words and of frames."""
@@ -19,14 +19,15 @@ from pinedra.es2.commands import DISCARD, KEEP_DEPTH, LOAD_DEPTH, OFFSCREEN  # n
 FENCE = 0x31001000
 TARGETS = [(0x100000, 0x180000), (0x140000, 0x1C0000)]  # colour, depth
 
-r = random.Random(int(sys.argv[1]))
+mesh = sys.argv[1].removeprefix("mesh") if sys.argv[1].startswith("mesh") else None
+r = random.Random(int(sys.argv[1]) if mesh is None else 1)
 s = Scene(1, 1)
 s.cw.words.clear()
 for a in range(0x100000, 0x200000, 1 << 16):
     s.mem.write(a, r.randbytes(1 << 16))
 textures = frames.random_textures(r, s)
 shaders = [frames.Shader(r, s, r.random() < 0.3) for _ in range(r.choice([2, 5, 9]))]
-count = r.choice([2, 3, 5])
+count = r.choice([2, 3, 5]) if mesh is None else 4
 targets = [(*t, r.randrange(1, 170), r.randrange(1, 130)) for t in TARGETS]
 # a target as a texture: what one frame draws, a later one reads (SPEC §8.2, format 8)
 rows = [
@@ -34,7 +35,11 @@ rows = [
     for c, _, w, h in targets
 ]
 size = 0
-for n in range(count):
+for n in range(count if mesh else 0):  # meshS: 4 pictures of small triangles (es2_tile/gen.py), for +prof
+    s.target(TARGETS[0][0], 320, 240, TARGETS[0][1])
+    frames.mesh_draw(s, int(mesh))
+    s.cw.frame_end(DISCARD)
+for n in range(0 if mesh else count):
     k = r.randrange(2)
     color, depth, w, h = targets[k]
     s.target(color, w, h, depth)

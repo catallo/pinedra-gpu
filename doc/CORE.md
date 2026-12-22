@@ -36,7 +36,9 @@ aligned.
 | 4 | [63:32] | with the parameter `ES2`: base of depth and stencil (byte address, 64-aligned); else 0 |
 | 5 | [31:0] | fence address (byte address, 4-aligned); 0 = none |
 | 5 | [63:32] | fence value, written when the frame is complete |
-| 6–7 | | reserved, 0 |
+| 6 | [31:3], [0] | with the parameter `ES2`: the clear map's address (0 = none), `FORGET` (`SPEC_ES2.md` §7); else 0 |
+| 6 | [63:32] | with the parameter `ES2`: the clear map's colour, as stored; else 0 |
+| 7 | | reserved, 0 |
 
 ## 2. Tile table and tile lists
 
@@ -48,7 +50,8 @@ loaded, not written, SPEC §4.3).
 A list chunk is 64 bytes, 16 × 32-bit entries: entries 0 to 14 are the
 records in submission order, each the record's byte address (64-aligned)
 with its length in 64-byte lines in bits [3:0] (as in its header, §3.1), so
-the renderer reads a record in one burst; 0 ends the list. Entry 15 is the
+the renderer reads a record in one burst (in the ES2 profile bits [5:4] say how many
+pairs of words at its end are not read: a triangle's padding, half of a clear's line); 0 ends the list. Entry 15 is the
 address of the next chunk (0 = none). The binner allocates chunks from the
 bin heap; a tile's list is the chain.
 
@@ -273,7 +276,7 @@ for it, and never for the other.
   core's levels, so the list at 0x10 is its list (that list's clauses on
   drawing are the GL core's alone). The GL core's interface level is its
   own level. A variant's is the GL level of the shared files it was built
-  with: 21 in the ES2 profile's core at its levels 1 to 4.
+  with: 21 in the ES2 profile's core at its levels 1 to 10.
 
 Why two numbers: Pinedra Collection's daemon offered the OSD's "Quit to
 Pinedra Collection" from level 17 of the word at 0x14. The ES2 profile's

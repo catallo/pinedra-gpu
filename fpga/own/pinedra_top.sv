@@ -130,6 +130,7 @@ module pinedra_top #(
     logic [7:0]  p1_bcnt, p1_be;
     logic [63:0] p1_din, p1_dout;
     logic        p2_rd, p2_busy, p2_dout_ready;
+    logic [7:0]  p2_bcnt;
     logic [28:0] p2_addr;
     logic [63:0] p2_dout;
     logic        spi_clk, spi_mosi, spi_ss_n, spi_miso;
@@ -145,7 +146,13 @@ module pinedra_top #(
         .m0_dout(p0_dout), .m0_dout_ready(p0_dout_ready),
         .m1_clk(clk), .m1_rd(p1_rd), .m1_we(p1_we), .m1_addr(p1_addr), .m1_bcnt(p1_bcnt), .m1_din(p1_din),
         .m1_be(p1_be), .m1_busy(p1_busy), .m1_dout(p1_dout), .m1_dout_ready(p1_dout_ready),
-        .m2_clk(clk_aud), .m2_rd(p2_rd), .m2_addr(p2_addr), .m2_busy(p2_busy), .m2_dout(p2_dout),
+        
+`ifdef PND_ES2
+        .m2_clk(clk),
+`else
+        .m2_clk(clk_aud),
+`endif
+        .m2_rd(p2_rd), .m2_addr(p2_addr), .m2_bcnt(p2_bcnt), .m2_busy(p2_busy), .m2_dout(p2_dout),
         .m2_dout_ready(p2_dout_ready),
         .irq({vid_vs, h_vs}),
         .spi_clk, .spi_mosi, .spi_ss_n, .spi_miso,
@@ -284,8 +291,9 @@ module pinedra_top #(
         .p_rd(p1_rd), .p_we(p1_we), .p_addr(p1_addr), .p_bcnt(p1_bcnt), .p_din(p1_din), .p_be(p1_be),
         .p_busy(p1_busy), .p_dout(p1_dout), .p_dout_ready(p1_dout_ready));
 
+    logic       y_rst;                               // the third port's guard, where the core reads through it (ES2)
     logic [2:0] crst_s;
-    always_ff @(posedge clk) crst_s <= {crst_s[1:0], g1_rst | rst};
+    always_ff @(posedge clk) crst_s <= {crst_s[1:0], g1_rst | y_rst | rst};
     wire core_rst = crst_s[2];
 
     logic        rendering, vbl, shown, c_wait;
@@ -303,16 +311,21 @@ module pinedra_top #(
         vid_lines    <= opt[4:3];
         vsync_analog <= opt[6];
     end
+    logic        x_rd, x_busy, x_dout_ready;         // the texture cache's reads, through the third port (ES2)
+    logic [28:0] x_addr;
+    logic [7:0]  x_bcnt;
+    logic [63:0] x_dout;
     /* verilator lint_off PINCONNECTEMPTY */
     // PND_ES2: the OpenGL ES 2.0 profile (doc/SPEC_ES2.md §8), with the files of files_es2.qip
 `ifdef PND_ES2
-    core_top #(.CLK_MHZ(CLK_MHZ), .ES2(1'b1), .VERSION(32'd4), .UCODE("setup_prog.hex")) u_core (
+    core_top #(.CLK_MHZ(CLK_MHZ), .ES2(1'b1), .TEXPORT(1'b1), .VERSION(32'd10), .UCODE("setup_prog.hex")) u_core (
 `else
     core_top #(.CLK_MHZ(CLK_MHZ)) u_core (
 `endif
         .clk, .clk_2x, .rst(core_rst),
         .ddr_rd(c_rd), .ddr_we(c_we), .ddr_addr(c_addr), .ddr_burstcnt(c_bcnt), .ddr_din(c_din), .ddr_be(c_be),
         .ddr_busy(c_busy), .ddr_dout(c_dout), .ddr_dout_ready(c_dout_ready),
+        .tx_rd(x_rd), .tx_addr(x_addr), .tx_burstcnt(x_bcnt), .tx_busy(x_busy), .tx_dout(x_dout), .tx_dout_ready(x_dout_ready),
         .fb_base, .fb_w, .fb_h, .fb_stride, .rendering, .hdmi_vbl(vbl),
         .hdmi_wait(c_wait), .hdmi_waits(1'b1),       // the output waits for a frame when asked (section 17)
         .vid_31k, .vid_50hz, .vid_lines, .vsync_analog,
@@ -486,6 +499,29 @@ module pinedra_top #(
     logic [63:0] s_dout;
     logic [15:0] snd_l, snd_r;
     logic        i2s_bclk, i2s_lrclk, i2s_data, spdif, dac_l, dac_r;
+`ifdef PND_ES2
+    // the port is the core clock's, and the texture cache reads through it too (port_share.sv)
+    logic        y_rd, y_busy, y_dout_ready;
+    logic [28:0] y_addr;
+    logic [7:0]  y_bcnt;
+    logic [63:0] y_dout;
+    logic [2:0]  y_rst_s;
+    always_ff @(posedge clk_aud) y_rst_s <= {y_rst_s[1:0], y_rst};
+    assign g2_rst = y_rst_s[2] | stop2_s[2] | arst_s[2];
+    /* verilator lint_off PINCONNECTEMPTY */
+    mem_guard #(.AW(29), .DW(64)) u_g2 (.clk, .rst, .stop(stop1_s[2]), .u_rst(y_rst),
+        .u_rd(y_rd), .u_we(1'b0), .u_addr(y_addr), .u_bcnt(y_bcnt), .u_din(64'd0), .u_be(8'd0),
+        .u_busy(y_busy), .u_dout(y_dout), .u_dout_ready(y_dout_ready),
+        .p_rd(p2_rd), .p_we(), .p_addr(p2_addr), .p_bcnt(p2_bcnt), .p_din(), .p_be(),
+        .p_busy(p2_busy), .p_dout(p2_dout), .p_dout_ready(p2_dout_ready));
+    /* verilator lint_on PINCONNECTEMPTY */
+    port_share u_share (.clk, .rst(y_rst | rst), .t_rd(x_rd), .t_addr(x_addr), .t_bcnt(x_bcnt), .t_busy(x_busy), .t_dout(x_dout),
+        .t_dout_ready(x_dout_ready), .sclk(clk_aud), .srst(g2_rst), .s_rd, .s_addr, .s_busy, .s_dout, .s_dout_ready,
+        .p_rd(y_rd), .p_addr(y_addr), .p_bcnt(y_bcnt), .p_busy(y_busy), .p_dout(y_dout), .p_dout_ready(y_dout_ready));
+`else
+    assign p2_bcnt = 8'd1;
+    assign y_rst = 1'b0;
+    assign {x_busy, x_dout_ready, x_dout} = '0;
     /* verilator lint_off PINCONNECTEMPTY */
     mem_guard #(.AW(29), .DW(64)) u_g2 (.clk(clk_aud), .rst(arst_s[2]), .stop(stop2_s[2]), .u_rst(g2_rst),
         .u_rd(s_rd), .u_we(1'b0), .u_addr(s_addr), .u_bcnt(8'd1), .u_din(64'd0), .u_be(8'd0),
@@ -493,6 +529,7 @@ module pinedra_top #(
         .p_rd(p2_rd), .p_we(), .p_addr(p2_addr), .p_bcnt(), .p_din(), .p_be(),
         .p_busy(p2_busy), .p_dout(p2_dout), .p_dout_ready(p2_dout_ready));
     /* verilator lint_on PINCONNECTEMPTY */
+`endif
     snd_ring u_snd (.clk(clk_aud), .rst(g2_rst), .spi_clk, .spi_ss_n, .spi_mosi, .spi_miso,
         .m_rd(s_rd), .m_addr(s_addr), .m_busy(s_busy), .m_dout(s_dout), .m_dout_ready(s_dout_ready),
         .volume, .tick, .out_l(snd_l), .out_r(snd_r));

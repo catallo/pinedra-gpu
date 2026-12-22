@@ -155,12 +155,13 @@ module binner #(
     logic        fresh;                      // no record in this frame yet: rtop and room from bin_lines
     logic [3:0]  lines;
     logic [RW-1:0] nwords;                     // words of the record before the zero padding
+    wire  [2:0]  pad = 3'd0 - nwords[2:0];          // words of padding behind it
     logic        is_clear;
     logic [63:0] clr_w0;
     logic [11:0] bx0, by0, bx1, by1;
     logic [6:0]  tx0, tx1, ty0, ty1, tx, ty;
     logic [TA-1:0] row_base, ti;
-    logic [31:0] rec_addr;                   // list entry of the current record: byte address | lines
+    logic [31:0] rec_addr;                   // list entry of the current record: byte address | padding | lines
     logic [RW-1:0] rw;                       // record word being requested
     logic [3:0]  rv;                         // read pipeline: valid, aligned with rd_data at [3]
     logic [RW-1:0] rw_p [4];                   // ... and the word index
@@ -222,6 +223,23 @@ module binner #(
         return bin_base + {4'd0, ln, 6'd0};
     endfunction
 
+    // the next word of the record in the setup unit's slot
+    task automatic word();
+        rd_addr <= {rec_slot, rw}; rv[0] <= 1'b1; rw_p[0] <= rw; rw <= rw + RW'(1);
+    endtask
+    // the box's tiles
+    task automatic range();
+        tx0 <= 7'(bx0 >> 5); tx1 <= 7'((bx1 - 12'd1) >> 5);
+        ty0 <= 7'(by0 >> 5); ty1 <= 7'((by1 - 12'd1) >> 5);
+        tx <= 7'(bx0 >> 5); ty <= 7'(by0 >> 5);
+        row_base <= TA'(7'(by0 >> 5) * tiles_x);
+`ifdef BINNER_TILE_TEST
+        t_left <= 1'b0;
+`endif
+    endtask
+    logic low;                               // too few lines free for the longest record (with COMPS)
+    always_ff @(posedge clk) low <= room < 22'd16;
+
     assign idle = (st == B_IDLE) && !qf_v && !m_we && (df_count == '0) && !rec_valid;
     assign clr_ready = (st == B_IDLE) && !rec_valid;
 
@@ -242,7 +260,18 @@ module binner #(
             if (fe_i == (TA+1)'(MAXT - 1)) st <= B_IDLE;
         end
         B_IDLE: begin
-            if (rec_valid) begin
+            if (VC && rec_valid) begin       // its words from the first one on, once there is room for the longest record
+                is_clear <= 1'b0; hw <= 2'd0;
+                if (fresh) begin
+                    rtop <= bin_lines; fresh <= 1'b0; st <= B_DROP;     // `low` follows
+                    room <= (bin_lines > 22'(CHUNK_START)) ? bin_lines - 22'(CHUNK_START) : 22'd0;
+                end else if (low) begin
+                    overflow <= 1'b1; rec_release <= 1'b1; st <= B_DROP;
+                end else if (qf_count < 5'd15 && df_count <= (RW+2)'(DD - 112)) begin
+                    word();
+                    st <= B_HDR0;
+                end
+            end else if (rec_valid) begin
                 is_clear <= 1'b0;
                 rd_addr <= {rec_slot, RW'(0)};
                 hw <= 2'd0;
@@ -268,8 +297,8 @@ module binner #(
             end
         end
         // word w is requested in cycle c (rd_addr valid in c + 1) and arrives in c + 4
-        B_HDR0: begin rd_addr <= {rec_slot, RW'(1)}; st <= B_HDR1; end
-        B_HDR1: begin hw <= hw + 2'd1; if (hw == 2'd1) st <= B_HDR2; end
+        B_HDR0: begin rd_addr <= {rec_slot, RW'(1)}; if (VC) word(); st <= B_HDR1; end
+        B_HDR1: begin hw <= hw + 2'd1; if (VC) word(); if (hw == 2'd1) st <= B_HDR2; end
         B_HDR2: begin                    // word 0 arrives
             lines <= rd_data[7:4];
             rline <= rtop - 22'(rd_data[7:4]);
@@ -279,13 +308,14 @@ module binner #(
 `ifdef BINNER_TILE_TEST
             e_tri <= rd_data[3:0] == 4'd0;
 `endif
+            if (VC) word();
             st <= B_HDR3;
         end
         B_HDR3: begin                    // word 1 arrives (records); tile range
             if (!is_clear) begin bx1 <= rd_data[11:0]; by1 <= rd_data[23:12]; end
             st <= B_REC;
-            rw <= '0;
-            if (room < 22'(lines)) begin
+            if (VC && !is_clear) word(); else rw <= '0;
+            if ((!VC || is_clear) && room < 22'(lines)) begin
                 overflow <= 1'b1;
                 if (!is_clear) rec_release <= 1'b1;
                 // one clock before B_IDLE: the setup unit's release count (p_rel) moves the clock
@@ -294,41 +324,41 @@ module binner #(
                 // rec_valid stayed high, the binner looping on empty slots and never taking the
                 // frame end (a hang of the whole core: Jedi Academy, 2026-11-01)
                 st <= B_DROP;
-            end else if (!(qf_count < 5'd15 && df_count <= (VC ? (RW+2)'(DD - 112) : (RW+2)'(16))))
+            end else if ((!VC || is_clear) && !(qf_count < 5'd15 && df_count <= (VC ? (RW+2)'(DD - 112) : (RW+2)'(16))))
                 st <= B_HDR3;            // wait for room for the whole record
             else begin
-                rec_addr <= line_byte(rline) | {28'd0, lines};         // list entry: address | lines
-                qf_wr <= 1'b1; qf_din <= {8'({lines, 3'd0}), line_word(rline, 3'd0)};
+                // list entry: address | lines; with COMPS also how many pairs of words of the last line are not to be read: a triangle's
+                // padding, and half of a clear's line
+                rec_addr <= line_byte(rline) | {26'd0, !VC ? 2'd0 : is_clear ? 2'd2 : pad[2:1], lines};
+                qf_wr <= 1'b1; qf_din <= {VC && !is_clear ? 8'(nwords) : 8'({lines, 3'd0}), line_word(rline, 3'd0)};
                 rtop <= rline;
                 room <= room - 22'(lines);
                 st_records <= st_records + 32'd1;
             end
         end
         B_REC: begin                     // stream the record words into the FIFO
-            if (!is_clear) begin
-                rd_addr <= {rec_slot, rw};
-                rv[0] <= 1'b1;
-                rw_p[0] <= rw;
-            end else begin
+            if (!is_clear) word();
+            else begin
                 df_wr <= 1'b1; df_din <= {8'hFF, (rw == '0) ? clr_w0 : 64'd0};
+                rw <= rw + RW'(1);
             end
-            rw <= rw + RW'(1);
             if (rw == RW'({lines, 3'd0}) - RW'(1)) st <= B_RECDRAIN;
+            // with COMPS the padding is not written, and the tiles begin at once: the first entry goes into the FIFO five
+            // clocks later at the earliest, behind the record's last word
+            if (VC) range();
+            if (VC && !is_clear && rw == nwords - RW'(1)) begin
+                rec_release <= e_ready;
+                st <= e_ready ? B_TILE : B_RECDRAIN;
+            end
         end
         B_RECDRAIN: if ((rv == 4'd0 && e_ready) || is_clear) begin
             if (!is_clear) rec_release <= 1'b1;
-            // tile range
-            tx0 <= 7'(bx0 >> 5); tx1 <= 7'((bx1 - 12'd1) >> 5);
-            ty0 <= 7'(by0 >> 5); ty1 <= 7'((by1 - 12'd1) >> 5);
-            tx <= 7'(bx0 >> 5); ty <= 7'(by0 >> 5);
-            row_base <= TA'(7'(by0 >> 5) * tiles_x);
+            range();
             st <= B_TILE;
-`ifdef BINNER_TILE_TEST
-            t_left <= 1'b0;
-`endif
         end
         // ---------------------------------------------------------- per tile
         B_TILE: begin
+            if (VC) rw <= '0;                // for the next record
             ti <= row_base + TA'(tx);
             t_raddr <= row_base + TA'(tx);
             st <= B_TRD1;
@@ -343,7 +373,7 @@ module binner #(
         B_TRD2: st <= B_TACT;
         B_TACT: begin
             // room for the largest action: a link beat and a new chunk
-            if (qf_count < 5'd14 && df_count <= 7'd52) begin
+            if (qf_count < 5'd14 && df_count <= (RW+2)'(DD - 12)) begin
                 cnt <= t_q[39:36]; tail <= t_q[35:18]; head <= t_q[17:0];
                 need_new <= (t_q[39:36] == 4'd0) || (t_q[39:36] == 4'd15);
                 need_link <= (t_q[39:36] == 4'd15);
@@ -450,12 +480,13 @@ module binner #(
         if (rst) begin
             st <= B_INIT; fe_i <= '0; cp <= CHUNK_START; fresh <= 1'b1; room <= 22'd0;
             overflow <= 1'b0; rv <= 4'd0; fe_rv <= 3'd0;
+            if (VC) rw <= '0;
             st_records <= 32'd0; st_refs <= 32'd0; st_skips <= 32'd0;
         end
         // record words arriving from setup_unit (three clocks after the address)
         if (rv[3]) begin
             df_wr <= 1'b1;
-            df_din <= {8'hFF, (rw_p[3] < nwords) ? rd_data : 64'd0};
+            df_din <= {8'hFF, (VC || rw_p[3] < nwords) ? rd_data : 64'd0};       // with COMPS no padding is asked for
         end
 `ifdef BINNER_TILE_TEST
         // the triangle's edges as they stream (words 3 to 8: E(R) / 256), then the box's first tile's bound in twelve

@@ -26,15 +26,14 @@
 // order, so exactly the records for which the sequencer changes state) has
 // its snapshot read as soon as its header is in, into a FIFO of its own, in
 // groups of three words too; the sequencer takes them beside the record's.
+// The ES2 profile has a reader of its own (rtl/es2/tile_fetch.sv).
 
 module rec_fetch #(
     parameter int GD = 128,                 // record groups buffered (a power of two), 3 words each
     parameter int RO = 2,                   // reads out at a time (more only lengthen the queue ahead of
                                             // snapshots and texture fills)
     parameter int SNAP_GROUPS = 8,          // groups of three words read of a state snapshot, 21 at most
-    parameter int SNAP_BYTES = 256,         // from one snapshot to the next, a power of two
-    parameter int COMPS = 0                 // components of varyings in a record at most, counted in its header
-                                            // (doc/SPEC_ES2.md §4); 0: the GL core's records
+    parameter int SNAP_BYTES = 256          // from one snapshot to the next, a power of two
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -65,8 +64,7 @@ module rec_fetch #(
     output logic [191:0] s_out
 );
     localparam logic [1:0] K_TILE = 2'd0, K_REC = 2'd1, K_TEND = 2'd2, K_DONE = 2'd3;
-    localparam bit VC = COMPS != 0;
-    localparam int BW = VC ? 7 : 6;        // bits for the beats of a read
+    localparam int BW = 6;                  // bits for the beats of a read
 
     // ------------------------------------------------------------------ FIFOs
     logic        cq_wr;
@@ -91,8 +89,7 @@ module rec_fetch #(
     logic [127:0] gb;                       // the group's words so far
     wire         rec_beat = m_dout_ready && !tq_dout[BW] && !tq_dout[BW+1];
     wire         snap_beat = m_dout_ready && tq_dout[BW+1];
-    wire  [BW-1:0] nw0 = (m_dout[3:0] == 4'd1) ? BW'(1) : VC ? BW'(15) + BW'(m_dout[62:57]) + BW'({m_dout[62:57], 1'b0})
-                         : BW'(30) + (m_dout[8] ? BW'(6) : BW'(0)) + (m_dout[9] ? BW'(6) : BW'(0));
+    wire  [BW-1:0] nw0 = (m_dout[3:0] == 4'd1) ? BW'(1) : BW'(30) + (m_dout[8] ? BW'(6) : BW'(0)) + (m_dout[9] ? BW'(6) : BW'(0));
     wire  [BW-1:0] ncur = (ub == '0) ? nw0 : nw;
     wire         keep = (rec_beat && (ub < ncur)) || snap_beat;
     wire         gend = keep && (gm == 2'd2 || (rec_beat && ub + BW'(1) == ncur));
@@ -101,12 +98,7 @@ module rec_fetch #(
     wire [191:0] dq_din = (gm == 2'd0) ? {128'd0, m_dout} : (gm == 2'd1) ? {64'd0, m_dout, gb[63:0]} : {m_dout, gb};
     // at the header: the words reserved for the read and not kept, as the groups count them
     wire  [3:0]  ng0 = (m_dout[3:0] == 4'd1) ? 4'd1 : 4'd10 + (m_dout[8] ? 4'd2 : 4'd0) + (m_dout[9] ? 4'd2 : 4'd0);
-    logic [6:0]  hrel;
-    generate if (VC) begin : g_len
-        assign hrel = (rec_beat && ub == '0) ? 7'(tq_dout[BW-1:0]) - ((m_dout[3:0] == 4'd1) ? 7'd3 : 7'd15 + 7'(m_dout[62:57]) + 7'({m_dout[62:57], 1'b0})) : 7'd0;
-    end else begin : g_len
-        assign hrel = (rec_beat && ub == '0) ? 7'(tq_dout[5:0]) - 7'(ng0) * 7'd3 : 7'd0;
-    end endgenerate
+    wire  [6:0]  hrel = (rec_beat && ub == '0) ? 7'(tq_dout[5:0]) - 7'(ng0) * 7'd3 : 7'd0;
     always_ff @(posedge clk) begin
         if (rec_beat && ub == '0) nw <= nw0;
         if (keep) begin

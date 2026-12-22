@@ -13,7 +13,8 @@ python3 -B /repo/model/es2_c/gen_tables.py $E/tables.h.new
 mkdir -p $D
 for f in /repo/driver/es2/pinedra/* /repo/driver/src/dev.c /repo/driver/src/dev.h /repo/driver/src/hud_core.c \
          /repo/driver/src/hud_core.h /repo/driver/src/hud_font.h /repo/driver/src/swap_rule.h /repo/driver/src/tv.c \
-         /repo/driver/src/tv.h /repo/driver/include/pinedra_area.h /repo/model/es2_c/pnd_es2.c \
+         /repo/driver/src/tv.h /repo/driver/src/cpu.c /repo/driver/src/cpu.h /repo/driver/src/cpu_clock.h \
+         /repo/driver/include/pinedra_area.h /repo/model/es2_c/pnd_es2.c \
          /repo/model/es2_c/pnd_es2.h $E/tables.h.new; do
     n=${f##*/}; n=${n%.new}; cmp -s $f $D/$n || cp $f $D/$n
 done
@@ -84,6 +85,8 @@ if [ $WHAT != arm ]; then
     gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/alpha.c -o $O/alpha \
         -L$O/lib -lEGL -lGLESv2 -lm
     gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/overlay.c -o $O/overlay \
+        -L$O/lib -lEGL -lGLESv2 -lm
+    gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/cmap.c -o $O/cmap \
         -L$O/lib -lEGL -lGLESv2 -lm
     gcc -O2 -DHAVE_PTHREAD -DHAVE_STRUCT_TIMESPEC -D_GNU_SOURCE -DHAVE_ENDIAN_H -DUTIL_ARCH_LITTLE_ENDIAN=1 \
         -DUTIL_ARCH_BIG_ENDIAN=0 -I$D -I$S/include -I$S/src -I$S/src/gallium/include -I$S/src/gallium/auxiliary \

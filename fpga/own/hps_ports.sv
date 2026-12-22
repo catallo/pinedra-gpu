@@ -38,6 +38,7 @@ module hps_ports (
     input  logic         m2_clk,
     input  logic         m2_rd,
     input  logic [28:0]  m2_addr,
+    input  logic [7:0]   m2_bcnt,
     output logic         m2_busy,
     output logic [63:0]  m2_dout,
     output logic         m2_dout_ready,
@@ -62,7 +63,7 @@ module hps_ports (
         .f2h_sdram1_WAITREQUEST(m1_busy), .f2h_sdram1_READDATA(m1_dout), .f2h_sdram1_READDATAVALID(m1_dout_ready),
         .f2h_sdram1_READ(m1_rd), .f2h_sdram1_WRITEDATA(m1_din), .f2h_sdram1_BYTEENABLE(m1_be), .f2h_sdram1_WRITE(m1_we),
 
-        .f2h_sdram2_clk(m2_clk), .f2h_sdram2_ADDRESS(m2_addr), .f2h_sdram2_BURSTCOUNT(8'd1),
+        .f2h_sdram2_clk(m2_clk), .f2h_sdram2_ADDRESS(m2_addr), .f2h_sdram2_BURSTCOUNT(m2_bcnt),
         .f2h_sdram2_WAITREQUEST(m2_busy), .f2h_sdram2_READDATA(m2_dout), .f2h_sdram2_READDATAVALID(m2_dout_ready),
         .f2h_sdram2_READ(m2_rd), .f2h_sdram2_WRITEDATA(64'd0), .f2h_sdram2_BYTEENABLE(8'd0), .f2h_sdram2_WRITE(1'b0),
 

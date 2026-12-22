@@ -35,7 +35,7 @@ def state_words(state):
     return [a | b << 32 for a, b in zip(w[::2], w[1::2])]
 
 
-def build_image(bins, fb, heap, desc, fence=0, fence_value=0, flags=0):
+def build_image(bins, fb, heap, desc, fence=0, fence_value=0, flags=0, cmap=(0, 0)):
     """The binned frame `bins` (Gpu.bins before the frame ends) as an Image: tables, records and lists from `heap` on,
     the frame descriptor at `desc`"""
     img = Image()
@@ -58,7 +58,8 @@ def build_image(bins, fb, heap, desc, fence=0, fence_value=0, flags=0):
     for rec in order:
         if id(rec) not in where:
             w = record_words(rec, states[tuple(state_words(rec.state))])
-            where[id(rec)] = put(w) | len(w) // 8
+            n = 15 + 3 * (w[0] >> 57 & 63) if hasattr(rec, "er") else 4
+            where[id(rec)] = put(w) | len(w) // 8 | (len(w) - n) // 2 << 4  # the padding is not read
     table = [0] * (tx * ty + 1 & -2)
     for (x, y), recs in bins.items():
         chunks = [[where[id(r)] for r in recs[k : k + 15]] for k in range(0, len(recs), 15)]
@@ -77,7 +78,7 @@ def build_image(bins, fb, heap, desc, fence=0, fence_value=0, flags=0):
             table | tx << 32 | ty << 48,
             base | fb.depth_base << 32,
             fence | fence_value << 32,
-            0,
+            cmap[0] | cmap[1] << 32,
             0,
         ],
     )

@@ -65,6 +65,7 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
 
 | Bits | Field | Meaning |
 |---|---|---|
+| 73 | nn | the instructions that can come after this one are narrow (§3.3, level 8) |
 | 72 | bias | `TEX` adds the result's w to the level of detail |
 | 71:69 | kind | 0 `ALU`, 1 `SCL`, 2 `TEX`, 3 `KILL`, 4 `LOOP`, 5 `BRK`, 6 `ENDLOOP`, 7 `END` |
 | 68 | one | operand b is 1.0 |
@@ -85,7 +86,7 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
 | 4 | a < b | a * b + c for each component, a of the right pixel and c of the left pixel of the row |
 | 5 | a >= b | the same, a of the lower pixel and c of the upper pixel of the column |
 | 6 | floor(a) | a.x * b.x + a.y * b.y + a.z * b.z, every component gets the result |
-| 7 | a * b | reserved |
+| 7 | a * b | a.x * b.x + c.x less its floor, every component gets the result |
 
 - An instruction reads at most one uniform slot, in as many operands as it likes. The driver fills slots with
   any mix of uniforms and literals, so this costs a move only when an instruction needs more than four
@@ -97,6 +98,9 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
   A pixel that left the loop supplies what its registers then hold. The core has them from level 2 on (§8).
 - **Dot product:** `SCL` 6 takes as long as any other instruction and rounds once. The three products are aligned to the
   largest one's exponent with 23 bits, and bits below are dropped. The core has it from level 3 on (§8).
+- **Fraction:** `SCL` 7 takes the fraction from the sum's 25 bits, before the sum is rounded. A negative sum's is 1 less the
+  fraction of its size; places below the sum's last one count as ones, so a tie is then rounded down. The result can be
+  1.0, as that of a - floor(a) can. The core has it from level 8 on (§8).
 - `KILL` discards the pixel if the result's x is not 0. The pixel goes on running for its neighbours.
 - `LOOP n` to `ENDLOOP`: at most *n* rounds, 1 to 255, one level deep. `BRK` takes a pixel out of the loop if
   the result's x is not 0.
@@ -106,13 +110,13 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
 
 ### 3.3 Programs and uniforms in memory (built)
 
-- An instruction is 16 bytes, of which the low 73 bits are used. A uniform slot is 16 bytes: four 32-bit words
+- An instruction is 16 bytes, of which the low 74 bits are used. A uniform slot is 16 bytes: four 32-bit words
   with an f24 in the low 24 bits of each.
 
 | Index | Register | Fields | Reset |
 |---|---|---|---|
 | 0x40 | `SHADER_PROG` | address of the program, 16-aligned | 0 |
-| 0x41 | `SHADER_SIZE` | `[9:0]` instructions - 1, `[16:10]` uniform slots, `[21]` the program uses `KILL`, `[22]` it reads gl_FragCoord, `[23]` it reads gl_FrontFacing, `[24]` it uses registers 0 to 7 only, its inputs included: twice as many quads of it fit into the core at a time | 0 |
+| 0x41 | `SHADER_SIZE` | `[9:0]` instructions - 1, `[16:10]` uniform slots, `[21]` the program uses `KILL`, `[22]` it reads gl_FragCoord, `[23]` it reads gl_FrontFacing, `[24]` it uses registers 0 to 7 only, its inputs included: twice as many quads of it fit into the core at a time, `[25]` its first instruction is narrow (level 8) | 0 |
 | 0x42 | `SHADER_UNI` | address of the uniforms, 16-aligned | 0 |
 
 - They are part of the state that a primitive keeps when it is binned (SPEC §7.3). The tile renderer loads what
@@ -121,6 +125,30 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
 - Programs and uniforms have four banks each, of 256 instructions and 64 slots. A longer one takes two banks or
   all four. The bank that was not used for the longest time is replaced first. The renderer knows what a bank holds by
   address and length, and forgets it at a frame's start.
+
+- **Narrow instructions (level 8)** take one clock a quad instead of two: `LOOP`, `ENDLOOP`, `SCL` 7, and an `ALU`
+  instruction that does not write both x and z, nor both y and w, or whose operands have the same swizzle for the two
+  (operand b does not count with `one`). The core picks an instruction before it has read it, so the program says it in
+  advance: `nn` is 1 only if every instruction that can come next is narrow, after `ENDLOOP` the loop's first and the one
+  behind it; `SHADER_SIZE` `[25]` says it of the first. A mark where the next is not narrow gives wrong results. Without
+  the marks an instruction takes two clocks and gives the same.
+- **A narrow `END` (level 10):** with the wmask 9 and operands whose swizzle is the same for x, y and z, an `END` is narrow:
+  x of the result is r, g and b, w is a. Other `END`s have the wmask 15.
+
+### 3.4 Texels before the program (level 7)
+
+- `VARYING_SIZE` names up to two registers in `[23:16]` and `[31:24]`: `[2:0]` a varying, `[5:3]` a texture unit, `[6]` on,
+  `[7]` the varying stays (level 9). Before the program starts, that register gets the texel of the unit at the varying's x and y (for a cube map x, y
+  and z), all four components, instead of the varying. The two may not name the same varying. A varying that the draw does not
+  have is ignored.
+- **A varying that stays (level 9):** with `[7]` it keeps its register, and the texel goes to a register behind the inputs
+  (varyings, then gl_FragCoord and gl_FrontFacing if they are read): the first one behind them for `[23:16]`, the second for
+  `[31:24]`. These count for `SHADER_SIZE` `[24]` and for the 16 there are. So z and w can carry something else, as a colour of
+  up to two different components, and a quad needs a register less from the planes, which takes two clocks.
+- The texel is the one that `TEX` with the varying as its coordinates and without bias gives, level of detail included.
+- The core asks for the texels while the quad waits for its context, so their latency costs nothing as long as other quads
+  are ahead of it, and the program is an instruction shorter. The driver uses this for each read at a varying's own
+  coordinates, if the program does not read the varying otherwise.
 
 ## 4. Vertices and varyings (built)
 
@@ -132,7 +160,7 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
 
 | Index | Register | Fields | Reset |
 |---|---|---|---|
-| 0x43 | `VARYING_SIZE` | `[2n+1:2n]` components of varying n, minus 1 | 0 |
+| 0x43 | `VARYING_SIZE` | `[2n+1:2n]` components of varying n, minus 1; `[31:16]` texels before the program (§3.4) | 0 |
 | 0x44 | `WINDOW` | `[15:0]` x, `[31:16]` y: added to gl_FragCoord (§7) | 0 |
 
 - A missing component reads as 0, and a missing w as 1.
@@ -146,7 +174,8 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
   gl_FrontFacing: 1.0 or -1.0 in x. The driver sends gl_PointCoord as a varying.
 
 **The record** of a triangle in the bin heap (`CORE.md` §3.2) has 15 + 3n words for n components of varyings in all,
-0 to 32, filled up with zeros to lines of eight words. That is 2 to 14 lines.
+0 to 32, filled up with zeros to lines of eight words. That is 2 to 14 lines. Its entry in a tile's list has the lines in
+`[3:0]` and in `[5:4]` the padding at the end, in pairs of words, which the renderer does not read.
 
 | Word | Content |
 |---|---|
@@ -219,6 +248,7 @@ are 0, without the sign extension of the GL core. Where a varying begins says `V
 | Opcode | Name | Words | Fields |
 |---|---|---|---|
 | 0x08 | `SET_DEPTH` | 2 | word 1 = base address of depth and stencil, 64-aligned |
+| 0x09 | `SET_CLEAR_MAP` | 3 | word 1 = address of the target's clear map (256 bytes, 8-aligned; 0 = none), bit 0 `FORGET`; word 2 = its colour, as stored (0xAARRGGBB). Level 5 |
 
   There, each pixel is a 32-bit word with depth in `[23:0]` and stencil in `[31:24]`. Width, height and stride
   are those of `SET_FB`.
@@ -229,6 +259,27 @@ are 0, without the sign extension of the GL core. Where a varying begins says `V
   if it writes everything that the load would bring.
 - Only touched tiles are stored. So the memory needs a first value from a clear of the whole target, or from
   the driver.
+- **Clear map (level 5).** 256 bytes, a bit for each tile of the target (bit `ty · tiles_x + tx`, little-endian),
+  that the driver gives with `SET_CLEAR_MAP` for the next `FRAME_END`. `SET_FB` drops it, so it comes after `SET_FB`;
+  `FORGET` holds for one frame. A tile is *plain* when it is not loaded (`DISCARD`, or its first record clears the
+  whole tile in all four colour channels; and no `LOAD_DEPTH`, or that clear writes depth and every stencil bit) and
+  all its records are clears of the whole tile: then every pixel is one colour. A plain tile in the map's colour
+  whose bit is set is not written out (without `KEEP_DEPTH`): memory holds it already. Nor is a tile whose bit is
+  set read: one to be loaded starts with the map's colour instead (and is not loaded, for plainness). Each tile the frame touches
+  gets its bit anew, 1 for a plain tile in the map's colour, else 0; with `FORGET` the old bits count as 0 and so
+  do those of untouched tiles. The core reads the map before the frame's first tile and writes it back before the
+  fence. The bits are the driver's promise: whatever writes the target other than a frame with this map (the CPU,
+  a frame with another map or none) makes the driver send `FORGET` next. The colour of a frame whose clears are of
+  the whole target makes most tiles plain, so a still background is written once.
+- **Signatures (level 6).** With word 1 bit 1 (`SIGS`) the map is 256 + 8,192 bytes: after the bits, a 32-bit
+  signature for each tile (tile `t` at byte 256 + 4·t; 0 = none), read and written back with the bits (whole 64-bit
+  words, `ceil(tiles / 2)` of them; `FORGET` makes them 0 too). A tile's signature is the CRC-32C (reflected,
+  polynomial 0x82F63B78, start 0xFFFFFFFF, no final inversion) of its colour as stored, row by row in 64-bit words,
+  little-endian (a row of odd width ends with a pixel 0), with bit 0 set. When a tile's colour is written out its
+  signature is computed; if it is the one in the map the write is left out, as memory holds that tile already, and
+  either way it goes into the map. A tile the clear map keeps keeps its signature. The same promise holds: whatever
+  else writes the target makes the driver send `FORGET`. Two tiles with one CRC leave the old one on screen: a chance
+  of 2^-32 for each tile that changes.
 - A target has at most 2,048 tiles, the length of the binner's list, and sides of at most 2,048. (1920 x 1080
   has 2,040 tiles.) The driver draws a larger one in pieces: the same packets for each piece, with the
   vertices, the scissor and the addresses moved. `WINDOW` tells the program where the piece lies.
@@ -239,10 +290,10 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 
 - **Identity:** control word 0x10 `[31:0]` is **"PES2"** in place of "PNDR". Each driver so refuses the other
   core. `[63:32]`, the level, starts at 1 for the profile. Level 2 added the derivatives of §3.2; on level 1 they give
-  1 / x and 1 / sqrt(abs(x)). Level 3 added the dot product of §3.2; on level 2 it gives a derivative. Level 4 added MIN and MAX blending (§6); before it, equation 3 gives `D·fd − S·fs`. The version at 0x58 is as in the GL core.
+  1 / x and 1 / sqrt(abs(x)). Level 3 added the dot product of §3.2; on level 2 it gives a derivative. Level 4 added MIN and MAX blending (§6); before it, equation 3 gives `D·fd − S·fs`. Level 5 added the clear map of §7; before it, `SET_CLEAR_MAP` is a bad packet. Level 6 added its signatures; before it, `SIGS` is not looked at. Level 7 added the texels of §3.4. Level 8 added the fraction of §3.2 and the narrow instructions of §3.3; before it, `SCL` 7 gives a dot product, and `nn` and `SHADER_SIZE` `[25]` are not looked at. Level 9 let the varying of such a texel stay (§3.4). Level 10 added the narrow `END` of §3.3; before it, an `END` that is marked as narrow gives wrong colours. The version at 0x58 is as in the GL core.
   The level is the profile's driver's alone. What the core shares with the GL core has the GL core's level of the
   shared files it was built with, its interface level, and that is what every other program asks for (`CORE.md` §6,
-  "Levels"): 21 at levels 1 to 4. A build with newer shared files raises the profile's level too, and writes the
+  "Levels"): 21 at levels 1 to 10. A build with newer shared files raises the profile's level too, and writes the
   interface level at 0xC0.
 - **Macro:** **`PND_ES2`**, in the way of `PND_CLK125`. The project's file list chooses the modules, and the
   macro only the instances that differ in name or ports. That is one: `core_top` in `fpga/own/pinedra_top.sv`, with
@@ -257,31 +308,32 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 | `model/pinedra/es2/` | the model; what is the same as in the GL core is imported from `model/pinedra/` |
 | `tests/test_es2_*.py`, `tests/es2_helpers.py` | the model's tests; `test_es2_gl_core.py` compares it with the GL core's model |
 | `model/es2_c/` | the model in C, for the driver's PC build and its checks; host only. `test_es2_c.py` compares it with the Python model, and `MODEL=c` runs the other ES2 tests on it |
-| `rtl/es2/` | the shader core: `sh_core` (scheduler), `sh_alu` (registers and arithmetic), `f24_lane`, `sh_scalar`, `sh_conv`; `varying_div`, the quotient of §4; `tex_request`, from a `TEX` to coordinates, with the faces of cube maps; `texel_coord`, `texel_lod`, `texel_level`, `texel_addr`, the coordinates, levels and addresses of §5; `texel_unit`, all of §5 with these, two pixels a clock; `setup_unit`, `setup_prog`, the planes of §4; `quad_inputs` with `plane_prep` and `plane_eval`, from planes to the shader core's input registers; `sh_banks`, what the banks of §3.3 hold; `pixel_lane`, §6; `tile_renderer`, one frame from the bin heap to the framebuffer |
+| `rtl/es2/` | the shader core: `sh_core` (scheduler), `sh_alu` (registers and arithmetic), `f24_lane`, `sh_scalar`, `sh_conv`; `varying_div`, the quotient of §4; `tex_request`, from a `TEX` to coordinates, with the faces of cube maps; `texel_coord`, `texel_lod`, `texel_level`, `texel_addr`, the coordinates, levels and addresses of §5; `texel_unit`, all of §5 with these, two pixels a clock; `setup_unit`, `setup_prog`, the planes of §4; `quad_inputs` with `plane_prep` and `plane_eval`, from planes to the shader core's input registers; `quad_walk`, the quads of a triangle in a tile; `early_tex`, the texels of §3.4; `sh_banks`, what the banks of §3.3 hold; `pixel_lane`, §6; `tile_fetch`, the record reader; `tile_renderer`, one frame from the bin heap to the framebuffer |
 | `sim/es2_*` | benches of the above, and `sim/es2_cmd` and `sim/es2_setup` for shared modules as the profile sets them; `sim/es2_top`, the whole core from the command ring to the framebuffer |
 
-- The profile's modules use these shared files so far: `sync_fifo`, `delay_ram`, `rec_fetch` (`rtl/core/`), `recip27`,
-  `recip_table` (`rtl/interp/`), `f32_mul`, `f32_add` (`rtl/setup/`), `quad_coverage` (`rtl/raster/`),
+- The profile's modules use these shared files so far: `sync_fifo`, `delay_ram` (`rtl/core/`), `recip27`,
+  `recip_table` (`rtl/interp/`), `f32_mul`, `f32_add` (`rtl/setup/`),
   `depth_copy` (`rtl/tile/`), `tex_cache`, `tex_decode`, `bilinear` and `lerp8x2` (`rtl/texture/`).
 - `rtl/core/core_top.sv` is shared, with `ES2` = 1. It sets the parameters below.
 - **Shared modules** that differ for the profile have a parameter for what differs. With its default they are the GL
   core's. No shared file of the GL core's model has changed.
-  - `rtl/core/cmd_proc.sv`, `ES2` = 1: it writes the tag above, and the address of `SET_DEPTH` and the bits of §7 into
-    the frame descriptor (`CORE.md` §1). It keeps registers 0x40 to 0x47 and writes them into words 24 to 27 of the state snapshot
+  - `rtl/core/cmd_proc.sv`, `ES2` = 1: it writes the tag above, and the address of `SET_DEPTH`, the clear map and the
+    bits of §7 into the frame descriptor (`CORE.md` §1). It keeps registers 0x40 to 0x47 and writes them into words 24 to 27 of the state snapshot
     (`CORE.md` §4), which are 0 in the GL core. Words 0 to 23 are the same in both. A write to any other register
     number from 0x20 has no effect. A snapshot has 64 words here: texture units 2 to 7 are words 32 to 55, the rest
     is 0. The space for snapshots is the same, so a frame has at most 2,048. For a `DRAW` it adds up the components
     (`x_comps`).
-  - `rtl/core/rec_fetch.sv` reads `SNAP_GROUPS` groups of three words of a snapshot, 8 in the GL core and 19 here, and
-    finds one every `SNAP_BYTES`, 256 or 512.
   - `COMPS`, the most components a vertex has, is 0 in the GL core and 32 here. With it `rtl/core/vtx_fetch.sv` fetches
-    the vertices of §4, `rtl/setup/setup_int.sv` takes them, and `rtl/core/binner.sv` and `rec_fetch.sv` take a
+    the vertices of §4, `rtl/setup/setup_int.sv` takes them, and `rtl/core/binner.sv` takes a
     record's length from its header.
 - **Chosen by the file list:** `rtl/es2/setup_unit.sv` in place of `rtl/setup/setup_unit.sv`; the module has the same
   name. Its planes come from `setup_prog`, with a program for any number of components, in place of `setup_fp`.
   `rtl/es2/tile_renderer.sv` in place of `rtl/core/tile_renderer.sv`, likewise. Its sequencer, tile buffers, clears,
   early depth rejection, resolve and write engine have the text of the GL core's as far as possible, so that the two can
   be compared. `pixel_lane` stands where the GL core has `tile_pixel_lane`.
+- `rtl/es2/tile_fetch.sv` in place of `rtl/core/rec_fetch.sv`: it gives the sequencer the same commands and words, but
+  reads the tile table in bursts and up to four tiles' lists ahead of the records (`TIMING.md`). A snapshot here is 19
+  groups of three words, one every 512 bytes.
 - `sh_scalar` reads its table from `sh_scalar.hex`, which the model writes, and `setup_prog` its program from
   `setup_prog.hex`, which `rtl/es2/setup_prog.py` writes. Neither is in Git.
 
@@ -304,18 +356,24 @@ warning. The model used there is the C version in `model/es2_c/`.
 - The shader core alone, in a harness like `rtl/probe/fmax`: 6,641 ALMs, 79 memory blocks, 133 to 137 MHz.
 - The whole core in Pinedra's own framework, Quartus 17.0.2: 35,354 to 35,436 ALMs (84 %), 98 DSP blocks, 482 memory
   blocks. Seeds 4, 5 and 6 meet 100 MHz in all corners, the closest by 0.030 ns. (Level 1: 34,908 to 35,106 ALMs.)
-- The core starts one instruction for a quad every two clocks. A program of one texture read and one
+- Level 10 (2026-12-22), at 125 MHz (`PND_CLK125`): 41,119 ALMs (98 %), 100 DSP blocks, 536 memory blocks (97 %). Of five
+  seeds two meet 125 MHz in all corners: 9 (setup 0.223 ns, hold 0.046 ns) and 6 (0.097 and 0.018 ns). Seeds 4, 3 and 11
+  miss setup by 0.037, 0.123 and 0.587 ns.
+- The core starts one instruction for a quad every two clocks, or a narrow one (§3.3) every clock. A program of one texture read and one
   multiplication takes 8 clocks a quad in simulation, with texels 60 clocks after their request.
-- Setup takes 109 clocks for a triangle without varyings and 11 for each component; with polygon offset 75 more. The
-  GL core's programs take 106 to 172 clocks. The unit alone: 2,620 ALMs, 30 memory blocks, 117 to 130 MHz; the GL
-  core's in the same harness 2,575 ALMs, 43 memory blocks, 122 to 127 MHz.
+- Setup is a pipeline over the triangles' components: a triangle takes 11 clocks for each component of its varyings and 22
+  more, for Z and 1/w. Its integer part is a vertex word a clock and 20 clocks, with the division beside the next triangle's
+  words. The planes' unit holds three triangles, each for about 130 clocks. In simulation, small
+  triangles one after the other, binning included: 50 clocks with 1 component, 53 with 2, 55 with 3, 66 with 4, 111 with 8. With polygon offset a
+  triangle waits until the unit is empty and takes 182 clocks and 11 for each component. (Before: 109 clocks and 11 for
+  each component, one triangle at a time.)
 - A `TEX` on a cube map takes about 50 clocks a quad in `tex_request`, which works on one such quad at a time.
 
 ## 11. Not built yet
 
 Sections 1 to 8 are in RTL. On a MiSTer the core has run random scenes (`tools/core/run_es2.py`), with the memory equal
 to the model's in every word. The Mesa driver of §9 runs on it too, with
-results equal to the model's in every byte of its 49 test scenes.
+results equal to the model's in every byte of its 62 test scenes.
 
 ## 12. Decisions log
 
@@ -338,3 +396,8 @@ results equal to the model's in every byte of its 49 test scenes.
 | E15 | Larger targets in pieces | The binner's list keeps its length |
 | E16 | A derivative is a multiply-add with operands of two pixels | The arithmetic is there. `dFdy` is another row in two read addresses, `dFdx` a multiplexer in front of two operands |
 | E17 | MIN and MAX blending are equation code 3, the source factor's lowest bit chooses | `BLEND` and `BLEND_ALPHA` keep their layout; GL's MIN and MAX do not use the factors |
+| E18 | A map of clear tiles in memory, which the driver gives and answers for (level 5) | The core cannot see who else writes a target. `FORGET` is one bit where the driver does not know |
+| E19 | A CRC-32C for each tile, not a comparison with memory (level 6) | A comparison reads what it is to save. A wrong match is a chance of 2^-32 for each tile that changes, and `PND_ES2_SIGS=0` turns it off |
+| E20 | Texels at a varying's own coordinates come before the program (level 7) | Most programs read so. The latency falls into the time in which a quad waits for its context |
+| E21 | The program marks its narrow instructions in advance (levels 8 and 10) | The core picks an instruction before it has read it |
+| E22 | The varying of such a texel may stay, and the texel goes behind the inputs (level 9) | z and w then carry a second varying, and a register less from the planes is two clocks a quad |

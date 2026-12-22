@@ -253,6 +253,17 @@ copy of the registers before the record ends). Alone: 849 ALMs, 2 M10K,
 150.6 MHz once the chunk entry is registered before the room check (108.9
 with the 16:1 entry select in front of the reserved-words adder).
 
+The ES2 profile's reader (`rtl/es2/tile_fetch.sv`, 2026-12-22) reads ahead of
+the tile too. With one table entry and one chunk at a time each of the 2,040
+tiles of a 1080p picture waited twice for the memory, 23 % of a frame of 3,500
+small triangles. The table now comes in bursts of eight beats into a FIFO, and
+the lists' first chunks into four places, each for a tile; the records' walk
+finds the oldest place full. Records may follow while fewer than four reads are
+out (small triangles take fewer clocks than the memory needs to answer, and the
+textures have a port of their own), the table's and the lists' reads while fewer
+than eight are. The beats of an entry's record are registered before the room
+check.
+
 Groups and snapshots ahead (2026-11-03, `BUDGET.md`): the stepper waited
 on the sequencer for 21 to 26 % of a game frame, and almost never for the
 memory: the record's words were in, the sequencer took one a clock, the
@@ -777,7 +788,8 @@ with `DISCARD` after every swap (§3.8) no game frame loads. The decisions this
 settles:
 
 - **One port.** No second port; the framework's DDR plumbing stays as
-  upstream has it.
+  upstream has it. (The ES2 profile's core has a second one for its texture
+  reads, `core_top`'s `TEXPORT`.)
 - **Bin records keep the model's 200-byte layout** (SPEC §9.4); the
   triangle-table variant is not needed for bandwidth.
 - **The DDR arbiter keeps at least four read bursts in flight** and

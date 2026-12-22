@@ -2,7 +2,8 @@
 
 from ..commands import header
 
-OP_NOP, OP_SET_REG, OP_DRAW, OP_CLEAR, OP_FRAME_END, OP_FENCE, OP_BIND_TEXTURE, OP_SET_FB, OP_SET_DEPTH = range(9)
+(OP_NOP, OP_SET_REG, OP_DRAW, OP_CLEAR, OP_FRAME_END, OP_FENCE, OP_BIND_TEXTURE, OP_SET_FB, OP_SET_DEPTH,
+ OP_SET_CLEAR_MAP) = range(10)
 
 PACKET_WORDS = {
     OP_NOP: 1,
@@ -14,7 +15,30 @@ PACKET_WORDS = {
     OP_BIND_TEXTURE: 9,
     OP_SET_FB: 4,
     OP_SET_DEPTH: 2,
+    OP_SET_CLEAR_MAP: 3,
 }
+FORGET = 1  # SET_CLEAR_MAP word 1 bit 0: the map's bits are not valid (for one frame)
+SIGS = 2  # SET_CLEAR_MAP word 1 bit 1 (level 6): the map has the tiles' signatures after its bits
+SIG_WORDS = 1024  # the signatures: 2,048 x 32 bits, after the 256 bytes of bits
+
+
+def crc32c(data, crc=0xFFFFFFFF):
+    """CRC-32C (reflected, 0x82F63B78) of bytes, without the final inversion"""
+    for byte in data:
+        crc ^= byte
+        for _ in range(8):
+            crc = crc >> 1 ^ (0x82F63B78 if crc & 1 else 0)
+    return crc
+
+
+def tile_signature(rows):
+    """A tile's signature (ES2 §7): CRC-32C of its colour as stored, row by row, in 64-bit words (a row of odd width
+    ends with a pixel 0), bit 0 set (0 is "none")"""
+    data = bytearray()
+    for row in rows:
+        for v in list(row) + [0] * (len(row) & 1):
+            data += (v & 0xFFFFFFFF).to_bytes(4, "little")
+    return crc32c(data) | 1
 
 VARYINGS = 0x10  # DRAW field A: this plus the number of varyings. 0 and 1 are the GL core's vertex formats
 DISCARD, OFFSCREEN, KEEP_DEPTH, LOAD_DEPTH = 1, 2, 4, 8  # FRAME_END field A
@@ -57,3 +81,10 @@ class CommandWriter:
         self.words += [header(OP_SET_FB), base, (width & 0xFFFF) | (height << 16), stride]
         if depth_base:
             self.words += [header(OP_SET_DEPTH), depth_base]
+
+    def set_clear_map(self, addr, color, forget=False, sigs=False):
+        """The clear map of the target that SET_FB named last (ES2 §7): 256 bytes at `addr`, for tiles in `color`
+        (0xAARRGGBB as stored); with `sigs` (level 6) 8 KB of signatures follow"""
+        assert addr % 8 == 0
+        word = addr | (FORGET if forget else 0) | (SIGS if sigs else 0)
+        self.words += [header(OP_SET_CLEAR_MAP), word, color & 0xFFFFFFFF]

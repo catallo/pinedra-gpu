@@ -312,6 +312,7 @@ module cmd_proc #(
     logic        fe_offscreen;               // FRAME_END A bit 1: the frame is not shown (a render target)
     logic        fe_keep, fe_load;           // ES2: FRAME_END A bits 2 and 3, depth and stencil stored and loaded
     logic [31:0] depth_base;                 // ES2: their address, from SET_DEPTH
+    logic [31:0] cmap_addr, cmap_color;      // ES2: the clear map, from SET_CLEAR_MAP (SPEC_ES2 §7); SET_FB drops it
     logic [31:0] frame_no;
     logic [RA-1:0] sk;                       // snapshot word
     logic        snap_hi;                    // ES2: the snapshot's second half
@@ -336,6 +337,7 @@ module cmd_proc #(
         case (o)
             8'h01: return 4'd2;  8'h02: return 4'd4;  8'h05: return 4'd3;  8'h06: return 4'd9;  8'h07: return 4'd4;
             8'h08: return ES2 ? 4'd2 : 4'd1;         // SET_DEPTH
+            8'h09: return ES2 ? 4'd3 : 4'd1;         // SET_CLEAR_MAP
             default: return 4'd1;
         endcase
     endfunction
@@ -477,7 +479,7 @@ module cmd_proc #(
                 heap_base <= pw[5][31:0]; bin_base <= pw[5][31:0]; bin_size <= pw[5][63:32]; heap <= 1'b0;
                 tail <= pw[6][19:0]; head <= 20'd0; rptr <= 20'd0; rd_settle <= 2'd3;
                 fb_base <= 32'd0; fb_w <= 12'd0; fb_h <= 12'd0; fb_stride <= 32'd0;
-                if (ES2) depth_base <= 32'd0;
+                if (ES2) begin depth_base <= 32'd0; cmap_addr <= 32'd0; end
                 snap_idx <= 16'd0; dirty <= 1'b1; frame_recs <= 1'b0;
                 sk <= '0;
                 session <= 1'b1;
@@ -514,7 +516,7 @@ module cmd_proc #(
                 plen <= pkt_len(wword[31:24]); pi <= 4'd1;
                 wtake <= 1'b1;
                 head <= (head + 20'd1) & cmd_mask;
-                if (wword[31:24] > (ES2 ? 8'h08 : 8'h07)) bad_op <= 1'b1;
+                if (wword[31:24] > (ES2 ? 8'h09 : 8'h07)) bad_op <= 1'b1;
                 st <= (pkt_len(wword[31:24]) == 4'd1) ? S_EXEC : S_PAY;
             end
         end
@@ -566,8 +568,10 @@ module cmd_proc #(
                 end
                 8'h05: st <= S_FENCE_WAIT;           // FENCE
                 8'h08: if (ES2) depth_base <= p1;    // SET_DEPTH
+                8'h09: if (ES2) begin cmap_addr <= p1; cmap_color <= p2; end   // SET_CLEAR_MAP
                 8'h07: begin                         // SET_FB
                     fb_base <= p1; fb_w <= p2[11:0]; fb_h <= p2[27:16]; fb_stride <= p3;
+                    cmap_addr <= 32'd0;
                 end
                 default: ;
             endcase
@@ -654,6 +658,7 @@ module cmd_proc #(
                 3'd2: w = {27'd0, ES2 && fe_load, ES2 && fe_keep, fe_offscreen, fe_discard, msaa, fb_stride};
                 3'd3: w = {9'd0, tiles_y, 9'd0, tiles_x, table_base};
                 3'd4: w = {ES2 ? depth_base : 32'd0, bin_base};
+                3'd6: w = ES2 ? {cmap_color, cmap_addr} : 64'd0;
                 default: w = 64'd0;
             endcase
             wq_wr <= 1'b1; wq_din <= {8'hFF, w};
@@ -662,6 +667,7 @@ module cmd_proc #(
         end
         S_FE_RUN: if (writes_idle) begin   // the descriptor is in memory
             r_desc <= DESC; r_start <= 1'b1; r_out <= 1'b1;
+            cmap_addr[0] <= 1'b0;            // FORGET is for one frame
             frame_no <= frame_no + 32'd1;
             // the next frame takes the other half of the heap, its snapshots from index 0
             heap <= !heap;

@@ -77,9 +77,11 @@ class Scene:
         self.cw.bind_texture(unit, desc)
         return desc
 
-    def draw(self, verts, sizes=(4,), index=None):
-        """verts: (x, y, z, 1/w, a tuple for each varying). sizes: the components of each varying."""
-        self.cw.set_reg(S.VARYING_SIZE, sum(n - 1 << 2 * k for k, n in enumerate(sizes)))
+    def draw(self, verts, sizes=(4,), index=None, early=()):
+        """verts: (x, y, z, 1/w, a tuple for each varying). sizes: the components of each varying. early: (varying, unit)
+        of up to two texels fetched before the program, or (varying, unit, True) if the varying stays"""
+        e = sum((64 | 128 * any(s) | u << 3 | v) << 16 + 8 * k for k, (v, u, *s) in enumerate(early))
+        self.cw.set_reg(S.VARYING_SIZE, sum(n - 1 << 2 * k for k, n in enumerate(sizes)) | e)
         at = self.put("vertices", b"".join(pack_vertex(*v) for v in verts), 64)
         ibase = self.put("vertices", b"".join(i.to_bytes(2, "little") for i in index), 4) if index else 0
         self.cw.draw(at, len(index or verts), len(sizes), ibase)

@@ -14,6 +14,7 @@ OUT = sys.argv[1]
 R = random.Random(int(sys.argv[2]))
 REGS = 16  # of the program being made
 QUADS = 400
+MASKS = R.choice([list(range(1, 16)), [1, 2, 4, 8, 3, 6, 9, 12, 7], [1, 2, 4, 8]])  # few written: narrow instructions
 
 
 def value():
@@ -35,7 +36,7 @@ def instruction(kind=None):
     if kind is None:
         kind = R.choices([ALU, SCL, TEX, KILL], [60, 25, 18, 4])[0]
     if kind == SCL:
-        op = R.randrange(7)
+        op = R.choice([0, 1, 2, 3, 4, 5, 6, 7, 7])
     else:
         op = R.choice([4, 5]) if kind in (KILL, BRK) else R.choice([0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7])
     return ins(
@@ -47,7 +48,7 @@ def instruction(kind=None):
         c=source(),
         u=R.randrange(64),
         sat=kind == END or R.random() < 0.2,
-        wmask=R.randrange(1, 16),
+        wmask=R.choice(MASKS) if kind == ALU else R.randrange(1, 16),
         samp=R.randrange(8),
         one=R.random() < 0.2,
         bias=kind == TEX and R.random() < 0.3,
@@ -72,6 +73,11 @@ def program():
         i.update(op=R.choice([core.DDX, core.DDY, core.DP3]), wmask=15, sat=False)
         p.append(i)
         end['a'] = src(i['dst'], [R.randrange(4) for _ in range(4)], neg=R.random() < 0.5)
+    if R.random() < 0.5:  # r, g and b are one: a narrow END
+        end['wmask'] = 9
+        for k in 'abc':
+            un, reg, sw, ng, ab = end[k]
+            end[k] = (un, reg, (sw[0],) * 3 + (sw[3],), ng, ab)
     return p + [end]
 
 
@@ -107,14 +113,19 @@ for _ in range(4):
     at += R.randrange(0, 50)
     memory[at : at + len(p)] = p
     half = REGS <= 8 and (only_half or R.random() < 0.8)  # the core may be told, and then a quad takes half the space
-    slots.append((at, R.randrange(0, 192), REGS, half))
+    first = core.mark(p)
+    if R.random() < 0.1:  # a driver that does not know them
+        first = False
+        for i in p:
+            i['nn'] = False
+    slots.append((at, R.randrange(0, 192), REGS, half, first))
     at += len(p)
 uniforms = [vector() for _ in range(256)]
 
 inputs, expected, steps = [], [], 0
 for _ in range(QUADS):
     slot, coverage = R.randrange(4), R.randrange(1, 16)
-    start, first, count, _ = slots[slot]
+    start, first, count, _, _ = slots[slot]
     regs = [[vector() for _ in range(count)] for _ in range(4)]
     writes = [(row, r) for r in range(count) for row in range(2)]
     R.shuffle(writes)
@@ -133,7 +144,7 @@ for _ in range(QUADS):
 
 write("prog.hex", 19, map(core.encode, memory))
 write("uni.hex", 24, map(pack, uniforms))
-write("cfg.hex", 5, [half << 18 | start << 8 | first for start, first, _, half in slots])
+write("cfg.hex", 5, [nn << 19 | half << 18 | start << 8 | first for start, first, _, half, nn in slots])
 write("in.hex", 51, inputs)
 write("exp.hex", 17, expected)
 write("count.hex", 8, [len(inputs), len(expected), steps])

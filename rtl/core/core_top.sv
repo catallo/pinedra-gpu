@@ -35,6 +35,7 @@ module core_top #(
     // the OpenGL ES 2.0 profile (doc/SPEC_ES2.md §8), with its setup_unit and tile_renderer from the file list. The
     // instance that sets it also sets VERSION, whose levels are the profile's own, and UCODE
     parameter bit ES2 = 1'b0,
+    parameter bit TEXPORT = 1'b0,            // the texture cache and the record reader read through the port tx_*, not ddr_*
     parameter UCODE = "setup_ucode.hex"
 ) (
     input  logic        clk,
@@ -50,6 +51,12 @@ module core_top #(
     input  logic        ddr_busy,
     input  logic [63:0] ddr_dout,
     input  logic        ddr_dout_ready,
+    output logic        tx_rd,               // TEXPORT: reads, the data in order
+    output logic [28:0] tx_addr,
+    output logic [7:0]  tx_burstcnt,
+    input  logic        tx_busy,
+    input  logic [63:0] tx_dout,
+    input  logic        tx_dout_ready,
     output logic [31:0] fb_base,             // the framebuffer of the last finished frame
     output logic [11:0] fb_w, fb_h,
     output logic [13:0] fb_stride,
@@ -114,12 +121,45 @@ module core_top #(
         dq_ready <= ddr_dout_ready && !rst;
     end
     (* dont_merge *) logic [63:0] dq_ren, dq_rsq, dq_rld, dq_cp, dq_vtx, dq_tex, dq_scan;
+    logic        tm_rd, tm_busy, tm_rdy, tx_v, rf_rd, rf_busy, rf_rdy;
+    logic [28:0] rf_addr;
+    logic [7:0]  rf_bcnt;
+    logic [1:0]  x_busy, x_rdy;
+    logic [28:0] tm_addr;
+    logic [7:0]  tm_bcnt;
+    logic [63:0] tx_q;
     always_ff @(posedge clk) begin
-        dq_ren <= dq_data; dq_rsq <= dq_data; dq_rld <= dq_data;
-        dq_cp <= dq_data; dq_vtx <= dq_data; dq_tex <= dq_data; dq_scan <= dq_data;
+        dq_ren <= TEXPORT ? tx_q : dq_data; dq_rsq <= dq_data; dq_rld <= dq_data;
+        dq_cp <= dq_data; dq_vtx <= dq_data; dq_scan <= dq_data;
         m_rdy <= a_rdy;
         if (rst) m_rdy <= '0;
+        // the texture cache's: a register at its port, one at the cache
+        tx_q <= tx_dout; tx_v <= tx_dout_ready && !rst;
+        dq_tex <= TEXPORT ? tx_q : dq_data;
+        tm_rdy <= !rst && (TEXPORT ? x_rdy[0] : a_rdy[4]);
+        rf_rdy <= !rst && (TEXPORT ? x_rdy[1] : a_rdy[7]);
     end
+    // Port tx_*: a frame's records and snapshots are written through ddr_* before its descriptor, which the renderer
+    // reads back through ddr_* before the record reader starts; the textures it drew before, likewise.
+    generate if (TEXPORT) begin : g_tx
+        logic [28:0] xa [2], xo;
+        logic [7:0]  xn [2], xe [2];
+        logic [63:0] xd [2];
+        assign xa[0] = tm_addr; assign xa[1] = rf_addr; assign xn[0] = tm_bcnt; assign xn[1] = rf_bcnt;
+        assign xe[0] = '0; assign xe[1] = '0; assign xd[0] = '0; assign xd[1] = '0;
+        /* verilator lint_off PINCONNECTEMPTY */
+        ddr_arb #(.N(2)) u_xarb (.clk, .rst, .m_rd({rf_rd, tm_rd}), .m_we(2'b00), .m_addr(xa), .m_bcnt(xn), .m_din(xd), .m_be(xe),
+            .m_busy(x_busy), .m_dout_ready(x_rdy), .ddr_rd(tx_rd), .ddr_we(), .ddr_addr(xo), .ddr_burstcnt(tx_burstcnt), .ddr_din(),
+            .ddr_be(), .ddr_busy(tx_busy), .ddr_dout_ready(tx_v));
+        /* verilator lint_on PINCONNECTEMPTY */
+        assign tx_addr = {3'b001, xo[25:0]};
+    end else begin : g_tx
+        assign tx_rd = 1'b0; assign tx_addr = '0; assign tx_burstcnt = '0; assign x_busy = '0; assign x_rdy = '0;
+    end endgenerate
+    assign m_rd[4] = !TEXPORT && tm_rd; assign m_addr[4] = tm_addr; assign m_bcnt[4] = tm_bcnt;
+    assign m_rd[7] = !TEXPORT && rf_rd; assign m_addr[7] = rf_addr; assign m_bcnt[7] = rf_bcnt;
+    assign tm_busy = TEXPORT ? x_busy[0] : m_busy[4];
+    assign rf_busy = TEXPORT ? x_busy[1] : m_busy[7];
 
     ddr_arb #(.N(N)) u_arb (.clk, .rst, .m_rd, .m_we, .m_addr, .m_bcnt, .m_din, .m_be, .m_busy,
         .m_dout_ready(a_rdy), .ddr_rd, .ddr_we, .ddr_addr(a_addr), .ddr_burstcnt, .ddr_din, .ddr_be,
@@ -138,8 +178,8 @@ module core_top #(
         .ddr_rd(m_rd[0]), .ddr_we(m_we[0]), .ddr_addr(m_addr[0]), .ddr_burstcnt(m_bcnt[0]), .ddr_din(m_din[0]),
         .ddr_be(m_be[0]), .ddr_busy(m_busy[0]), .ddr_dout(dq_ren), .sq_dout(dq_rsq),
         .ld_dout(dq_rld), .ddr_dout_ready(m_rdy[0]),
-        .tm_rd(m_rd[4]), .tm_addr(m_addr[4]), .tm_bcnt(m_bcnt[4]), .tm_busy(m_busy[4]), .tm_dout(dq_tex), .tm_dout_ready(m_rdy[4]),
-        .rf_rd(m_rd[7]), .rf_addr(m_addr[7]), .rf_bcnt(m_bcnt[7]), .rf_busy(m_busy[7]), .rf_dout_ready(m_rdy[7]),
+        .tm_rd, .tm_addr, .tm_bcnt, .tm_busy, .tm_dout(dq_tex), .tm_dout_ready(tm_rdy),
+        .rf_rd, .rf_addr, .rf_bcnt, .rf_busy, .rf_dout_ready(rf_rdy),
         .wo_we(m_we[6]), .wo_addr(m_addr[6]), .wo_bcnt(m_bcnt[6]), .wo_din(m_din[6]), .wo_be(m_be[6]), .wo_busy(m_busy[6]),
         .out_fb_base(r_fb_base), .out_fb_w(r_fb_w), .out_fb_h(r_fb_h), .out_fb_stride(r_fb_stride),
         .out_offscreen(r_offscreen), .bad_desc(r_bad),

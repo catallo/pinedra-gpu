@@ -1,4 +1,5 @@
-"""A frame of random draws and clears for tb_es2_setup.sv: gen.py SEED
+"""A frame of random draws and clears for tb_es2_setup.sv: gen.py SEED; or gen.py rate N: one draw of 600 small triangles
+with N components, to see how many clocks one takes
 
 mem.hex: {address, word} of vertices and indices; draws.hex: the draws with their state; want0.hex and want1.hex: what
 the record reader must give, without and with the binner's tile test: {kind, ...} as the bench prints it."""
@@ -15,7 +16,8 @@ from pinedra.es2.raster import tiles_of_bbox
 from pinedra.es2.setup import setup_triangle
 from pinedra.es2.state import NUM_REGS, RESET_VALUES, FramebufferConfig, StateSnapshot
 
-R = random.Random(int(sys.argv[1]))
+RATE = int(sys.argv[2]) if sys.argv[1] == "rate" else None
+R = random.Random(1 if RATE is not None else int(sys.argv[1]))
 W, H = R.choice([(256, 192), (320, 240), (640, 480), (1000, 700), (1920, 1080)])
 bits = lambda x: struct.unpack("<I", struct.pack("<f", x))[0]
 
@@ -28,10 +30,10 @@ def real(lo, hi):
 
 
 def corners():
-    k = R.random()
+    k = 0 if RATE is not None else R.random()
     if k < 0.5:
-        x, y = R.uniform(0, W), R.uniform(0, H)
-        return [(x + R.uniform(-20, 20), y + R.uniform(-20, 20)) for _ in range(3)]
+        x, y, d = R.uniform(0, W), R.uniform(0, H), 20 if RATE is None else 8
+        return [(x + R.uniform(-d, d), y + R.uniform(-d, d)) for _ in range(3)]
     if k < 0.9:
         return [(R.uniform(-W / 2, 1.5 * W), R.uniform(-H / 2, 1.5 * H)) for _ in range(3)]
     if k < 0.94:  # so thin that planes become too steep for their format
@@ -88,17 +90,17 @@ def put(values, size):
 regs = [RESET_VALUES.get(i, 0) for i in range(NUM_REGS)]
 fb = FramebufferConfig(width=W, height=H)
 draws, bins, triangles, culled = [], {}, 0, 0
-for state in range(max(16, min(250, 15000000 // (W * H)))):
+for state in range(1 if RATE is not None else max(16, min(250, 15000000 // (W * H)))):
     regs[0], regs[1] = 0, W | H << 16
-    if R.random() < 0.3:
+    if RATE is None and R.random() < 0.3:
         x, y = R.randrange(W), R.randrange(H)
         regs[0], regs[1] = x | y << 16, R.randrange(x, W + 60) | R.randrange(y, H + 60) << 16
-    regs[2] = R.randrange(8) if R.random() < 0.4 else 0
+    regs[2] = R.randrange(8) if RATE is None and R.random() < 0.4 else 0
     regs[4] = regs[5] = 0
-    if R.random() < 0.3:
+    if RATE is None and R.random() < 0.3:
         regs[4], regs[5] = R.choice([bits(real(-4, 4)), 0x80000000]), bits(real(-2, 8))
     snap = StateSnapshot(regs, [None] * 8, fb)
-    if R.random() < 0.1:
+    if RATE is None and R.random() < 0.1:
         x0, y0 = regs[0] & 0xFFFF, regs[0] >> 16
         x1, y1 = min(regs[1] & 0xFFFF, W), min(regs[1] >> 16, H)
         if x1 <= x0 or y1 <= y0:
@@ -109,10 +111,12 @@ for state in range(max(16, min(250, 15000000 // (W * H)))):
             bins.setdefault(t, []).append((ClearRecord(mask, snap), state))
         continue
     n, count = R.choice([0, 32, R.randrange(33), R.randrange(13)]), 3 * R.randrange(1, 5)
+    if RATE is not None:
+        n, count = RATE, 1800
     v = vertices(n, count)
     index = list(range(count))
     ibase = 0
-    if R.random() < 0.5:
+    if RATE is None and R.random() < 0.5:
         R.shuffle(index)
         ibase = put(index, 2)
     vbase = put(sum(v, []), 4)

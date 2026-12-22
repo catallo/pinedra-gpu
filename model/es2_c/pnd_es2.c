@@ -33,7 +33,7 @@ enum {
     STENCIL_OP_BACK,
     BLEND_ALPHA
 };
-enum { OP_NOP, OP_SET_REG, OP_DRAW, OP_CLEAR, OP_FRAME_END, OP_FENCE, OP_BIND_TEXTURE, OP_SET_FB, OP_SET_DEPTH };
+enum { OP_NOP, OP_SET_REG, OP_DRAW, OP_CLEAR, OP_FRAME_END, OP_FENCE, OP_BIND_TEXTURE, OP_SET_FB, OP_SET_DEPTH, OP_SET_CLEAR_MAP };
 enum { DISCARD = 1, OFFSCREEN = 2, KEEP_DEPTH = 4, LOAD_DEPTH = 8 };
 enum { K_ALU, K_SCL, K_TEX, K_KILL, K_LOOP, K_BRK, K_ENDLOOP, K_END };
 enum { RGBA8888, RGB565, RGBA5551, RGBA4444, L8, A8, LA88, ROWS = 8 };
@@ -110,6 +110,7 @@ struct pnd_es2 {
     struct program *progs;
     struct block *arena;
     struct tile t;
+    uint32_t cmap, cmap_color; /* the clear map: word 1 of SET_CLEAR_MAP (address, bit 0 FORGET), its colour */
 };
 
 static int fail(struct pnd_es2 *g, int e)
@@ -234,7 +235,18 @@ static f24 dot3(const f24 a[3], const f24 b[3])
     return q <= 0 ? 0 : q > 127 ? sign << 23 | F24_MAX : sign << 23 | (uint32_t)q << 16 | (r & 0xFFFF);
 }
 
-static f24 mad(f24 a, f24 b, f24 c)
+static f24 rounded(uint32_t sign, int e, uint32_t n)
+{
+    uint32_t m = (n >> 8) + (n >> 7 & 1);
+    if (m >> 17) {
+        e++;
+        m >>= 1;
+    }
+    return e <= 0 ? 0 : e > 127 ? sign << 23 | F24_MAX : sign << 23 | (uint32_t)e << 16 | (m & 0xFFFF);
+}
+
+/* a * b + c: its size in 25 bits, 0 if it is 0; its sign, and its exponent with 64 more than the bias */
+static uint32_t aligned(f24 a, f24 b, f24 c, uint32_t *sign, int *e)
 {
     int ea = ex(a), eb = ex(b), ec = ex(c);
     bool pz = !ea || !eb, cz = !ec;
@@ -247,18 +259,40 @@ static f24 mad(f24 a, f24 b, f24 c)
     bool big = pz ? false : cz ? true : pe > ce || (pe == ce && pm >= cm);
     uint32_t bs = big ? ps : cs, bm = big ? pm : cm, ss = big ? cs : ps, sm = big ? cm : pm;
     int be = big ? pe : ce, se = big ? ce : pe;
-    uint32_t small = pz || cz || be - se > 23 ? 0 : (sm << 4) >> (be - se),
-             t = bs != ss ? (bm << 4) - small : (bm << 4) + small;
+    uint32_t small = pz || cz || be - se > 23 ? 0 : (sm << 4) >> (be - se);
+    *sign = bs;
+    *e = be;
+    return bs != ss ? (bm << 4) - small : (bm << 4) + small;
+}
+
+static f24 mad(f24 a, f24 b, f24 c)
+{
+    uint32_t s = 0, t;
+    int e = 0;
+    t = aligned(a, b, c, &s, &e);
     if (!t)
         return 0;
-    int lz = 25 - bits(t);
-    uint32_t n = t << lz, m = (n >> 8) + (n >> 7 & 1);
-    int e = be + 1 - lz - 64;
-    if (m >> 17) {
-        e++;
-        m >>= 1;
-    }
-    return e <= 0 ? 0 : e > 127 ? bs << 23 | F24_MAX : bs << 23 | (uint32_t)e << 16 | (m & 0xFFFF);
+    const int lz = 25 - bits(t);
+    return rounded(s, e + 1 - lz - 64, t << lz);
+}
+
+/* a * b + c less its floor. See f24.py */
+static f24 frac(f24 a, f24 b, f24 c)
+{
+    uint32_t s = 0, t;
+    int e = 0;
+    t = aligned(a, b, c, &s, &e);
+    const int n = 150 - e;
+    const uint32_t mask = n <= 0 ? 0 : n >= 25 ? 0x1FFFFFF : (1u << n) - 1;
+    t &= mask;
+    if (!t)
+        return 0;
+    if (s && n > 25)
+        return rounded(0, 62, (((uint64_t)1 << 50) - 1 - t) << imax(50 - n, 0) >> 25 & 0x1FFFFFF);
+    if (s)
+        t = ~t & mask;
+    const int lz = 25 - (t ? bits(t) : 0);
+    return rounded(0, e + 1 - lz - 64, ((t + s) << lz) - s);
 }
 
 static bool lt(f24 a, f24 b)
@@ -916,7 +950,7 @@ static int quad(struct pnd_es2 *g, const struct program *p, const struct state *
                 for (int c = 0; c < 4; c++)
                     o[1][c] = ONE;
             if (i->kind == K_SCL && !deriv) {
-                f24 r = i->op == 6 ? dot3(o[0], o[1]) : scalar(i->op, o[0][0]);
+                f24 r = i->op == 7 ? frac(o[0][0], o[1][0], o[2][0]) : i->op == 6 ? dot3(o[0], o[1]) : scalar(i->op, o[0][0]);
                 if (i->sat)
                     r = saturate(r);
                 for (int c = 0; c < 4; c++)
@@ -1098,6 +1132,22 @@ static void draw_tile(struct pnd_es2 *g, const struct rec *r, int tx, int ty)
             g->stats.quads++;
             for (int i = 0; i < 4; i++)
                 inputs(r, qx + (i & 1), qy + (i >> 1), s->r[WINDOW], flags, reg[i]);
+            for (int k = 0; k < 2; k++) { /* texels in place of a varying, or behind the inputs (SPEC_ES2 3.4) */
+                const uint32_t e = s->r[VARYING_SIZE] >> (16 + 8 * k) & 255, v = e & 7, to = e >> 7 ? n + k : v;
+                f24 res[4][4];
+                if (!(e >> 6 & 1) || (int)v >= r->nvar)
+                    continue;
+                if (to > 15 || (flags >> 24 & 1 && to > 7)) {
+                    fail(g, PND_ES2_BAD_PROGRAM);
+                    return;
+                }
+                for (int i = 0; i < 4; i++)
+                    for (int c = 0; c < 4; c++)
+                        res[i][c] = c < 3 ? reg[i][v][c] : 0;
+                sample_quad(g, &s->tex[e >> 3 & 7], res, false);
+                for (int i = 0; i < 4; i++)
+                    memcpy(reg[i][to], res[i], sizeof res[i]);
+            }
             int alive = quad(g, p, s, reg, cov, color);
             g->stats.killed += __builtin_popcount(cov & ~alive);
             g->stats.pixels += __builtin_popcount(alive);
@@ -1111,11 +1161,63 @@ static void draw_tile(struct pnd_es2 *g, const struct rec *r, int tx, int ty)
 }
 
 /* ---- commands (gpu.py) ---- */
+/* a clear of the whole tile (its part inside the target: w x h) */
+static bool whole(const struct rec *r, int tx, int ty, int w, int h)
+{
+    const uint32_t *s = r->st->r;
+    return r->clear && (s[SCISSOR_MIN] & 0xFFFF) <= (uint32_t)(tx * TILE) && s[SCISSOR_MIN] >> 16 <= (uint32_t)(ty * TILE) &&
+           (s[SCISSOR_MAX] & 0xFFFF) >= (uint32_t)(tx * TILE + w) && s[SCISSOR_MAX] >> 16 >= (uint32_t)(ty * TILE + h);
+}
+
+/* the tile starts without a load and has nothing but clears of the whole tile (gpu.py plain) */
+/* CRC-32C (reflected, 0x82F63B78) of one byte, without the final inversion */
+static uint32_t crc_byte(uint32_t c, uint8_t v)
+{
+    c ^= v;
+    for (int i = 0; i < 8; i++)
+        c = c >> 1 ^ (c & 1 ? 0x82F63B78u : 0);
+    return c;
+}
+
+static uint32_t crc_word(uint32_t c, uint32_t v)
+{
+    for (int i = 0; i < 4; i++)
+        c = crc_byte(c, v >> 8 * i);
+    return c;
+}
+
+static bool plain(const struct pnd_es2 *g, const struct bin *b, int tx, int ty, int w, int h, int flags, bool kept)
+{
+    const struct rec *first = g->rec[b->rec[0]];
+    const uint32_t *s = first->st->r;
+    bool fw = whole(first, tx, ty, w, h);
+    if (!(flags & DISCARD) && !kept && !(fw && first->clear & 1 && (s[COLOR_MASK] & 15) == 15))
+        return false;
+    if (flags & LOAD_DEPTH && !(fw && (first->clear & 6) == 6 && s[DEPTH] >> 4 & 1 && s[STENCIL_FUNC] >> 24 == 0xFF))
+        return false;
+    for (uint32_t k = 0; k < b->n; k++)
+        if (!whole(g->rec[b->rec[k]], tx, ty, w, h))
+            return false;
+    return true;
+}
+
 static void frame_end(struct pnd_es2 *g, int flags)
 {
     const struct fb *f = &g->now.fb;
     struct tile *t = &g->t;
+    uint32_t map = g->cmap & ~7u, bits[64] = {0};
+    int nx = (f->w + TILE - 1) / TILE, ny = (f->h + TILE - 1) / TILE;
+    /* the signatures (level 6): after the bits, whole 64-bit words of them */
+    const bool sigs = map && g->cmap & 2;
+    const int nsig = sigs ? (imin(nx * ny, 2048) + 1) & ~1 : 0;
+    static uint32_t sig[2048];
     g->stats.frames++;
+    if (map && !(g->cmap & 1))
+        for (int k = 0; k < 64; k++)
+            bits[k] = rd32(g, map + 4 * k);
+    for (int k = 0; k < nsig; k++)
+        sig[k] = g->cmap & 1 ? 0 : rd32(g, map + 256 + 4 * k);
+    g->cmap &= ~1u;
     for (int tx = 0; tx < 64; tx++)
         for (int ty = 0; ty < 64; ty++) {
             struct bin *b = &g->bin[ty * 64 + tx];
@@ -1130,7 +1232,18 @@ static void frame_end(struct pnd_es2 *g, int flags)
     for (int y = 0; y < h; y++)                                                                                        \
         for (int x = 0; x < w; x++)
 #define AT ((uint64_t)(ty * TILE + y) * f->stride + (tx * TILE + x) * 4)
-            if (!(flags & DISCARD))
+            const int n = ty * nx + tx;
+            const bool kept = map && bits[n >> 5] >> (n & 31) & 1; /* memory holds the map's colour */
+            if (!(flags & DISCARD) && kept)
+                EACH
+                {
+                    uint8_t *c = t->c[y * TILE + x];
+                    c[0] = g->cmap_color >> 16;
+                    c[1] = g->cmap_color >> 8;
+                    c[2] = g->cmap_color;
+                    c[3] = g->cmap_color >> 24;
+                }
+            else if (!(flags & DISCARD))
                 EACH
                 {
                     uint32_t v = rd32(g, f->base + AT);
@@ -1147,6 +1260,7 @@ static void frame_end(struct pnd_es2 *g, int flags)
                     t->z[y * TILE + x] = v & 0xFFFFFF;
                     t->s[y * TILE + x] = v >> 24;
                 }
+            bool pl = plain(g, b, tx, ty, w, h, flags, kept);
             for (uint32_t k = 0; k < b->n; k++) {
                 const struct rec *r = g->rec[b->rec[k]];
                 if (r->clear)
@@ -1154,15 +1268,46 @@ static void frame_end(struct pnd_es2 *g, int flags)
                 else
                     draw_tile(g, r, tx, ty);
             }
-            EACH
-            {
-                const uint8_t *c = t->c[y * TILE + x];
-                wr32(g, f->base + AT, (uint32_t)c[3] << 24 | c[0] << 16 | c[1] << 8 | c[2]);
+            if (map) {
+                const uint8_t *c = t->c[0];
+                bool was = bits[n >> 5] >> (n & 31) & 1;
+                pl = pl && ((uint32_t)c[3] << 24 | c[0] << 16 | c[1] << 8 | c[2]) == g->cmap_color;
+                bits[n >> 5] = (bits[n >> 5] & ~(1u << (n & 31))) | (uint32_t)pl << (n & 31);
+                if (pl && was && !(flags & KEEP_DEPTH)) {
+                    g->stats.kept++; /* its colour is in memory already */
+                    b->n = 0;
+                    continue;
+                }
             }
+            bool same = false;
+            if (sigs) {
+                uint32_t crc = 0xFFFFFFFFu;
+                for (int y = 0; y < h; y++)
+                    for (int x = 0; x < ((w + 1) & ~1); x++) {
+                        const uint8_t *c = t->c[y * TILE + x];
+                        crc = crc_word(crc, x < w ? (uint32_t)c[3] << 24 | c[0] << 16 | c[1] << 8 | c[2] : 0);
+                    }
+                crc |= 1;
+                same = sig[n] == crc;
+                sig[n] = crc;
+                if (same)
+                    g->stats.same++; /* memory holds this already */
+            }
+            if (!same)
+                EACH
+                {
+                    const uint8_t *c = t->c[y * TILE + x];
+                    wr32(g, f->base + AT, (uint32_t)c[3] << 24 | c[0] << 16 | c[1] << 8 | c[2]);
+                }
             if (flags & KEEP_DEPTH)
                 EACH wr32(g, f->depth + AT, (uint32_t)t->s[y * TILE + x] << 24 | t->z[y * TILE + x]);
             b->n = 0;
         }
+    if (map)
+        for (int k = 0; k < 64; k++)
+            wr32(g, map + 4 * k, bits[k]);
+    for (int k = 0; k < nsig; k++)
+        wr32(g, map + 256 + 4 * k, sig[k]);
     while (g->arena && g->arena->next) {
         struct block *b = g->arena;
         g->arena = b->next;
@@ -1317,11 +1462,11 @@ const struct pnd_es2_stats *pnd_es2_get_stats(const struct pnd_es2 *g)
 
 int pnd_es2_run(struct pnd_es2 *g, const uint32_t *w, size_t n)
 {
-    static const uint8_t len[9] = {1, 2, 4, 1, 1, 3, 9, 4, 2};
+    static const uint8_t len[10] = {1, 2, 4, 1, 1, 3, 9, 4, 2, 3};
     for (size_t i = 0; i < n;) {
         uint32_t op = w[i] >> 24, a = w[i] >> 16 & 255, b = w[i] & 0xFFFF;
         const uint32_t *p = w + i;
-        if (op > 8 || i + len[op] > n)
+        if (op > 9 || i + len[op] > n)
             return fail(g, PND_ES2_BAD_PACKET);
         switch (op) {
         case OP_SET_REG:
@@ -1345,6 +1490,7 @@ int pnd_es2_run(struct pnd_es2 *g, const uint32_t *w, size_t n)
         case OP_SET_FB:
             g->now.fb = (struct fb){
                 .base = p[1], .w = p[2] & 0xFFFF, .h = p[2] >> 16, .stride = p[3], .depth = g->now.fb.depth};
+            g->cmap = 0;
             g->snap = NULL;
             if (g->now.fb.w > 2048 || g->now.fb.h > 2048 ||
                 (g->now.fb.w + TILE - 1) / TILE * ((g->now.fb.h + TILE - 1) / TILE) > 2048)
@@ -1353,6 +1499,10 @@ int pnd_es2_run(struct pnd_es2 *g, const uint32_t *w, size_t n)
         case OP_SET_DEPTH:
             g->now.fb.depth = p[1];
             g->snap = NULL;
+            break;
+        case OP_SET_CLEAR_MAP:
+            g->cmap = p[1];
+            g->cmap_color = p[2];
             break;
         }
         i += len[op];

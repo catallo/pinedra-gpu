@@ -96,7 +96,8 @@ def run(sh, inp, const, texture, maxsteps=200000):
         return [-x for x in v] if neg else v
 
     b = lambda x: 1.0 if x else 0.0
-    big = lambda x: max(-1.8e19, min(1.8e19, x))
+    # f24's range: the largest value for more, 0 for less than its smallest
+    big = lambda x: max(-1.8e19, min(1.8e19, x)) if abs(x) >= 2.0**-62 else 0.0
     F = dict(
         MOV=lambda a: a,
         ADD=lambda a, b: a + b,

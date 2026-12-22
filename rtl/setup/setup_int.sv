@@ -18,15 +18,18 @@
 //
 // One DSP product per clock serves A2 and the six edge products; 1/area is
 // a restoring division, one quotient bit per clock (correctly rounded,
-// SPEC §9.3.5). Nothing here is throughput-critical: a triangle takes about
-// 100 clocks against 130 to 180 for its program.
+// SPEC §9.3.5). Nothing here is throughput-critical in the GL core: a triangle takes
+// about 100 clocks against 130 to 180 for its program.
 //
 // With COMPS (doc/SPEC_ES2.md §4) a vertex is x, y, z, 1/w and `ctx_fmt` components of varyings, 0 to COMPS, all binary32
 // behind z; IN has the layout of rtl/es2/setup_prog.py; the header tells the components and the side.
+// The program takes a triangle every 11 clocks for each component and 22 more, so this part takes a word a clock and writes
+// the header beside the edges' products, and the division runs beside the next triangle's words: about 35 clocks.
 
 module setup_int #(
     parameter int COMPS = 0,                 // components of varyings in a vertex at most; 0: the GL core's two formats
-    parameter int FW = COMPS != 0 ? $clog2(COMPS + 1) : 1, KW = COMPS != 0 ? 6 : 4, IW = COMPS != 0 ? 7 : 6
+    parameter int FW = COMPS != 0 ? $clog2(COMPS + 1) : 1, KW = COMPS != 0 ? 6 : 4, IW = COMPS != 0 ? 7 : 6,
+    parameter int HW = COMPS != 0 ? 2 : 1    // parts of IN: one is filled while the program works on the others
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -43,10 +46,10 @@ module setup_int #(
     input  logic [15:0] ctx_state,
     // setup_fp
     output logic        in_we,
-    output logic [IW:0] in_waddr,
+    output logic [IW+HW-1:0] in_waddr,
     output logic [31:0] in_wdata,
     output logic        go,
-    output logic        go_half,
+    output logic [HW-1:0] go_half,
     output logic [2:0]  go_variant,
     output logic        go_swap,
     output logic [1:0]  go_slot,
@@ -85,13 +88,14 @@ module setup_int #(
     // push: index (6 bits), value, mode; two stages: magnitude and leading zeros, then pack.
     // Conversions are exact for magnitudes below 2^24 (SPEC §6.2 keeps every input there).
     logic        wp_v, w1_v, w1_raw, w1_s, w1_zero;
+    logic [HW-1:0] wp_h, w1_h;               // part of IN written
     logic [IW-1:0] wp_idx, w1_idx;
     logic [31:0] wp_val, w1_rawv;
     logic        wp_raw;                     // value is binary32 already
     logic signed [7:0] wp_eoff, w1_eoff;     // exponent offset (-4: divide by 16)
     logic [24:0] w1_mag;
     logic [4:0]  w1_lz;
-    logic        wh;                         // IN half being filled
+    logic [HW-1:0] wh;                       // part of IN being filled
 
     function automatic logic [4:0] clz25(input logic [24:0] v);
         logic [4:0] n;
@@ -107,10 +111,10 @@ module setup_int #(
         // stage 1
         sv = $signed(wp_val[25:0]);
         mag = sv[25] ? 25'(-sv) : sv[24:0];
-        w1_v <= wp_v; w1_idx <= wp_idx; w1_raw <= wp_raw; w1_rawv <= wp_val; w1_eoff <= wp_eoff;
+        w1_v <= wp_v; w1_h <= wp_h; w1_idx <= wp_idx; w1_raw <= wp_raw; w1_rawv <= wp_val; w1_eoff <= wp_eoff;
         w1_s <= sv[25]; w1_mag <= mag; w1_zero <= (mag == 25'd0); w1_lz <= clz25(mag);
         // stage 2
-        in_we <= w1_v; in_waddr <= {wh, w1_idx};
+        in_we <= w1_v; in_waddr <= {VC ? w1_h : wh, w1_idx};
         sh = w1_mag << w1_lz;                  // bit 24 is the leading one
         if (w1_raw)       in_wdata <= w1_rawv;
         else if (w1_zero) in_wdata <= 32'd0;
@@ -160,9 +164,15 @@ module setup_int #(
         return IW'({1'b1, i});
     endfunction
 
-    assign vw_ready = (st == R_WORD);
-    assign go_n = VC ? 6'(fmt) : 6'd0;
-    assign idle = (st == R_WORD) && (v == 2'd0) && (k == '0);
+    // With COMPS a triangle whose header is written leaves this machine: its reciprocal and its start are awaited beside the
+    // next one's words (h_*). Its part of IN is one of the four, so the next triangle begins only while the program holds two
+    // at most, and the reciprocal gets the port to IN before a word of a vertex
+    logic        h_v, h_swap, h_off; logic [HW-1:0] h_part; logic [1:0] h_slot; logic [5:0] h_n;
+    logic        inv_valid, inv_written;
+    wire         first = (v == 2'd0) && (k == '0);
+    wire         inv_put = VC && h_v && inv_valid && !inv_written;
+    assign vw_ready = (st == R_WORD) && !inv_put && !(h_v && fp_busy && first);
+    assign idle = (st == R_WORD) && first && !h_v;
 
     // ------------------------------------------------------------------ compute state
     logic signed [24:0] d1x, d1y, d2x, d2y;
@@ -265,15 +275,36 @@ module setup_int #(
         if (rst) begin cv1 <= 1'b0; cv2 <= 1'b0; cv3 <= 1'b0; dv_busy <= 1'b0; dv_done <= 1'b0; inv_valid <= 1'b0; end
     end
 
+    // the next word of the header; with COMPS the slopes before the edges' values
+    task automatic header();
+        logic [3:0] lines, n;
+        lines = VC ? 4'((7'd22 + 7'(fmt) + {6'(fmt), 1'b0}) >> 3) : (flags[0] && flags[1]) ? 4'd6 : (flags[0] || flags[1]) ? 4'd5 : 4'd4;
+        n = !VC || hcnt < 4'd2 ? hcnt : hcnt < 4'd5 ? hcnt + 4'd3 : hcnt - 4'd3;
+        hdr_we <= 1'b1;
+        case (n)
+            4'd0: begin hdr_waddr <= {slot, 4'd0};
+                // kind 0 a triangle
+                hdr_wdata <= {VC ? {1'b0, 6'(fmt), side} : 8'd0, by0, bx0, stidx, 3'd0, tl, !VC && flags[1], !VC && flags[0],
+                              lines, 4'd0}; end
+            4'd1: begin hdr_waddr <= {slot, 4'd1}; hdr_wdata <= {40'd0, by1, bx1}; end
+            4'd2: begin hdr_waddr <= {slot, 4'd3}; hdr_wdata <= 64'(ee[0]); end
+            4'd3: begin hdr_waddr <= {slot, 4'd4}; hdr_wdata <= 64'(ee[1]); end
+            4'd4: begin hdr_waddr <= {slot, 4'd5}; hdr_wdata <= 64'(ee[2]); end
+            4'd5: begin hdr_waddr <= {slot, 4'd6}; hdr_wdata <= {32'(dxe[0]), 32'(-dye[0])}; end
+            4'd6: begin hdr_waddr <= {slot, 4'd7}; hdr_wdata <= {32'(dxe[1]), 32'(-dye[1])}; end
+            default: begin hdr_waddr <= {slot, 4'd8}; hdr_wdata <= {32'(dxe[2]), 32'(-dye[2])}; end
+        endcase
+        hcnt <= hcnt + 4'd1;
+    endtask
+
     // DSP: product of the registered operands, alone in its stage (TIMING.md rule 4)
     always_ff @(posedge clk) prod <= ma * mb;
 
     logic [1:0]  pv;                         // product valid pipeline: [0] operands set, [1] product
     logic [2:0]  pidx [2];
-    logic        inv_valid, inv_written;
 
     always_ff @(posedge clk) begin
-        wp_v <= 1'b0;
+        wp_v <= 1'b0; wp_h <= wh;
         wp_raw <= 1'b0;
         wp_eoff <= 8'sd0;
         go <= 1'b0;
@@ -286,7 +317,7 @@ module setup_int #(
         pidx[1] <= pidx[0];
         case (st)
         // ---------------------------------------------------------- receive
-        R_WORD: if (vw_valid) begin
+        R_WORD: if (vw_valid && vw_ready) begin
             if (v == 2'd0 && k == '0) begin
                 flags <= ctx_flags; fmt <= ctx_fmt; sx0 <= ctx_sx0; sy0 <= ctx_sy0; sx1 <= ctx_sx1; sy1 <= ctx_sy1;
                 cull <= ctx_cull; pof <= ctx_pof; pou <= ctx_pou; fbw <= ctx_fbw; fbh <= ctx_fbh;
@@ -297,7 +328,16 @@ module setup_int #(
             ef <= 3'd0; er <= 2'd0;
             if (k == '0) x[v] <= vw_data[23:0];
             if (k == KW'(1)) y[v] <= vw_data[23:0];
-            st <= R_EMIT;
+            if (!VC) st <= R_EMIT;
+            else begin                      // a word is one field at most: a word a clock
+                wp_v <= k >= KW'(2); wp_raw <= k != KW'(2);
+                wp_val <= k == KW'(2) ? {8'd0, vw_data[23:0]} : vw_data;
+                wp_idx <= k >= KW'(4) ? IW'({v, 5'(k - KW'(4))}) : fld(v, 4'(k == KW'(2) ? I_Z : I_RHW));
+                if (k != '0 && k == nw - KW'(1)) begin
+                    k <= '0;
+                    if (v == 2'd2) begin v <= 2'd0; st <= C_A0; st_tri <= 1'b1; end else v <= v + 2'd1;
+                end else k <= k + KW'(1);
+            end
         end
         R_EMIT: begin
             logic [2:0] nf;
@@ -396,7 +436,8 @@ module setup_int #(
             swapped <= gl_ccw;
             if (VC) side <= front;
             a2 <= gl_ccw ? -d : d;
-            st <= C_EDGE;
+            if (!h_v) st <= C_EDGE;         // the divider and its result belong to the triangle before
+            if (VC) hcnt <= 4'd0;
             ecnt <= 4'd0;
             wcnt <= 4'd0;
         end
@@ -464,16 +505,36 @@ module setup_int #(
                         4'd8: begin wp_idx <= cst(6'(I_ONE)); wp_val <= 32'h3F800000; wp_raw <= 1'b1; end
                         default: begin wp_idx <= cst(6'(I_SIXTEEN)); wp_val <= 32'h41800000; wp_raw <= 1'b1; end
                     endcase
+                    // with COMPS: the program takes P and Q of corner 0 only, and for the others the differences to it, after
+                    // the swap: Q1 - Q0, Q2 - Q0, P1 - P0, P2 - P0 behind the corners' fields. They are exact
+                    if (VC && (wcnt == 4'd1 || wcnt == 4'd2)) begin
+                        wp_idx <= fld(2'd3, 4'(wcnt[1:0]) - 4'd1);
+                        wp_val <= 32'($signed((wcnt[1] ^ swapped) ? d2y : d1y));
+                    end
+                    if (VC && (wcnt == 4'd4 || wcnt == 4'd5)) begin
+                        wp_idx <= fld(2'd3, 4'(wcnt) - 4'd2);
+                        wp_val <= 32'($signed((wcnt[0] ^ swapped) ? d2x : d1x));
+                    end
                 end
-                if (ecnt >= 4'd12 && wcnt == 4'd10) st <= C_WAIT;
+                if (!VC) begin
+                    if (ecnt >= 4'd12 && wcnt == 4'd10) st <= C_WAIT;
+                end else begin
+                    // the header beside the products: the edges' values, the last of which is there at 10, come last
+                    if (!have_slot && slot_avail) begin
+                        slot_take <= 1'b1; slot <= slot_id; have_slot <= 1'b1;
+                    end
+                    if (have_slot && ecnt >= 4'd4 && !hcnt[3]) header();
+                    if (hcnt[3] && wcnt == 4'd10) begin
+                        h_v <= 1'b1; h_swap <= swapped; h_part <= wh; h_slot <= slot; h_n <= 6'(fmt);
+                        h_off <= (pof != 32'd0) || (pou != 32'd0);
+                        have_slot <= 1'b0; wh <= wh + HW'(1);
+                        st <= R_WORD;
+                    end
+                end
             end
         end
         C_WAIT: begin
-            // the reciprocal, then the slot
-            if (inv_valid && !inv_written) begin
-                wp_v <= 1'b1; wp_idx <= cst(6'(I_INV)); wp_val <= inv; wp_raw <= 1'b1;
-                inv_written <= 1'b1;
-            end
+            // the reciprocal (below), then the slot
             if (!have_slot && slot_avail) begin
                 slot_take <= 1'b1; slot <= slot_id; have_slot <= 1'b1;
             end
@@ -482,23 +543,7 @@ module setup_int #(
             end
         end
         C_HDR: begin
-            logic [3:0] lines;
-            lines = VC ? 4'((7'd22 + 7'(fmt) + {6'(fmt), 1'b0}) >> 3) : (flags[0] && flags[1]) ? 4'd6 : (flags[0] || flags[1]) ? 4'd5 : 4'd4;
-            hdr_we <= 1'b1;
-            case (hcnt)
-                4'd0: begin hdr_waddr <= {slot, 4'd0};
-                    // kind 0 a triangle
-                    hdr_wdata <= {VC ? {1'b0, 6'(fmt), side} : 8'd0, by0, bx0, stidx, 3'd0, tl, !VC && flags[1], !VC && flags[0],
-                                  lines, 4'd0}; end
-                4'd1: begin hdr_waddr <= {slot, 4'd1}; hdr_wdata <= {40'd0, by1, bx1}; end
-                4'd2: begin hdr_waddr <= {slot, 4'd3}; hdr_wdata <= 64'(ee[0]); end
-                4'd3: begin hdr_waddr <= {slot, 4'd4}; hdr_wdata <= 64'(ee[1]); end
-                4'd4: begin hdr_waddr <= {slot, 4'd5}; hdr_wdata <= 64'(ee[2]); end
-                4'd5: begin hdr_waddr <= {slot, 4'd6}; hdr_wdata <= {32'(dxe[0]), 32'(-dye[0])}; end
-                4'd6: begin hdr_waddr <= {slot, 4'd7}; hdr_wdata <= {32'(dxe[1]), 32'(-dye[1])}; end
-                default: begin hdr_waddr <= {slot, 4'd8}; hdr_wdata <= {32'(dxe[2]), 32'(-dye[2])}; end
-            endcase
-            hcnt <= hcnt + 4'd1;
+            header();
             if (hcnt == 4'd7) st <= C_GO;
         end
         C_GO: if (!fp_busy && !wp_v && !w1_v && !in_we) begin
@@ -506,15 +551,26 @@ module setup_int #(
             go_half <= wh;
             go_variant <= {(pof != 32'd0) || (pou != 32'd0), flags[1], flags[0]};
             go_swap <= swapped;
-            go_slot <= slot;
-            wh <= ~wh;
+            go_slot <= slot; go_n <= 6'd0;
+            wh <= wh + HW'(1);
             have_slot <= 1'b0;
             st <= R_WORD;
         end
         default: st <= R_WORD;
         endcase
+        if (VC ? inv_put : (st == C_WAIT && inv_valid && !inv_written)) begin
+            wp_v <= 1'b1; wp_idx <= cst(6'(I_INV)); wp_val <= inv; wp_raw <= 1'b1;
+            if (VC) wp_h <= h_part;
+            inv_written <= 1'b1;
+        end
+        // the program reads IN six clocks after `go` at the earliest: what is still on its way there is in time
+        if (VC && h_v && inv_written && !fp_busy) begin
+            go <= 1'b1; go_half <= h_part; go_variant <= {h_off, 2'd0}; go_swap <= h_swap; go_slot <= h_slot; go_n <= h_n;
+            h_v <= 1'b0;
+        end
         if (rst) begin
-            st <= R_WORD; v <= 2'd0; k <= '0; wh <= 1'b0; pv <= 2'b00;
+            h_v <= 1'b0;
+            st <= R_WORD; v <= 2'd0; k <= '0; wh <= '0; pv <= 2'b00;
             have_slot <= 1'b0; inv_written <= 1'b0;
         end
         // edge values: E_e(R) = dx_e * (R_y - y_a) - dy_e * (R_x - x_a)

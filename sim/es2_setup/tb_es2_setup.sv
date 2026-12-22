@@ -9,13 +9,14 @@ module tb_es2_setup;
     logic [63:0] mem [logic [28:0]], init [0:524287]; logic [319:0] draws [0:1023]; logic [67:0] want [0:2097151];
     int ndraws, width, height, ntri, nculled, bad = 0;
 
+    bit fast = 0; initial fast = $test$plusargs("fast");     // +fast: a memory without waits
     // ---- memory: reads of two units, writes of one; random wait requests and pauses, 12 clocks at least
     logic v_rd, v_ready = 0, r_rd, r_ready = 0, b_we, busy = 0; logic [28:0] v_addr, r_addr, b_addr, wa;
     logic [7:0] v_bcnt, r_bcnt, b_bcnt, b_be; logic [63:0] v_dout = '0, r_dout = '0, b_din;
     logic [36:0] vq [$], rq [$]; int vw = 0, rw = 0, wn = 0;
     function automatic logic [63:0] rd(input logic [28:0] a); return mem.exists(a) ? mem[a] : 64'd0; endfunction
     always @(posedge clk) begin
-        busy <= $urandom_range(3) == 0; v_ready <= 1'b0; r_ready <= 1'b0;
+        busy <= !fast && $urandom_range(3) == 0; v_ready <= 1'b0; r_ready <= 1'b0;
         if (b_we && !busy) begin
             logic [28:0] a; logic [63:0] x;
             a = wn == 0 ? b_addr : wa; x = rd(a);
@@ -24,7 +25,7 @@ module tb_es2_setup;
         end
         if (v_rd && !busy) begin if (vq.size() == 0) vw = 12; vq.push_back({v_bcnt, v_addr}); end
         if (vw > 0) vw--;
-        else if (vq.size() > 0 && $urandom_range(3) != 0) begin
+        else if (vq.size() > 0 && (fast || $urandom_range(3) != 0)) begin
             v_ready <= 1'b1; v_dout <= rd(vq[0][28:0]); vq[0] = {vq[0][36:29] - 8'd1, vq[0][28:0] + 29'd1};
             if (vq[0][36:29] == 8'd0) void'(vq.pop_front());
         end
@@ -57,7 +58,7 @@ module tb_es2_setup;
     // ---- the record reader, against the list
     logic start = 0, c_v, c_pop, d_v, d_pop, s_v, s_pop = 0; logic [1:0] c_kind; logic [6:0] c_tx, c_ty; logic [3:0] c_lines;
     logic [191:0] d_out, s_out; int at = 0, left = 0, sg = 0, seen = 0; logic ended = 0, pace = 0;
-    rec_fetch #(.SNAP_GROUPS(10), .COMPS(32)) u_r (.clk, .rst, .start, .table_base, .tiles_x(16'((width + 31) / 32)),
+    tile_fetch #(.SNAP_GROUPS(10), .SNAP_BYTES(256)) u_r (.clk, .rst, .start, .table_base, .tiles_x(16'((width + 31) / 32)),
         .tiles_y(16'((height + 31) / 32)), .state_base(32'h3100_0000), .m_rd(r_rd), .m_addr(r_addr), .m_bcnt(r_bcnt),
         .m_busy(busy), .m_dout(r_dout), .m_dout_ready(r_ready), .c_v, .c_pop, .c_kind, .c_tx, .c_ty, .c_lines,
         .d_v, .d_pop, .d_out, .s_v, .s_pop, .s_out);
@@ -91,6 +92,16 @@ module tb_es2_setup;
                 if (bad < 8) $display("snapshot %0d, word %0d: %h", states[0], 3 * sg + i, s_out[64*i +: 64]); bad++;
             end
             sg = sg + 1; if (sg == 10) begin sg = 0; void'(states.pop_front()); end
+        end
+    end
+    // a unit that hangs would never let the loops below end
+    int still = 0, tlast = 0;
+    always @(posedge clk) begin
+        still <= tris != tlast || t0 == 0 || start || seen != 0 ? 0 : still + 1; tlast <= tris;
+        if (still == 200000) begin
+            $display("no triangle for %0d clocks: setup in state %0d (word %0d of corner %0d), waits to start %b, program %b holds %0d, slots %0d %0d %0d, binner in state %0d",
+                still, u_s.u_int.st, u_s.u_int.k, u_s.u_int.v, u_s.u_int.h_v, u_s.fp_busy, u_s.u_fp.held, u_s.p_alloc, u_s.p_done, u_s.p_rel, u_b.st);
+            $fatal;
         end
     end
     int tris = 0, disc = 0, t0 = 0, t = 0;
@@ -127,8 +138,9 @@ module tb_es2_setup;
         fe_req = 1; while (!fe_done) begin @(posedge clk); #1; end fe_req = 0; @(posedge clk); #1;
         start = 1; @(posedge clk); #1; start = 0;
         for (int i = 0; i < 20000000 && !ended; i++) @(posedge clk);
+        for (int i = 0; i < 20000 && states.size() != 0; i++) @(posedge clk);       // the bench takes them slowly
         repeat (500) @(posedge clk);
-        if (!ended || states.size() != 0) begin $display("the reader did not end: word %0d", at); bad++; end
+        if (!ended || states.size() != 0) begin $display("the reader did not end (%b): word %0d, %0d snapshots missing", ended, at, states.size()); bad++; end
         if (tris != ntri || disc != nculled || overflow) begin $display("%0d triangles, %0d discarded", tris, disc); bad++; end
         $display("setup: %0d draws, %0d triangles, %0d culled, %0d clocks, %0d words of records read, %0d wrong", ndraws, ntri, nculled, t0, at, bad);
         if (bad != 0) $fatal; $finish;

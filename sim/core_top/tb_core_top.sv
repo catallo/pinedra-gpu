@@ -43,6 +43,7 @@ module tb_core_top;
         else if (opt_set) fw_opt <= opt_new;
         if (opt_set && !rst) opt_sets++;
     end
+    logic        tx_rd, tx_busy = 1, tx_dout_ready = 0; logic [28:0] tx_addr; logic [7:0] tx_burstcnt; logic [63:0] tx_dout = '0;  // not used: TEXPORT is 0
     core_top #(.POLL(64)) dut (.*);
 
     logic [63:0] mem [logic [28:0]];

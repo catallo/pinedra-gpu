@@ -17,6 +17,12 @@ module core_top #(
     input  logic        ddr_busy,
     input  logic [63:0] ddr_dout,
     input  logic        ddr_dout_ready,
+    output logic        tx_rd,
+    output logic [28:0] tx_addr,
+    output logic [7:0]  tx_burstcnt,
+    input  logic        tx_busy,
+    input  logic [63:0] tx_dout,
+    input  logic        tx_dout_ready,
     output logic [31:0] fb_base,             // the framebuffer of the last finished frame
     output logic [11:0] fb_w, fb_h,
     output logic [13:0] fb_stride,
@@ -52,6 +58,7 @@ module core_top #(
     // and says "Full screen" (section 26) while the bench's `fill` is 1
     assign {ddr_rd, ddr_we} = 2'b00;
     assign ddr_addr = 29'd0; assign ddr_burstcnt = 8'd1; assign ddr_din = 64'd0; assign ddr_be = 8'd0;
+    assign tx_rd = 1'b0; assign tx_addr = 29'd0; assign tx_burstcnt = 8'd8;
     assign fb_base = 32'h3000_0000; assign fb_w = 12'd640; assign fb_h = 12'd480; assign fb_stride = 14'd2560;
     logic rend = 1'b0;                               // the bench sets it
     assign rendering = rend;

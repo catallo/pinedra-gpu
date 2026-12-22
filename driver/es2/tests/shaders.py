@@ -5,7 +5,7 @@ interpreter running its TGSI. A pixel is right within 3/255."""
 
 import math, re
 import tgsi
-from pinedra.es2 import core, f24
+from pinedra.es2 import conv, core, f24
 
 
 def dumps(fn):
@@ -34,8 +34,9 @@ def tex(samp, s, t):
     return [f(k) for k in range(4)]
 
 
-def check(P, R, n=12, ones=()):
-    """pixels compared, pixels wrong. ones: the inputs that are 1 in all pixels"""
+def check(P, R, n=12, ones=(), links={}):
+    """pixels compared, pixels wrong. ones: the inputs that are 1 in all pixels. links: mf_key.link of inputs, which their
+    components keep. The colour must keep P.claims, what mf_links() says of it"""
     cmpd = bad = 0
     for _ in range(n):
         cv = {}
@@ -46,6 +47,11 @@ def check(P, R, n=12, ones=()):
         inp = [
             [[1.0 if k in ones else R.uniform(0.01, 1) for _ in range(4)] for k in range(P.sh.inputs)] for _ in range(4)
         ]
+        for q in inp:
+            for k, l in links.items():
+                for x in range(4):
+                    c = l >> 3 * x & 7
+                    q[k][x] = q[k][x] if c == 0 else q[k][c - 1] if c < 4 else float(c - 4)
         ref = []
         for p in range(4):
             T = lambda s, a, b: [x / 255 for x in tex(s, *(max(-1, min(1, v / LIM)) * LIM for v in (a, b)))]
@@ -67,16 +73,25 @@ def check(P, R, n=12, ones=()):
         uni = [[0] * 4 for _ in range(256)]
         for k, s in enumerate(P.consts):
             for j, x in enumerate(s):
-                uni[k][j] = f24.enc(x[1] if x[0] == "i" else const(x[1], x[2]))
+                uni[k][j] = f24.enc(x[1] if x[0] == "i" else const(x[1], x[2]) * x[3])
         regs = [[[0] * 4 for _ in range(200)] for _ in range(4)]
         for p in range(4):
-            for k, r in P.inputs.items():
-                regs[p][r] = [f24.enc(x) for x in inp[p][k]]
+            for r, parts in P.inputs.items():
+                regs[p][r] = [f24.enc(inp[p][k][x]) for k, x in parts]
+                regs[p][r] += [f24.enc(77.0)] * (4 - len(regs[p][r]))  # must not be read
+        for r, samp, to in P.early:  # a texel in the place of its varying, or behind the inputs (ES2 §3.4)
+            for p in range(4):
+                s, t = (conv.f24_to_s18(x) / 262144 for x in regs[p][r][:2])
+                regs[p][to] = [conv.u8_to_f24(x) for x in tex(samp, s, t)]
         al, col, st = core.quad(
             P.ins, 0, uni, 0, regs, [True] * 4, lambda samp, st: [tex(samp, s / 262144, t / 262144) for s, t in st]
         )
         for p in range(4):
             (k, c), *near = ref[p]
+            for x in range(4):
+                l = P.claims >> 3 * x & 7
+                if l and not k and c[x] != (c[l - 1] if l < 4 else l - 4):
+                    return cmpd, bad + 1, "links"
             if any(
                 n[0] != k
                 or not k
@@ -149,6 +164,38 @@ def rand_shader(R, folds=False):
                 if R.random() < 0.8:
                     put(f'MUL TEMP[{r}]{R.choice(["", "." + m])}, {src()}, {src()}')
                 put(f"MAD TEMP[{e}].{mask()}, TEMP[{q}], {src()}, TEMP[{e}]")
+            if folds and R.random() < 0.1:  # a square root, mostly of a square, something changed in between now and then
+                q, r, e = R.sample(range(NT), 3)
+                c, x, y = (R.choice("xyzw") for _ in range(3))
+                v = lambda: f"{R.choice(['', '-'])}TEMP[{q}].{x * 4}"
+                m = "".join(k for k in "xyzw" if k == y or R.random() < 0.3)
+                put(f"MUL TEMP[{r}].{m}, {v()}, {v() if R.random() < 0.8 else src()}")
+                if R.random() < 0.2:
+                    put(f"MOV TEMP[{R.choice([q, r, e])}].{mask()}, {src()}")
+                put(f"RSQ TEMP[{R.choice([r, e])}].{c}, {R.choice(['', '-'])}TEMP[{r}].{y * 4}")
+                if R.random() < 0.2:
+                    put(f"MOV TEMP[{R.choice([q, r])}].{mask()}, {src()}")
+                put(f"RCP{R.choice(['', '_SAT'])} TEMP[{R.randrange(NT)}].{mask()}, TEMP[{R.choice([r, e])}].{c * 4}")
+            if folds and R.random() < 0.08:  # (x * literal) * (y * uniform + uniform), or a selection between two such results
+                r, q, e = R.sample(range(NT), 3)
+                x, y = R.choice("xyzw"), R.choice("xyzw")
+                uni = lambda: R.choice(["CONST[0][%d]" % R.randrange(4), "IMM[%d]" % R.randrange(3)]) + "." + R.choice("xyzw") * 4
+                if R.random() < 0.5:
+                    a = [f"{src()}", f"{R.choice(['', '-'])}IMM[{R.randrange(3)}].{sw()}"]
+                    R.shuffle(a)
+                    put(f"MUL TEMP[{r}].{x}, {a[0]}, {a[1]}")
+                    put(f"MAD TEMP[{q}].{y}, {src()}, {uni()}, {R.choice(['', '-'])}{uni()}" if R.random() < 0.7 else f"MUL TEMP[{q}].{y}, {src()}, {uni()}")
+                    if R.random() < 0.2:
+                        put(f"MOV TEMP[{R.randrange(NT)}].{mask()}, {src()}")
+                    put(f"MUL TEMP[{e}].{mask()}, {R.choice(['', '-'])}TEMP[{r}].{x * 4}, TEMP[{q}].{y * 4}")
+                else:
+                    o, a, b = R.choice(["MUL", "ADD", "MAX"]), src(), R.random() < 0.3
+                    for t, c in ((r, x), (q, y)):
+                        put(f"{o} TEMP[{t}].{c}, {a}, {uni()}")
+                    if b:
+                        put(f"FRC TEMP[{r}].{x}, TEMP[{r}].{x * 4}")
+                        put(f"FRC TEMP[{q}].{y}, TEMP[{q}].{y * 4}")
+                    put(f"CMP TEMP[{e}].{mask()}, {src()}, TEMP[{r}].{x * 4}, TEMP[{q}].{y * 4}")
             if folds and R.random() < 0.08:  # a pixel discarded by a comparison, or by its "not", its sources changed after it now and then
                 r, c = R.randrange(NT), R.choice("xyzw")
                 put(f'{R.choice(["SLT", "SGE"])} TEMP[{r}].{c}, {src()}, {src()}')

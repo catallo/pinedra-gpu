@@ -6,7 +6,9 @@
 #
 # 1. The shader compiler: random fragment programs compiled by mf_compile.c (mf_compile_test) run on the ES2 profile's
 #    Python model and agree with Mesa's TGSI run on a floating-point interpreter (test_compiler.py), without and with
-#    the dot product of a core of level 3, and with varyings that are 1 all over the draw. branches.tgsi adds branches
+#    the dot product of a core of level 3, with varyings that are 1 all over the draw, and with texels fetched before
+#    the program (level 7), with level 8's instructions, and with varyings that
+#    have equal and constant components (mf_links()). branches.tgsi adds branches
 #    that the random programs do not make.
 # 2. The scenes: scenes.c draws each scene with the driver on the C model of the core (PND_ES2_GPU=model); each
 #    picture must have its recorded SHA-256 (check_scenes.py, goldens.json; without NEON, goldens_nodirect.json over
@@ -14,6 +16,8 @@
 # 3. The pictures left to the scaler, depth and stencil loaded and kept, the alpha of RGB textures, and Pinedra's
 #    performance overlay at the swap (overlay.c, check_overlay.py): the program's next frame as without it, the panel
 #    at the top right and nothing else changed, its draws in the program's frame.
+# 4. Clear maps (cmap.c): frames of a clear and a square, with what the CPU writes into the target between them, read
+#    back exactly; the window's frames must keep tiles, and find tiles by their signatures.
 # SHADERS=N sets the number of random programs of each kind (default 300). PND_IMAGE names another image.
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -28,6 +32,14 @@ echo "== The same with the dot product (level 3)"
 python3 -B $T/test_compiler.py $H/mf_compile_test --random=$N --folds=$N --dot || bad=1
 echo "== The same with varyings that are 1 all over the draw"
 python3 -B $T/test_compiler.py $H/mf_compile_test --random=$N --folds=$N --dot --ones || bad=1
+echo "== The same with texels fetched before the program (level 7)"
+python3 -B $T/test_compiler.py $H/mf_compile_test $T/branches.tgsi --random=$N --folds=$N --dot --early || bad=1
+echo "== The same for a core of level 8 (one clock for one or two components, the fraction)"
+python3 -B $T/test_compiler.py $H/mf_compile_test $T/branches.tgsi --random=$N --folds=$N --dot --early --narrow || bad=1
+echo "== The same with varyings that have equal and constant components, for a core of level 10 (a grey END takes one clock)"
+python3 -B $T/test_compiler.py $H/mf_compile_test --random=$N --folds=$N --dot --early --grey --link || bad=1
+echo "== The same for a core of level 9 (varyings share registers, one also with the coordinates of a texel)"
+python3 -B $T/test_compiler.py $H/mf_compile_test --random=$N --folds=$N --dot --early --grey --pack --link || bad=1
 echo "== The scenes: the driver on the C model against their goldens"
 export LD_LIBRARY_PATH=$H/lib LIBGL_DRIVERS_PATH=$H/lib/dri EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1
 for d in pinedra softpipe; do
@@ -36,6 +48,10 @@ for d in pinedra softpipe; do
     head -1 $O.log | grep -qi "^$d" || { echo "the scenes were not drawn by $d:"; head -3 $O.log; bad=1; }
 done
 python3 -B $T/check_scenes.py /w/es2/scenes/pinedra || bad=1
+echo "== The same with the work on the vertices in pieces, the last first (PND_ES2_HELP=2)"
+O=/w/es2/scenes/pieces; rm -rf $O; mkdir -p $O
+GALLIUM_DRIVER=pinedra PND_ES2_GPU=model PND_ES2_HELP=2 $H/scenes $O > $O.log 2>&1 || { tail $O.log; bad=1; }
+python3 -B $T/check_scenes.py $O || bad=1
 echo "== The pictures left to the scaler (PND_ES2_SCALER=1)"
 # the driver decides it in its direct path (mf_direct.c), which needs NEON: on a PC without it (x86) every picture
 # is drawn, so there is nothing to check
@@ -65,6 +81,15 @@ while read -r w c a; do
     n=$((n + 1)); [ "$a" = 255 ] || { echo "$c: alpha $a, expected 255"; bad=1; }
 done < <(GALLIUM_DRIVER=pinedra PND_ES2_GPU=model $H/alpha 2> /dev/null | grep "^case ")
 [ $n = 7 ] || { echo "the alpha cases gave $n results, not 7"; bad=1; }
+echo "== Clear maps: tiles that hold the colour of the clear are not written again (PND_ES2_STATS=1)"
+GALLIUM_DRIVER=pinedra PND_ES2_GPU=model PND_ES2_STATS=1 $H/cmap > /tmp/cmap.log 2>&1 || bad=1
+n=$(grep -c "^case .* ok$" /tmp/cmap.log || true)
+[ "$n" = 6 ] || { grep "^case" /tmp/cmap.log; echo "the clear map cases: $n of 6 ok"; bad=1; }
+k=$(sed -nE "s/^pinedra picture .* ([0-9]+) tiles kept.*/\1/p" /tmp/cmap.log | awk "{ n += \$1 } END { print n + 0 }")
+[ "$k" -gt 0 ] || { echo "no tile kept in the frames of the window"; bad=1; }
+q=$(sed -nE "s/^pinedra picture .* ([0-9]+) found by their signature.*/\1/p" /tmp/cmap.log | awk "{ n += \$1 } END { print n + 0 }")
+[ "$q" -gt 0 ] || { echo "no tile found by its signature in the frames of the window"; bad=1; }
+echo "$n cases ok, $k tiles kept, $q found by their signature"
 echo "== The performance overlay at the swap (PND_HUD=1 and 5, PND_ES2_THREAD=1)"
 O=/w/es2/overlay; rm -rf $O; mkdir -p $O/off $O/on $O/det $O/thr
 export GALLIUM_DRIVER=pinedra PND_ES2_GPU=model

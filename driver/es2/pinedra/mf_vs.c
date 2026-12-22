@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: LGPL-3.0-only. Copyright (C) 2026 Grant McNaught.
  * Part of the Pinedra ES2 profile's Mesa driver, see COPYING.LESSER */
 /* Vertex shaders as NEON code, four vertices at a time, in place of the
- * interpreter of the draw module. Only straight float code, and uniforms at an
- * address worked out: a shader with anything else (loops, integers, other
- * relative addresses) stays with the interpreter. PND_ES2_VS=exec: interpreter
+ * interpreter of the draw module. Float code with branches and loops, one inside
+ * another at most in part, and uniforms at an address worked out: a shader with
+ * anything else (integers, other relative addresses) stays with the interpreter. PND_ES2_VS=exec: interpreter
  * only. PND_ES2_VS=check: both, and differences are reported. */
 #include <math.h>
 #include <stdio.h>
@@ -30,16 +30,20 @@ enum {
    IMM,
    CST,
    REL,
-   ROW = REL + 4
+   ROW = REL + 4,
+   MASK
 }; /* the files; a value is one component of a register: file << 12 | index * 4
       + component. REL to REL + 3: the uniform at ADDR[0].x to .w + index. ROW
       << 12 | index * 4: the whole uniform in q0 to q7, for a multiply by one of
-      its components */
+      its components. MASK: which vertices run, of each branch or loop that is
+      open, all bits or none */
 #define MAX_IN  16
 #define MAX_OUT 32
 #define MAX_TMP 64
 #define MAX_IMM 32
 #define CODE    16384
+#define DEEP    8
+#define ROUNDS  65535
 
 struct mem {
    int32_t addr[4][4];
@@ -50,10 +54,11 @@ struct mem {
    struct call {
       float a[4], b[4], r[4];
    } call[4];
+   float mask[DEEP][4];
 }; /* vecs: how many uniforms there are. out: the outputs of the draw module's
       path (mf_vs_run); mf_direct.c gives each run its own place for them */
 struct mf_vs_code {
-   struct mem *mem;
+   struct mem *mem; /* two: the second for another thread */
    void (*run)(struct mem *, const float *constants, float *out);
    size_t size;
    unsigned nin, nout, cbytes;
@@ -77,6 +82,11 @@ struct gen {
    int last[MAX_TMP * 4];
    unsigned cbytes;
    uint8_t outmask[MAX_OUT];
+   int deep, loop; /* open branches and loops; the loop's place among them + 1 */
+   unsigned head, exits, exit[16]; /* of the loop: where it starts, and the
+                                      jumps out of it */
+   int loop_end;                   /* its last instruction */
+   bool left; /* some vertices may have left it since the last look */
 };
 
 static void
@@ -120,6 +130,9 @@ op2(struct gen *g, uint32_t op, int d, int m)
 #define VBIC 0xF2100150u
 #define VORR 0xF2200150u
 #define VBSL 0xF3100150u
+#define VBIF 0xF3300150u
+#define VTST 0xF2200850u
+#define VCEI 0xF3200850u
 #define VABS 0xF3B90740u
 #define VNEG 0xF3B907C0u
 #define VLT0 0xF3B90640u
@@ -151,6 +164,8 @@ offset(int key)
    static const unsigned at[] = {offsetof(struct mem, in), 0,
                                  offsetof(struct mem, tmp),
                                  offsetof(struct mem, imm)};
+   if (key >> 12 == MASK)
+      return offsetof(struct mem, mask) + (key & 0xFFF) * 16;
    return at[key >> 12] + (key & 0xFFF) * 16;
 }
 static int
@@ -393,6 +408,34 @@ zero(struct gen *g)
    return q;
 }
 
+/* the register that has a value of the memory, locked */
+static int
+held(struct gen *g, int key)
+{
+   for (int q = 0; q < 16; q++)
+      if (g->r[q].key == key) {
+         g->r[q].lock++;
+         g->r[q].age = ++g->tick;
+         return q;
+      }
+   const int q = take(g);
+   g->r[q].key = key;
+   ld(g, q, base(key), offset(key));
+   return q;
+}
+static void
+give(struct gen *g, int key, int q) /* q, locked, is the value from now on */
+{
+   for (int i = 0; i < 16; i++)
+      if (g->r[i].key == key) {
+         g->r[i].key = -1;
+         g->r[i].dirty = false;
+      }
+   g->r[q].key = key;
+   g->r[q].dirty = true;
+   drop(g, q);
+}
+
 static void
 commit(struct gen *g, const struct tgsi_full_dst_register *d, bool sat,
        int chan, int q) /* q: locked, without a key */
@@ -418,15 +461,14 @@ commit(struct gen *g, const struct tgsi_full_dst_register *d, bool sat,
       drop(g, o);
       drop(g, m);
    }
-   int k = f << 12 | (d->Register.Index * 4 + chan);
-   for (int i = 0; i < 16; i++)
-      if (g->r[i].key == k) {
-         g->r[i].key = -1;
-         g->r[i].dirty = false;
-      }
-   g->r[q].key = k;
-   g->r[q].dirty = true;
-   drop(g, q);
+   const int k = f << 12 | (d->Register.Index * 4 + chan);
+   if (g->deep) { /* the vertices that do not run keep what they have */
+      const int was = held(g, k), m = held(g, MASK << 12 | (g->deep - 1));
+      op3(g, VBIF, q, was, m);
+      drop(g, was);
+      drop(g, m);
+   }
+   give(g, k, q);
    if (f == OUT)
       g->outmask[d->Register.Index] |= 1 << chan;
 }
@@ -634,11 +676,155 @@ EACH(f_lg2, logf(a) * 1.442695f) EACH(f_sin, sinf(a)) EACH(f_cos, cosf(a))
             commit(g, &i->Dst[0], i->Instruction.Saturate, c, t[c]);
 }
 
+/* ---- branches and loops ----
+   Both parts of a branch run, each for its vertices. A loop ends when no vertex
+   is left in it, or after as many rounds as the interpreter's. Where a jump
+   leaves or comes, nothing is expected in the registers */
+static void
+any_left(struct gen *g, int q) /* flags: Z if the mask is 0 for all four */
+{
+   const int t = take(g), d = 2 * t, a = 2 * q, b = 2 * q + 1;
+   put(g, 0xF2200110 | (d >> 4) << 22 | (d & 15) << 12 | (a & 15) << 16 |
+             (a >> 4) << 7 | (b >> 4) << 5 | (b & 15)); /* vorr d, d, d */
+   put(g, 0xEC532B10 | (d >> 4) << 5 | (d & 15));       /* vmov r2, r3, d */
+   put(g, 0xE1922003);                                  /* orrs r2, r2, r3 */
+   drop(g, t);
+}
+static bool
+flow_control(struct gen *g, const struct tgsi_full_instruction *i)
+{
+   const unsigned o = i->Instruction.Opcode;
+   int a, q, m;
+   switch (o) {
+   case TGSI_OPCODE_IF:
+   case TGSI_OPCODE_UIF:
+      if (g->deep == DEEP) {
+         fail(g, "branches too deep");
+         return true;
+      }
+      a = src(g, &i->Src[0], 0);
+      q = take(g);
+      if (o == TGSI_OPCODE_UIF)
+         op3(g, VTST, q, a, a);
+      else {
+         m = zero(g);
+         op3(g, VCEQ, q, a, m);
+         op3(g, VCEI, m, m, m);
+         op3(g, VBIC, q, m, q);
+         drop(g, m);
+      }
+      drop(g, a);
+      if (g->deep) {
+         m = held(g, MASK << 12 | (g->deep - 1));
+         op3(g, VAND, q, q, m);
+         drop(g, m);
+      }
+      give(g, MASK << 12 | g->deep++, q);
+      return true;
+   case TGSI_OPCODE_ELSE:
+      a = held(g, MASK << 12 | (g->deep - 1));
+      q = take(g);
+      if (g->deep > 1) {
+         m = held(g, MASK << 12 | (g->deep - 2));
+         op3(g, VBIC, q, m, a);
+      } else {
+         m = take(g);
+         op3(g, VCEI, m, m, m);
+         op3(g, VBIC, q, m, a);
+      }
+      drop(g, m);
+      drop(g, a);
+      give(g, MASK << 12 | (g->deep - 1), q);
+      return true;
+   case TGSI_OPCODE_ENDIF:
+      g->deep--;
+      if (!g->loop || g->deep != g->loop || !g->left)
+         return true;
+      g->left = false;
+      if (g->exits == ARRAY_SIZE(g->exit))
+         return true; /* seen at the loop's end */
+      q = held(g, MASK << 12 | (g->deep - 1));
+      any_left(g, q);
+      drop(g, q);
+      for (q = 0; q < 16; q++) { /* what is read after the loop */
+         const int k = g->r[q].key;
+         if (k < 0 || !g->r[q].dirty ||
+             (k >> 12 == TMP && g->last[k & 0xFFF] <= g->loop_end))
+            continue;
+         st(g, q, base(k), offset(k));
+         g->r[q].dirty = false;
+      }
+      g->exit[g->exits++] = g->n;
+      put(g, 0x0A000000); /* beq */
+      return true;
+   case TGSI_OPCODE_BGNLOOP:
+      if (g->loop || g->deep == DEEP) {
+         fail(g, "a loop inside a loop");
+         return true;
+      }
+      q = take(g);
+      if (g->deep) {
+         m = held(g, MASK << 12 | (g->deep - 1));
+         op3(g, VORR, q, m, m);
+         drop(g, m);
+      } else
+         op3(g, VCEI, q, q, q);
+      give(g, MASK << 12 | g->deep++, q);
+      g->loop = g->deep;
+      g->exits = 0;
+      g->left = false;
+      movw(g, 8, ROUNDS);
+      for (q = 0; q < 16; q++)
+         evict(g, q);
+      g->head = g->n;
+      return true;
+   case TGSI_OPCODE_BRK:
+      if (!g->loop) {
+         fail(g, "a break without a loop");
+         return true;
+      }
+      a = take(g);
+      q = held(g, MASK << 12 | (g->deep - 1));
+      op3(g, VORR, a, q, q);
+      drop(g, q);
+      for (int k = g->loop - 1; k < g->deep; k++) {
+         q = take(g);
+         m = held(g, MASK << 12 | k);
+         op3(g, VBIC, q, m, a);
+         drop(g, m);
+         give(g, MASK << 12 | k, q);
+      }
+      drop(g, a);
+      g->left = true;
+      return true;
+   case TGSI_OPCODE_ENDLOOP:
+      if (g->deep != g->loop) {
+         fail(g, "a loop's end inside a branch");
+         return true;
+      }
+      q = held(g, MASK << 12 | (g->deep - 1));
+      any_left(g, q);
+      drop(g, q);
+      for (q = 0; q < 16; q++)
+         evict(g, q);
+      put(g, 0x12588001); /* subsne r8, r8, #1 */
+      put(g, 0x1A000000 | ((g->head - g->n - 2) & 0xFFFFFF)); /* bne */
+      for (unsigned k = 0; k < g->exits && !g->bad; k++)
+         g->c[g->exit[k]] |= (g->n - g->exit[k] - 2) & 0xFFFFFF;
+      g->deep--;
+      g->loop = 0;
+      return true;
+   }
+   return false;
+}
+
 static void
 instruction(struct gen *g, const struct tgsi_full_instruction *i)
 {
    unsigned w = i->Dst[0].Register.WriteMask, o = i->Instruction.Opcode;
    int t[4], a, b, n;
+   if (flow_control(g, i))
+      return;
    if (i->Instruction.NumDstRegs > 1) {
       fail(g, "destinations");
       return;
@@ -651,7 +837,7 @@ instruction(struct gen *g, const struct tgsi_full_instruction *i)
       return;
    case TGSI_OPCODE_ARL: /* the next whole number below */
       if (i->Dst[0].Register.File != TGSI_FILE_ADDRESS ||
-          i->Dst[0].Register.Index || i->Dst[0].Register.Indirect) {
+          i->Dst[0].Register.Index || i->Dst[0].Register.Indirect || g->deep) {
          fail(g, "address");
          return;
       }
@@ -883,8 +1069,8 @@ instruction(struct gen *g, const struct tgsi_full_instruction *i)
    COMPONENTS commit(g, &i->Dst[0], i->Instruction.Saturate, c, t[c]);
 }
 
-/* Which instructions does one output not need? Backwards, for programs without
- * jumps. Gives their number, or 0 if few, and the inputs that the others read */
+/* Which instructions does one output not need? Backwards, only for programs
+ * without branches and loops. Gives their number, or 0 if few, and the inputs that the others read */
 static unsigned
 useless(const struct tgsi_token *tokens, const struct tgsi_shader_info *info,
         int output, bool *dead, uint32_t *inputs)
@@ -902,6 +1088,12 @@ useless(const struct tgsi_token *tokens, const struct tgsi_shader_info *info,
          l[n++] = p.FullToken.FullInstruction;
    }
    tgsi_parse_free(&p);
+   if (info->opcode_count[TGSI_OPCODE_IF] ||
+       info->opcode_count[TGSI_OPCODE_UIF] ||
+       info->opcode_count[TGSI_OPCODE_BGNLOOP]) {
+      FREE(l);
+      return 0;
+   }
    out[output] = 15;
    for (int i = n - 1; i >= 0; i--) {
       const struct tgsi_full_instruction *q = &l[i];
@@ -942,11 +1134,12 @@ mf_vs_compile(const struct tgsi_token *tokens,
    struct gen *g = CALLOC_STRUCT(gen);
    struct mf_vs_code *v = CALLOC_STRUCT(mf_vs_code);
    struct tgsi_parse_context p;
-   unsigned ni = 0;
-   int ip = 0;
+   unsigned ni = 0, nl = 0;
+   int ip = 0, deep = 0, begin = 0, loops[16];
+   uint32_t part = 0; /* outputs written in a branch or a loop */
    g->c = MALLOC(CODE * 4);
-   v->mem = os_malloc_aligned(sizeof *v->mem, 16);
-   memset(v->mem, 0, sizeof *v->mem);
+   v->mem = os_malloc_aligned(2 * sizeof *v->mem, 16);
+   memset(v->mem, 0, 2 * sizeof *v->mem);
    if (info->num_inputs > MAX_IN || info->num_outputs > MAX_OUT ||
        info->file_count[TGSI_FILE_SYSTEM_VALUE])
       fail(g, "inputs or outputs");
@@ -964,6 +1157,26 @@ mf_vs_compile(const struct tgsi_token *tokens,
          ip++;
          continue;
       }
+      const unsigned o = i->Instruction.Opcode;
+      if (o == TGSI_OPCODE_BGNLOOP)
+         begin = ip;
+      if (o == TGSI_OPCODE_ENDLOOP) { /* what a round reads, the one before
+                                         leaves */
+         for (int k = 0; k < MAX_TMP * 4; k++)
+            if (g->last[k] >= begin)
+               g->last[k] = ip;
+         if (nl == ARRAY_SIZE(loops))
+            fail(g, "too many loops");
+         else
+            loops[nl++] = ip;
+      }
+      deep += o == TGSI_OPCODE_IF || o == TGSI_OPCODE_UIF ||
+              o == TGSI_OPCODE_BGNLOOP;
+      deep -= o == TGSI_OPCODE_ENDIF || o == TGSI_OPCODE_ENDLOOP;
+      if (deep && i->Instruction.NumDstRegs &&
+          i->Dst[0].Register.File == TGSI_FILE_OUTPUT &&
+          i->Dst[0].Register.Index < MAX_OUT)
+         part |= 1u << i->Dst[0].Register.Index;
       for (int k = 0; k < i->Instruction.NumSrcRegs; k++)
          if (i->Src[k].Register.File == TGSI_FILE_TEMPORARY &&
              i->Src[k].Register.Index >= 0 &&
@@ -986,6 +1199,14 @@ mf_vs_compile(const struct tgsi_token *tokens,
                                           r4, r0; mov r5, r1; mov r7, r2; ldr
                                           r6, [r4, #]. r8 only keeps the stack
                                           aligned to 8 for the calls */
+   if (part) { /* 0 where no vertex writes one */
+      const int q = zero(g);
+      for (int k = 0; k < MAX_OUT * 4; k++)
+         if (part >> k / 4 & 1)
+            st(g, q, 7, k * 16);
+      drop(g, q);
+   }
+   nl = 0;
    tgsi_parse_init(&p, tokens);
    struct tgsi_full_instruction run[4];
    int nrun = 0, run_ip = 0;
@@ -1023,6 +1244,9 @@ mf_vs_compile(const struct tgsi_token *tokens,
          ni++;
          break;
       case TGSI_TOKEN_TYPE_INSTRUCTION:
+         if (p.FullToken.FullInstruction.Instruction.Opcode ==
+             TGSI_OPCODE_BGNLOOP)
+            g->loop_end = loops[nl++];
          if (!dead || !dead[g->ip])
             instruction(g, &p.FullToken.FullInstruction);
          g->ip++;
@@ -1075,6 +1299,7 @@ mf_vs_compile(const struct tgsi_token *tokens,
          }
       }
    }
+   v->mem[1] = v->mem[0];
    v->nin = info->num_inputs;
    v->nout = info->num_outputs;
    v->cbytes = g->cbytes;
@@ -1167,17 +1392,17 @@ mf_vs_ready(struct mf_vs *v, unsigned bytes)
    return mf_vs_fits(v->code, bytes);
 }
 float *
-mf_vs_places(struct mf_vs *v, bool lean)
+mf_vs_places(struct mf_vs *v, bool lean, unsigned who)
 {
-   return (lean ? v->lean : v->code)->mem->in[0][0];
+   return (lean ? v->lean : v->code)->mem[who].in[0][0];
 }
 void
-mf_vs_four(struct mf_vs *v, bool lean, const float *constants, unsigned bytes,
-           float *out)
+mf_vs_four(struct mf_vs *v, bool lean, unsigned who, const float *constants,
+           unsigned bytes, float *out)
 {
    const struct mf_vs_code *k = lean ? v->lean : v->code;
-   k->mem->vecs = bytes / 16;
-   k->run(k->mem, constants, out);
+   k->mem[who].vecs = bytes / 16;
+   k->run(&k->mem[who], constants, out);
 }
 bool
 mf_vs_lean(struct mf_vs *v, uint32_t *inputs)
@@ -1243,14 +1468,14 @@ mf_vs_lean(struct mf_vs *v, uint32_t *inputs)
 } /* the whole shader, but then only the position is kept: what uses another
      output too early shows */
 float *
-mf_vs_places(struct mf_vs *v, bool lean)
+mf_vs_places(struct mf_vs *v, bool lean, unsigned who)
 {
    v->draw->prepare(v->draw, v->draw->draw);
    return four_in[0][0];
 }
 void
-mf_vs_four(struct mf_vs *v, bool lean, const float *constants, unsigned bytes,
-           float *out)
+mf_vs_four(struct mf_vs *v, bool lean, unsigned who, const float *constants,
+           unsigned bytes, float *out)
 {
    float a[4][16][4], b[4][PIPE_MAX_SHADER_OUTPUTS][4];
    const void *k[PIPE_MAX_CONSTANT_BUFFERS] = {constants};

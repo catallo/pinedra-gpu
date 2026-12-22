@@ -75,6 +75,50 @@ def dot3(a, b):
 
 
 def mad(a, b, c):
+    return finish(*aligned(a, b, c))
+
+
+def frac(a, b, c):
+    """a * b + c - floor(a * b + c), from the sum's 25 bits before it is rounded.
+
+    A negative sum's fraction is the complement with ones from below it, 1 in the last place short of its size, so a
+    tie is then rounded down (as in dot3). Below 1/4 in size it needs places the sum does not have: ones from above"""
+    s, e, t = aligned(a, b, c)
+    n = 150 - e  # how many of the bits are the fraction's
+    low = t & (1 << max(min(n, 25), 0)) - 1
+    if low == 0:
+        return 0
+    if not s:
+        return finish(0, e, low)
+    if n <= 25:
+        v = ~t & (1 << n) - 1
+        lz = 25 - v.bit_length()
+        return rounded(0, e + 1 - lz - 64, (v + 1 << lz) - 1)
+    v = (1 << 50) - 1 ^ t
+    return rounded(0, 62, v << max(50 - n, 0) >> 25 & (1 << 25) - 1)
+
+
+def finish(s, e, t):
+    if t == 0:
+        return 0
+    lz = 25 - t.bit_length()
+    return rounded(s, e + 1 - lz - 64, t << lz)
+
+
+def rounded(s, e, n):
+    m = (n >> 8) + (n >> 7 & 1)
+    if m >> 17:
+        e += 1
+        m >>= 1
+    if e <= 0:
+        return 0
+    if e > 127:
+        return s << 23 | MAX
+    return s << 23 | e << 16 | m & 0xFFFF
+
+
+def aligned(a, b, c):
+    """a * b + c: sign, exponent (64 more than the bias) and 25 bits, the top one a carry"""
     ea, eb, ec = (v >> 16 & 127 for v in (a, b, c))
     pz, cz = ea == 0 or eb == 0, ec == 0
     p = (0x10000 | a & 0xFFFF) * (0x10000 | b & 0xFFFF)
@@ -84,25 +128,11 @@ def mad(a, b, c):
     ps, cs = (a ^ b) >> 23, c >> 23
     cm, ce = (0x10000 | c & 0xFFFF) << 3, ec + 64
     if pz and cz:
-        return 0
+        return 0, 0, 0
     pbig = False if pz else True if cz else (pe, pm) >= (ce, cm)
     (bs, be, bm), (ss, se, sm) = ((ps, pe, pm), (cs, ce, cm))[:: 1 if pbig else -1]
     small = 0 if (pz or cz) or be - se > 23 else (sm << 4) >> (be - se)
-    t = (bm << 4) - small if bs != ss else (bm << 4) + small
-    if t == 0:
-        return 0
-    lz = 25 - t.bit_length()
-    n = t << lz
-    m = (n >> 8) + (n >> 7 & 1)
-    e = be + 1 - lz - 64
-    if m >> 17:
-        e += 1
-        m >>= 1
-    if e <= 0:
-        return 0
-    if e > 127:
-        return bs << 23 | MAX
-    return bs << 23 | e << 16 | m & 0xFFFF
+    return bs, be, (bm << 4) - small if bs != ss else (bm << 4) + small
 
 
 def lt(a, b):

@@ -12,6 +12,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE conf_rom.sv
 set_global_assignment -name SYSTEMVERILOG_FILE dc_ram.sv
 set_global_assignment -name SYSTEMVERILOG_FILE osd_layer.sv
 set_global_assignment -name SYSTEMVERILOG_FILE mem_guard.sv
+set_global_assignment -name SYSTEMVERILOG_FILE port_share.sv
 set_global_assignment -name SYSTEMVERILOG_FILE snd_ring.sv
 set_global_assignment -name SYSTEMVERILOG_FILE snd_out.sv
 set_global_assignment -name SYSTEMVERILOG_FILE vid_mode.sv
@@ -42,10 +43,10 @@ set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/core/input_bridge.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/core/cmd_proc.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/core/vtx_fetch.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/core/binner.sv
-set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/core/rec_fetch.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/tile_fetch.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/core/sync_fifo.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/core/delay_ram.sv
-set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/raster/quad_coverage.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/quad_walk.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/interp/recip_table.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/interp/recip27.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/tile/depth_copy.sv
@@ -64,6 +65,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/varying_div.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/plane_prep.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/plane_eval.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/quad_inputs.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/early_tex.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/sh_banks.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/tex_request.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/texel_coord.sv

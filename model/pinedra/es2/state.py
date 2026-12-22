@@ -34,7 +34,7 @@ SHADER_PROG = 0x40  # address
 # [9:0] instructions - 1, [16:10] uniform slots, [21] uses KILL, [22] gl_FragCoord, [23] gl_FrontFacing
 SHADER_SIZE = 0x41
 SHADER_UNI = 0x42  # address
-VARYING_SIZE = 0x43  # components - 1 of each varying, 2 bits each
+VARYING_SIZE = 0x43  # components - 1 of each varying, 2 bits each; from bit 16 two EARLY fetches, see early()
 WINDOW = 0x44  # x | y << 16: added to gl_FragCoord, for a target drawn in pieces
 STENCIL_FUNC_BACK = 0x45
 STENCIL_OP_BACK = 0x46
@@ -204,6 +204,12 @@ class StateSnapshot:
             coord=n >> 22 & 1,
             face=n >> 23 & 1,
         )
+
+    def early(self):
+        """The texels before the program: (varying, unit, None for the varying's register or 0 or 1 for that one behind the
+        inputs) (ES2 §3.4)"""
+        e = [self.regs[VARYING_SIZE] >> 16 + 8 * k & 255 for k in range(2)]
+        return [(b & 7, b >> 3 & 7, k if b >> 7 else None) for k, b in enumerate(e) if b >> 6 & 1]
 
 
 def blend_word(src=1, dst=0, eq=0):

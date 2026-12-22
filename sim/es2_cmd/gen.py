@@ -12,7 +12,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "model"))
 from pinedra import state as gl_state
 from pinedra.es2 import state
-from pinedra.es2.commands import OP_DRAW, OP_SET_DEPTH, PACKET_WORDS, CommandWriter, header
+from pinedra.es2.commands import OP_DRAW, OP_SET_CLEAR_MAP, OP_SET_DEPTH, PACKET_WORDS, CommandWriter, header
 
 R = random.Random(int(sys.argv[1]))
 FENCE = 0x31001000
@@ -61,7 +61,7 @@ class State:
 
 def ring(es2):
     w, draws, snaps, s, dirty = CommandWriter(), [], [], State(es2), True
-    descs, depth = [], 0
+    descs, depth, cmap = [], 0, (0, 0)  # the clear map: word 1 (address, FORGET), colour
     w.set_fb(0x20000000, 64, 64, 256)
     for n in range(700):
         k = R.randrange(10)
@@ -84,6 +84,13 @@ def ring(es2):
             comps = sum((size >> 2 * v & 3) + 1 for v in range(nv)) if es2 else nv
             w.words += [header(OP_DRAW, 0x10 + nv if es2 else nv), a, count, i]
             draws.append([a, count, i, comps << 16 | len(snaps) - 1] + [s.words[x] for x in SETUP])
+        elif k == 8 and es2 and R.random() < 0.4:  # the clear map (ES2 §7); SET_FB drops it
+            if R.random() < 0.3:
+                w.set_fb(0x20000000, 64, 64, 256)
+                cmap = 0, cmap[1]
+            else:
+                cmap = R.getrandbits(29) << 3 | R.randrange(2), R.getrandbits(32)
+                w.words += [header(OP_SET_CLEAR_MAP, R.randrange(256), R.randrange(65536)), *cmap]
         elif k == 8:
             unit, words = R.randrange(8 if es2 else 2), [R.getrandbits(32) for _ in range(8)]
             at = 32 + 8 * unit if unit < 2 else 48 + 8 * unit
@@ -93,7 +100,8 @@ def ring(es2):
             flags = R.randrange(16)
             w.frame_end(flags)
             flags = (flags & 3) << 1 | (flags >> 2) << 3 if es2 else (flags & 3) << 1
-            descs.append((depth if es2 else 0, flags, 256, 64 << 16 | 64, 0x20000000))
+            descs.append((*cmap[::-1], depth if es2 else 0, flags, 256, 64 << 16 | 64, 0x20000000))
+            cmap = cmap[0] & ~1, cmap[1]  # FORGET is for one frame
             snaps, dirty = [], True
         else:
             w.nop()

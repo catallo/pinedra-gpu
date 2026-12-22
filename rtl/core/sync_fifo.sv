@@ -3,6 +3,11 @@
 // read is synchronous, the output is a register).
 //
 // `dout` is valid while `dvalid`; it is consumed by `pop` in that cycle.
+// A word is never read in the clock that writes it, unless the memory is full and
+// one goes in as one comes out. Where that cannot be, RAMSTYLE may say
+// "MLAB, no_rw_check"; without it Quartus makes registers of an MLAB FIFO, or
+// adds a way round the memory (the check below finds a wrong one in simulation).
+//
 // `count` is the number of entries held, including the one in `dout`.
 
 module sync_fifo #(
@@ -44,5 +49,8 @@ module sync_fifo #(
     // a word written while the memory is full takes the place of one that was not read yet
     always_ff @(posedge clk)
         if (!rst && wr && nmem == (A+1)'(DEPTH) && !rd) begin $display("sync_fifo: %m is full"); $fatal; end
+    // the word that is read is written in the same clock
+    always_ff @(posedge clk)
+        if (!rst && wr && rd && wp == rp) begin $display("sync_fifo: %m reads the word being written"); $fatal; end
 `endif
 endmodule

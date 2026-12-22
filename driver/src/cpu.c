@@ -31,7 +31,9 @@
  *     manager's registers. Asking changes nothing and loads nothing.
  * The time base is not the CPU's clock (the kernel's timer runs from another, which stays): a
  * program's own count of its frames a second holds at every step. */
+#ifndef _GNU_SOURCE                     /* a build that defines it already: the ES2 driver's, in Mesa */
 #define _GNU_SOURCE
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>

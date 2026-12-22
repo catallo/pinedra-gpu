@@ -28,7 +28,7 @@ static struct mf_screen *the_screen; /* one a program: pnd_es2_swap_interval */
 #include "pnd_es2.h"
 #else
 struct pnd_es2_stats {
-   uint64_t triangles, quads, pixels, instructions;
+   uint64_t triangles, quads, pixels, instructions, kept, same;
 };
 static struct pnd_es2 *
 pnd_es2_new(void *m, size_t n)
@@ -104,6 +104,11 @@ mf_free(struct mf_screen *s, uint32_t addr, uint32_t bytes)
       return;
    mtx_lock(&s->lock);
    bytes = align(bytes, 64);
+   for (unsigned k = 0; k < MF_CMAPS; k++) {
+      struct mf_cmap *e = &s->cmap[k];
+      if (e->bytes && e->fb < addr + bytes && addr < e->fb + e->bytes)
+         e->fb = e->bytes = 0; /* the memory is someone else's from now on */
+   }
    reclaim(s);
    if (done(s, s->last))
       util_vma_heap_free(&s->heap, addr, bytes);
@@ -135,6 +140,67 @@ send(struct mf_screen *s, const uint32_t *w, unsigned n,
       s->ns += os_time_get_nano() - t;
    s->last += last;
 }
+/* ---- clear maps (mf_driver.h, struct mf_cmap) ---- */
+static void
+cmap_forget(struct mf_screen *s, uint32_t a, uint32_t n,
+            const struct mf_cmap *keep)
+{
+   for (unsigned k = 0; k < MF_CMAPS; k++) {
+      struct mf_cmap *e = &s->cmap[k];
+      if (e != keep && e->bytes && e->fb < a + n && a < e->fb + e->bytes)
+         e->gen++;
+   }
+}
+void
+mf_cmap_forget(struct mf_screen *s, uint32_t a, uint32_t n)
+{
+   if (!s->cmaps || !n)
+      return;
+   mtx_lock(&s->lock);
+   cmap_forget(s, a, n, NULL);
+   mtx_unlock(&s->lock);
+}
+unsigned
+mf_cmap_take(struct mf_screen *s, uint32_t fb, unsigned w, unsigned h,
+             uint32_t stride)
+{
+   const uint32_t size = w | h << 16, n = stride * h;
+   struct mf_cmap *e = NULL, *old = NULL;
+   if (!s->cmaps)
+      return 0;
+   mtx_lock(&s->lock);
+   for (unsigned k = 0; k < MF_CMAPS && !e; k++) {
+      struct mf_cmap *q = &s->cmap[k];
+      if (q->bytes && q->fb == fb && q->size == size && q->stride == stride)
+         e = q;
+      else if (q->map && (!old || q->used < old->used))
+         old = q;
+   }
+   cmap_forget(s, fb, n, e); /* another target in the same memory */
+   if (!e && (e = old)) {
+      e->fb = fb;
+      e->bytes = n;
+      e->size = size;
+      e->stride = stride;
+      e->gen = e->sent + 1;
+   }
+   if (e)
+      e->used = ++s->cmap_use;
+   mtx_unlock(&s->lock);
+   return e ? e - s->cmap + 1 : 0;
+}
+/* with the lock */
+void
+mf_cmap_sent(struct mf_context *c)
+{
+   struct mf_screen *s = c->screen;
+   struct mf_cmap *e = c->cmap ? &s->cmap[c->cmap - 1] : NULL;
+   if (e && c->ending[0] && e->fb == c->cmap_fb) {
+      e->sent = c->cmap_gen;
+      e->color = c->cmap_sent_color;
+   }
+}
+
 /* The GPU has part of a context's frame, and another context comes with
  * commands. So that part becomes a frame by itself, and the rest one that
  * begins with its picture */
@@ -142,14 +208,15 @@ static void
 cut(struct mf_screen *s)
 {
    struct mf_context *c = s->partial;
-   uint32_t w[3];
+   uint32_t w[6];
    if (!c)
       return;
    memcpy(w, c->ending, sizeof w);
-   w[2] |= MF_OFFSCREEN << 16;
+   w[5] |= MF_OFFSCREEN << 16;
    if (c->cut)
       mf_split(w);
-   send(s, w, 3, true);
+   send(s, w, 6, true);
+   mf_cmap_sent(c);
    c->cut = c->again = true;
    s->partial = NULL;
 }
@@ -187,7 +254,7 @@ spoil(struct mf_screen
 uint32_t
 mf_give(struct mf_context *c, bool last)
 {
-   static const uint8_t len[9] = {1, 2, 4, 1, 1, 3, 9, 4, 2};
+   static const uint8_t len[10] = {1, 2, 4, 1, 1, 3, 9, 4, 2, 3};
    struct mf_screen *s = c->screen;
    mtx_lock(&s->lock);
    if (s->partial != c)
@@ -203,13 +270,14 @@ mf_give(struct mf_context *c, bool last)
       c->again = false;
    }
    if (last) {
-      uint32_t w[3];
+      uint32_t w[6];
       memcpy(w, c->ending, sizeof w);
       if (c->cut)
          mf_split(w);
       s->runs++;
       send(s, c->cmd + c->given, c->ncmd - c->given, false);
-      send(s, w, 3, true);
+      send(s, w, 6, true);
+      mf_cmap_sent(c);
       s->partial = NULL;
    } else {
       send(s, c->cmd + c->given, c->ncmd - c->given, false);
@@ -472,8 +540,13 @@ screen(struct mf_screen *s, struct mf_resource *t, uint32_t sent)
    const uint32_t w[5] = {7u << 24, a, width | height << 16, stride, 4u << 24};
    const uint32_t before = s->picture;
    s->picture = sent ? sent : mf_run(s, w, 5);
-   mf_wait(s, before);
    const int n = s->interval;
+   /* The GPU is one picture behind the program, and without vertical sync two:
+      it sets up a picture's triangles while it draws the one before, so with
+      only one behind it has nothing to set up while the program prepares the
+      next (PND_ES2_AHEAD) */
+   mf_wait(s, n == 0 && s->ahead > 1 ? s->earlier : before);
+   s->earlier = before;
    mf_hw_in_order(s->hw, n > 0);
    if (n > 0) {
       const uint64_t t = os_time_get_nano();
@@ -484,13 +557,24 @@ screen(struct mf_screen *s, struct mf_resource *t, uint32_t sent)
    }
    mf_rate_tick();
    mf_hw_shown(s->hw, width, height,
-               stride); /* the GPU is at most one picture behind */
+               stride);
    if (!s->overflow && mf_hw_overflow(s->hw)) {
       s->overflow = true;
       fprintf(stderr,
               "pinedra: the bin heap was too small, triangles are missing\n");
    }
    t->shown = !t->dt;
+   if (n == 0) { /* no vertical sync: no other places, so the next frame draws
+                    into this one while the screens show it. The core does not
+                    hold back a frame for its framebuffer's being on the screen
+                    when it is the one shown (core_top.sv, fb_hold), so frames
+                    come as fast as they are drawn, and the screen shows tiles
+                    of two of them (tearing). In turn they waited until neither
+                    screen showed the next one: about 120 a second at most */
+      if (!t->shown)
+         t->blank = true;
+      return;
+   }
    for (int k = 0; k < 2; k++)
       if (!t->other[k]) {
          const uint32_t m = mf_alloc(s, t->bytes);
@@ -540,6 +624,30 @@ instead(struct mf_screen *s, struct mf_context *c, struct mf_resource *t)
    return r;
 }
 
+/* PND_ES2_GRAB=n: every nth picture of 32-bit pixels, once drawn, to
+   PND_ES2_GRAB_DIR (default /tmp/pnd_grab) as NNNNN.argb: width and height
+   (32 bits each), then its rows of 0xAARRGGBB, for measuring how well pictures
+   compress */
+static void
+grab(struct mf_screen *s, struct mf_resource *t)
+{
+   unsigned st;
+   const unsigned w = t->base.width0, h = t->base.height0;
+   const uint32_t a = mf_level(t, 0, 0, &st);
+   char name[512];
+   mf_wait(s, t->busy);
+   snprintf(name, sizeof name, "%s/%05u.argb",
+            debug_get_option("PND_ES2_GRAB_DIR", "/tmp/pnd_grab"), s->grabs);
+   FILE *f = fopen(name, "wb");
+   if (!f)
+      return;
+   const uint32_t size[2] = {w, h};
+   fwrite(size, 4, 2, f);
+   for (unsigned y = 0; y < h; y++)
+      fwrite(s->mem + a + y * st, 4, w, f);
+   fclose(f);
+}
+
 static struct mf_resource *
 finish_picture(struct mf_screen *s, struct mf_context *c,
                struct pipe_resource *r, bool shown)
@@ -565,19 +673,24 @@ finish_picture(struct mf_screen *s, struct mf_context *c,
          sent = c->arena_busy[c->turn];
       c->show = false;
    }
+   if (s->grab > 0 && shown && t->cpp == 4 && ++s->grabs % s->grab == 0)
+      grab(s, t);
    if (s->stats && shown) { /* one line a picture: what it cost */
       static struct pnd_es2_stats o, none;
       const struct pnd_es2_stats *g = s->hw ? &none : pnd_es2_get_stats(s->gpu);
       uint64_t now = os_time_get_nano();
       fprintf(stderr,
               "pinedra picture %llu: %.1f ms, waited %.1f ms, %llu parts, %llu "
-              "triangles, %llu quads, %llu pixels, %llu instructions\n",
+              "triangles, %llu quads, %llu pixels, %llu instructions, %llu "
+              "tiles kept, %llu found by their signature\n",
               (unsigned long long)++s->shown, (now - s->last_show) / 1e6,
               s->ns / 1e6, (unsigned long long)s->runs,
               (unsigned long long)(g->triangles - o.triangles),
               (unsigned long long)(g->quads - o.quads),
               (unsigned long long)(g->pixels - o.pixels),
-              (unsigned long long)(g->instructions - o.instructions));
+              (unsigned long long)(g->instructions - o.instructions),
+              (unsigned long long)(g->kept - o.kept),
+              (unsigned long long)(g->same - o.same));
       o = *g;
       if (s->hw) { /* the core counts its own clocks: those of the last frame
                       it finished, and how many it finished since the line
@@ -764,13 +877,17 @@ mf_create_screen(struct sw_winsys *w)
    s->stats = debug_get_bool_option("PND_ES2_STATS", false);
    s->interval = interval(debug_get_num_option("PND_ES2_VSYNC", 1));
    s->sync = debug_get_bool_option("PND_ES2_SYNC", false);
+   s->ahead = debug_get_num_option("PND_ES2_AHEAD", 2);
    s->trace = debug_get_num_option("PND_ES2_TRACE", 0);
    s->dump = debug_get_num_option("PND_ES2_DUMP", -1);
+   s->grab = debug_get_num_option("PND_ES2_GRAB", 0);
    s->plain = debug_get_num_option("PND_ES2_PLAIN", 1);
    s->direct = strcmp(debug_get_option("PND_ES2_VS", ""), "check")
                   ? debug_get_num_option("PND_ES2_DIRECT", 1)
                   : 0;
    s->less = debug_get_num_option("PND_ES2_LESS", 0);
+   s->help = debug_get_num_option("PND_ES2_HELP", 1);
+   s->dedup = debug_get_num_option("PND_ES2_DEDUP", 2);
    s->winsys = w;
    /* PND_ES2_GPU: hw, the core in the FPGA or nothing; model, the C model. Else
     * the core on a MiSTer, and the model elsewhere */
@@ -808,6 +925,16 @@ mf_create_screen(struct sw_winsys *w)
          4; /* GL_MIN and GL_MAX blending: equation 3, from level 4 on */
    s->dot = debug_get_bool_option("PND_ES2_DOT", true) &&
             (!s->hw || i.level >= 3); /* use the core's dot product */
+   s->early = debug_get_bool_option("PND_ES2_EARLY", true) &&
+              (!s->hw || i.level >= 7); /* texels before the program */
+   s->link = debug_get_bool_option(
+      "PND_ES2_LINK", true); /* varyings without the components that are equal */
+   s->pack = debug_get_bool_option("PND_ES2_PACK", true) &&
+             (!s->hw || i.level >= 9); /* varyings that share registers */
+   s->narrow = debug_get_bool_option("PND_ES2_NARROW", true) &&
+               (!s->hw || i.level >= 8); /* one clock a quad for an instruction
+                                            that writes one component or two */
+   s->grey = s->narrow && (!s->hw || i.level >= 10); /* and for a grey END */
    s->parts = debug_get_num_option(
       "PND_ES2_PARTS",
       !s->hw || i.level >= 3
@@ -827,6 +954,15 @@ mf_create_screen(struct sw_winsys *w)
    mtx_init(&s->lock, mtx_plain);
    util_vma_heap_init(&s->heap, base, s->hw ? s->size : s->size - 4096);
    s->heap.alloc_high = false;
+   /* the GPU skips tiles that hold the clear's colour already (level 5) */
+   s->cmaps = debug_get_bool_option("PND_ES2_CMAP", true) &&
+              (!s->hw || i.level >= 5);
+   /* and tiles that memory holds already, by a signature of each (level 6):
+      2,048 of 32 bits after the map's bits */
+   s->sigs = s->cmaps && debug_get_bool_option("PND_ES2_SIGS", true) &&
+             (!s->hw || i.level >= 6);
+   for (unsigned k = 0; k < MF_CMAPS && s->cmaps; k++)
+      s->cmap[k].map = mf_alloc(s, s->sigs ? 256 + 8192 : 256);
    struct pipe_screen *b = &s->base;
    b->destroy = destroy;
    b->get_name = name;
