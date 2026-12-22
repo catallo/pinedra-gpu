@@ -65,6 +65,7 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
 
 | Bits | Field | Meaning |
 |---|---|---|
+| 73 | nn | the instructions that can come after this one are narrow (§3.3, level 8) |
 | 72 | bias | `TEX` adds the result's w to the level of detail |
 | 71:69 | kind | 0 `ALU`, 1 `SCL`, 2 `TEX`, 3 `KILL`, 4 `LOOP`, 5 `BRK`, 6 `ENDLOOP`, 7 `END` |
 | 68 | one | operand b is 1.0 |
@@ -85,7 +86,7 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
 | 4 | a < b | a * b + c for each component, a of the right pixel and c of the left pixel of the row |
 | 5 | a >= b | the same, a of the lower pixel and c of the upper pixel of the column |
 | 6 | floor(a) | a.x * b.x + a.y * b.y + a.z * b.z, every component gets the result |
-| 7 | a * b | reserved |
+| 7 | a * b | a.x * b.x + c.x less its floor, every component gets the result |
 
 - An instruction reads at most one uniform slot, in as many operands as it likes. The driver fills slots with
   any mix of uniforms and literals, so this costs a move only when an instruction needs more than four
@@ -97,6 +98,9 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
   A pixel that left the loop supplies what its registers then hold. The core has them from level 2 on (§8).
 - **Dot product:** `SCL` 6 takes as long as any other instruction and rounds once. The three products are aligned to the
   largest one's exponent with 23 bits, and bits below are dropped. The core has it from level 3 on (§8).
+- **Fraction:** `SCL` 7 takes the fraction from the sum's 25 bits, before the sum is rounded. A negative sum's is 1 less the
+  fraction of its size; places below the sum's last one count as ones, so a tie is then rounded down. The result can be
+  1.0, as that of a - floor(a) can. The core has it from level 8 on (§8).
 - `KILL` discards the pixel if the result's x is not 0. The pixel goes on running for its neighbours.
 - `LOOP n` to `ENDLOOP`: at most *n* rounds, 1 to 255, one level deep. `BRK` takes a pixel out of the loop if
   the result's x is not 0.
@@ -106,13 +110,13 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
 
 ### 3.3 Programs and uniforms in memory (built)
 
-- An instruction is 16 bytes, of which the low 73 bits are used. A uniform slot is 16 bytes: four 32-bit words
+- An instruction is 16 bytes, of which the low 74 bits are used. A uniform slot is 16 bytes: four 32-bit words
   with an f24 in the low 24 bits of each.
 
 | Index | Register | Fields | Reset |
 |---|---|---|---|
 | 0x40 | `SHADER_PROG` | address of the program, 16-aligned | 0 |
-| 0x41 | `SHADER_SIZE` | `[9:0]` instructions - 1, `[16:10]` uniform slots, `[21]` the program uses `KILL`, `[22]` it reads gl_FragCoord, `[23]` it reads gl_FrontFacing, `[24]` it uses registers 0 to 7 only, its inputs included: twice as many quads of it fit into the core at a time | 0 |
+| 0x41 | `SHADER_SIZE` | `[9:0]` instructions - 1, `[16:10]` uniform slots, `[21]` the program uses `KILL`, `[22]` it reads gl_FragCoord, `[23]` it reads gl_FrontFacing, `[24]` it uses registers 0 to 7 only, its inputs included: twice as many quads of it fit into the core at a time, `[25]` its first instruction is narrow (level 8) | 0 |
 | 0x42 | `SHADER_UNI` | address of the uniforms, 16-aligned | 0 |
 
 - They are part of the state that a primitive keeps when it is binned (SPEC §7.3). The tile renderer loads what
@@ -121,6 +125,13 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
 - Programs and uniforms have four banks each, of 256 instructions and 64 slots. A longer one takes two banks or
   all four. The bank that was not used for the longest time is replaced first. The renderer knows what a bank holds by
   address and length, and forgets it at a frame's start.
+
+- **Narrow instructions (level 8)** take one clock a quad instead of two: `LOOP`, `ENDLOOP`, `SCL` 7, and an `ALU`
+  instruction that does not write both x and z, nor both y and w, or whose operands have the same swizzle for the two
+  (operand b does not count with `one`). The core picks an instruction before it has read it, so the program says it in
+  advance: `nn` is 1 only if every instruction that can come next is narrow, after `ENDLOOP` the loop's first and the one
+  behind it; `SHADER_SIZE` `[25]` says it of the first. A mark where the next is not narrow gives wrong results. Without
+  the marks an instruction takes two clocks and gives the same.
 
 ### 3.4 Texels before the program (level 7)
 
@@ -272,7 +283,7 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 
 - **Identity:** control word 0x10 `[31:0]` is **"PES2"** in place of "PNDR". Each driver so refuses the other
   core. `[63:32]`, the level, starts at 1 for the profile. Level 2 added the derivatives of §3.2; on level 1 they give
-  1 / x and 1 / sqrt(abs(x)). Level 3 added the dot product of §3.2; on level 2 it gives a derivative. Level 4 added MIN and MAX blending (§6); before it, equation 3 gives `D·fd − S·fs`. Level 5 added the clear map of §7; before it, `SET_CLEAR_MAP` is a bad packet. Level 6 added its signatures; before it, `SIGS` is not looked at. The version at 0x58 is as in the GL core.
+  1 / x and 1 / sqrt(abs(x)). Level 3 added the dot product of §3.2; on level 2 it gives a derivative. Level 4 added MIN and MAX blending (§6); before it, equation 3 gives `D·fd − S·fs`. Level 5 added the clear map of §7; before it, `SET_CLEAR_MAP` is a bad packet. Level 6 added its signatures; before it, `SIGS` is not looked at. Level 7 added the texels of §3.4. Level 8 added the fraction of §3.2 and the narrow instructions of §3.3; before it, `SCL` 7 gives a dot product, and `nn` and `SHADER_SIZE` `[25]` are not looked at. The version at 0x58 is as in the GL core.
   The level is the profile's driver's alone. What the core shares with the GL core has the GL core's level of the
   shared files it was built with, its interface level, and that is what every other program asks for (`CORE.md` §6,
   "Levels"): 21 at levels 1 to 4. A build with newer shared files raises the profile's level too, and writes the
@@ -337,7 +348,7 @@ warning. The model used there is the C version in `model/es2_c/`.
 - The shader core alone, in a harness like `rtl/probe/fmax`: 6,641 ALMs, 79 memory blocks, 133 to 137 MHz.
 - The whole core in Pinedra's own framework, Quartus 17.0.2: 35,354 to 35,436 ALMs (84 %), 98 DSP blocks, 482 memory
   blocks. Seeds 4, 5 and 6 meet 100 MHz in all corners, the closest by 0.030 ns. (Level 1: 34,908 to 35,106 ALMs.)
-- The core starts one instruction for a quad every two clocks. A program of one texture read and one
+- The core starts one instruction for a quad every two clocks, or a narrow one (§3.3) every clock. A program of one texture read and one
   multiplication takes 8 clocks a quad in simulation, with texels 60 clocks after their request.
 - Setup is a pipeline over the triangles' components: a triangle takes 11 clocks for each component of its varyings and 22
   more, for Z and 1/w, and 54 clocks and one for each component at least, for its integer part. In simulation, small

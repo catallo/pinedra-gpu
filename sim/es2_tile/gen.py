@@ -17,7 +17,7 @@ from pinedra.es2.host import pack_program, pack_uniforms  # noqa: E402
 from pinedra.es2.hwimage import build_image  # noqa: E402
 
 HEAP, DESC, FENCE, MAP = 0x400000, 0x3FFF00, 0x3FFF80, 0x3FD000
-COORD, FACE, KILLS, HALF = 1 << 22, 1 << 23, 1 << 21, 1 << 24
+COORD, FACE, KILLS, HALF, NARROW = 1 << 22, 1 << 23, 1 << 21, 1 << 24, 1 << 25
 src, ins = core.src, core.ins
 
 
@@ -46,6 +46,7 @@ class Capture(Gpu):
 def program(r, inputs, length, slots):
     """A random program that reads only what it has written, or the `inputs` first registers"""
     known, out, tex = set(range(inputs)), [], r.choice([0, 10, 60])
+    few = r.random() < 0.5 and [1, 2, 4, 8, 3, 6, 9, 12]  # components written: narrow instructions
 
     def source():
         if not known or r.random() < 0.3:
@@ -55,9 +56,9 @@ def program(r, inputs, length, slots):
     def one(kind):
         op = r.choice([4, 5]) if kind in (core.KILL, core.BRK) else r.choice([0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 7])
         if kind == core.SCL:
-            op = r.randrange(6)
+            op = r.choice([0, 1, 2, 3, 4, 5, core.DP3, core.FRC, core.FRC])
         dst = r.randrange(16)
-        mask = r.randrange(1, 16) if dst in known else 15
+        mask = r.choice(few or range(1, 16)) if dst in known else 15
         i = ins(kind, op, dst, source(), source(), source(), u=r.randrange(slots), sat=r.random() < 0.3, wmask=mask)
         if kind == core.TEX:
             i.update(samp=r.randrange(8), bias=r.random() < 0.3)
@@ -119,10 +120,11 @@ class Shader:
         slots = r.choice([1, 16, 64, 65, 127]) if r.random() < 0.3 else 8
         self.prog = program(r, self.inputs, r.choice([230, 255, 256, 400, 600]) if long else r.choice([0, 0, 1, 2, 4, 8]), slots)
         uni = [[r.uniform(-2, 2) for _ in range(4)] for _ in range(slots)]
+        first = r.random() < 0.8 and core.mark(self.prog)  # else as from a driver that does not know level 8
         self.at = s.put("programs", pack_program(self.prog), 16), s.put("programs", pack_uniforms(uni), 16)
         self.regs = 1 + max(max([i["dst"]] + [i[k][1] for k in "abc" if not i[k][0]]) for i in self.prog)
         kills = any(i["kind"] == core.KILL for i in self.prog)
-        self.size = len(self.prog) - 1 | slots << 10 | kills * KILLS
+        self.size = len(self.prog) - 1 | slots << 10 | kills * KILLS | first * NARROW
 
 
 def random_textures(r, s):

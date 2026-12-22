@@ -174,7 +174,7 @@ def rand_program(R, nreg):
         k = k if k is not None else R.choices([core.ALU, core.SCL, core.TEX, core.KILL], [8, 3, 2, 0.3])[0]
         i = core.ins(
             k,
-            R.randrange(8) if k != core.SCL else R.randrange(6),
+            R.randrange(8),
             R.randrange(16) if R.random() < 0.5 else R.randrange(max(1, nreg)),
             src(),
             src(),
