@@ -3,12 +3,13 @@
 """The ES2 driver's shader compiler (mf_compile.c, through mf_compile_test) against the model: each compiled fragment
 program runs on the ES2 profile's Python model and its TGSI on a floating-point interpreter, and the two must agree.
 
-    test_compiler.py RUN [FILE...] [--random=N] [--folds=N] [--dot] [--ones] [--early]
+    test_compiler.py RUN [FILE...] [--random=N] [--folds=N] [--dot] [--ones] [--early] [--narrow]
 
 RUN starts mf_compile_test, for example build/host/mf_compile_test. FILE holds TGSI dumps, each from a line "FRAG" to
 "END"; --random=N adds N generated programs, --folds=N others with a * (1 - b), a colour in two parts and pixels
 discarded by comparisons. --dot lets the compiler use the dot product (a core of level 3). --early lets it have texels
-fetched before the program (level 7). --ones makes some of each
+fetched before the program (level 7). --narrow is for a core of level 8: the fraction, and the marks of instructions
+that take one clock a quad, which must be the model's (core.mark). --ones makes some of each
 program's varyings 1 and tells the compiler (mf_key.ones). Ends with status 1 when a program computes a wrong pixel."""
 
 import collections, os, random, re, shlex, subprocess, sys
@@ -56,7 +57,7 @@ def main():
     T = {}
     tot = collections.Counter()
     for a in sys.argv[2:]:
-        if a in ("--dot", "--ones", "--early"):
+        if a in ("--dot", "--ones", "--early", "--narrow"):
             continue
         if a.startswith("--random="):
             T.update({f"random {k}": K.rand_shader(R) for k in range(int(a[9:]))})
@@ -72,6 +73,7 @@ def main():
         run,
         input="DOT 1\n" * ("--dot" in sys.argv)
         + "EARLY 1\n" * ("--early" in sys.argv)
+        + "NARROW 1\n" * ("--narrow" in sys.argv)
         + "".join(f"ONES {o}\nFRAG\n{declare(t).rstrip()}\n" for o, t in zip(ones, T.values())),
         capture_output=True,
         text=True,
@@ -94,7 +96,7 @@ def main():
         }
         at = f.index("from")
         order = sorted(range(p.sh.inputs), key=lambda k: (cls[k], k))
-        p.inputs = {order[-1] if x == "F" else order[int(x)]: r for r, x in enumerate(f[at + 1 :]) if x[0] != "E"}
+        p.inputs = {order[-1] if x == "F" else order[int(x)]: r for r, x in enumerate(f[at + 1 :]) if x[0] not in "EN"}
         p.early = [(int(x[1:]) & 7, int(x[1:]) >> 3) for x in f[at + 1 :] if x[0] == "E"]
         tot["texels before the program"] += len(p.early)
         tot["inputs left out"] += p.sh.inputs - len(p.inputs)
@@ -109,6 +111,11 @@ def main():
         tot["pixels compared"] += a
         tot["pixels wrong"] += bad
         tot["instructions"] += n
+        marked = [dict(i) for i in p.ins]
+        first = core.mark(marked)
+        if "--narrow" in sys.argv:
+            assert marked == p.ins and first == ("N" in f[at + 1 :]), name
+        tot["of one clock"] += sum(map(core.narrow, p.ins))
         tot["past 8 registers"] += p.regs > 8  # half as many quads of it in the core
         if bad:
             tot["wrong"] += 1

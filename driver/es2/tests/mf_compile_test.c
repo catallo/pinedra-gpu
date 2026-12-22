@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 /* Reads TGSI programs between lines "FRAG" and "END" from stdin; a line "KEY
  * abcd n" sets the swizzle of sampler n, "DOT 1" lets it use the core's dot
- * product, "EARLY 1" fetch texels before the program, and "ONES n" says which varyings are 1 (mf_key.ones). Prints each
+ * product, "EARLY 1" fetch texels before the program, "NARROW 1" use a core of level 8, and "ONES n" says which varyings are 1 (mf_key.ones). Prints each
  * compiled program for test_compiler.py. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,6 +32,10 @@ int main(void)
         }
         if (!strncmp(line, "EARLY", 5)) {
             key.early = line[6] == '1';
+            continue;
+        }
+        if (!strncmp(line, "NARROW", 6)) {
+            key.narrow = line[7] == '1';
             continue;
         }
         if (!strncmp(line, "ONES", 4)) {
@@ -79,6 +83,8 @@ int main(void)
         for (unsigned k = 0; k < 2; k++)
             if (p.early >> 8 * k & 64)
                 printf(" E%u", p.early >> 8 * k & 63);
+        if (p.narrow)
+            printf(" N");
         printf("\n");
         mf_prog_free(&p);
     }

@@ -27,8 +27,10 @@ struct tgsi_token;
 struct mf_key {
    uint8_t swz[8][4], wrap[8], depth[8], q1, ones;
    int8_t face; /* gl_FrontFacing for the whole draw: culling leaves one side */
-   bool dot, early; /* what the core has: a dot product, texels fetched before the
-                       program */
+   bool dot, early, narrow; /* what the core has: a dot product; texels fetched
+                               before the program; the fraction, and one clock a
+                               quad for an instruction that writes one component
+                               or two */
    struct {
       uint16_t at, one;
    } flag[MF_FLAGS];
@@ -51,6 +53,7 @@ struct mf_prog {
    uint16_t early; /* VARYING_SIZE's upper bits: registers that get a texel at
                      their varying's coordinates before the program */
    bool kill, coord, face; /* var: those that are read */
+   bool narrow; /* the first instruction takes one clock a quad */
    bool copies; /* the colour is what sampler 0 gives, unchanged */
    unsigned inputs;
    struct mf_varying

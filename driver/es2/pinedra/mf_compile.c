@@ -25,9 +25,11 @@ enum {
    LOG2,
    DDX,
    DDY,
-   DP3
+   DP3,
+   FRC
 }; /* DDX, DDY: a * b + c as MAD, but a of the right or lower pixel and c of the
-      left or upper one. DP3: of a.xyz and b.xyz, if key->dot */
+      left or upper one. DP3: of a.xyz and b.xyz, if key->dot.
+      FRC: a.x * b.x + c.x less its floor, if key->narrow */
 enum { R_IN = 0, R_OUT = 32, R_TEMP = 40, MAXR = 8192, MAXI = 8192 };
 
 /* A source: a register, or four scalars. A scalar's key is its float bits, or 1
@@ -240,6 +242,11 @@ dot(const Ins *i)
 {
    return i->kind == SCL && i->op == DP3;
 }
+static bool
+splat(const Ins *i)
+{
+   return i->kind == SCL && i->op != DDX && i->op != DDY;
+} /* one result, for every component it writes */
 static bool
 lanes(const Ins *i)
 {
@@ -760,6 +767,24 @@ instruction(struct cc *c, const struct tgsi_full_instruction *t)
       OUT(FLR, a, none, none);
       break;
    case TGSI_OPCODE_FRC:
+      if (c->key->narrow && __builtin_popcount(m) < 4) {
+         /* one for each value: a clock each. Of four, FLR and MAD take four too */
+         const bool own = !a.k && a.reg == D;
+         const int to = own ? tmp(c) : D;
+         for (unsigned left = m; left;) {
+            const int x = __builtin_ctz(left);
+            unsigned w = 0;
+            for (int y = x; y < 4; y++)
+               if (left >> y & 1 &&
+                   (a.k ? a.c[y] == a.c[x] : a.sw[y] == a.sw[x]))
+                  w |= 1 << y;
+            put(c, SCL, FRC, to, w, one(a, x), ONE, ZERO)->sat = sat;
+            left &= ~w;
+         }
+         if (own)
+            mov(c, D, m, reg(to));
+         break;
+      }
       OUT(MAD, a, ONE, neg(alu(c, FLR, m, a, none, none)));
       break;
    case TGSI_OPCODE_CEIL:
@@ -1210,6 +1235,43 @@ optimise(struct cc *c, uint8_t *live, uint8_t *any)
          break;
       }
    }
+   bool floors = false; /* x - fract(x) must stay whole: no fraction of an x that
+                           is not rounded, if the program has the floor of one */
+   for (int n = 0; n < c->n; n++)
+      floors |= p[n].kind == ALU && p[n].op == FLR;
+   for (int n = 0; n < c->n && !floors; n++) { /* the fraction of a sum or
+                                                  product that nothing else reads */
+      Ins *i = &p[n];
+      const Src r = i->s[0];
+      if (i->kind != SCL || i->op != FRC || r.k || r.abs ||
+          !is_const(&i->s[1], 1, 1) || !is_const(&i->s[2], 0, 1))
+         continue;
+      int uses = 0;
+      for (int j = 0; j < c->n; j++)
+         for (int k = 0; k < 3; k++)
+            uses += reads(&p[j], k) >> r.sw[0] & 1 && p[j].s[k].reg == r.reg;
+      for (int j = n - 1; j >= 0 && uses == 1; j--) {
+         const Ins *q = &p[j];
+         if (flow(q))
+            break;
+         if (q->dst != r.reg || !(q->mask >> r.sw[0] & 1))
+            continue;
+         bool ok = q->kind == ALU && !q->sat && (q->op == MUL || q->op == MAD);
+         for (int k = 0; k < 3; k++)
+            if (q->s[k].on && !q->s[k].k)
+               for (int y = j; y < n; y++)
+                  ok &= p[y].dst != q->s[k].reg;
+         if (ok) {
+            const Src a = one(q->s[0], r.sw[0]), b = one(q->s[1], r.sw[0]),
+                      d = q->op == MAD ? one(q->s[2], r.sw[0]) : lit(0);
+            i->s[0] = r.neg ? neg(a) : a;
+            i->s[1] = b;
+            i->s[2] = r.neg ? neg(d) : d;
+            changed = true;
+         }
+         break;
+      }
+   }
    for (int n = 0; n < c->n; n++) { /* a * (1 - b) is a - a * b */
       Ins *i = &p[n];
       if (i->kind != ALU || i->op != MUL)
@@ -1305,7 +1367,7 @@ optimise(struct cc *c, uint8_t *live, uint8_t *any)
          for (int k = 0; k < 3; k++)
             if (q->s[k].on)
                q->s[k] = swz(q->s[k], w[0], w[1], w[2], w[3]);
-      } else if (!scalar(q) && !dot(q)) {
+      } else if (!splat(q)) {
          for (int x = 0; x < 4; x++)
             if (i.mask >> x & 1)
                ok &= s.sw[x] == x;
@@ -1552,7 +1614,11 @@ assign(struct cc *c, int inputs, uint8_t *place, uint8_t (*comp)[4])
             for (int q = 0; q < 4; q++)
                if (v[x].use >> q & 1) {
                   mp[q] = __builtin_ctz(fr);
-                  fr &= fr - 1;
+                  fr &= ~(1 << mp[q]);
+                  /* two components: one of x and z, one of y and w (narrow()) */
+                  if (__builtin_popcount(v[x].use) == 2 &&
+                      fr & (mp[q] & 1 ? 5 : 10))
+                     fr &= mp[q] & 1 ? 5 : 10;
                }
          for (int q = 0; q < 4; q++)
             if (v[x].use >> q & 1)
@@ -1689,6 +1755,28 @@ reorder(const struct cc *c, Ins *p,
    free(done);
 }
 
+/* Does the core run it for all four pixels in one clock? Two of its lanes work
+ * for a pixel: one gives x and z, the other y and w (sh_alu.sv) */
+static bool
+narrow(const uint32_t w[4])
+{
+   const uint64_t lo = w[0] | (uint64_t)w[1] << 32;
+   const unsigned kind = w[2] >> 5 & 7, op = (lo >> 62) | (w[2] & 1) << 2,
+                  mask = lo >> 53 & 15;
+   if (kind == LOOP || kind == ENDLOOP || (kind == SCL && op == FRC))
+      return true;
+   if (kind != ALU)
+      return false;
+   for (int x = 0; x < 2; x++)
+      for (int k = 0; k < 3; k++) {
+         const unsigned sw = lo >> (15 * k + 2) & 255;
+         if ((mask >> x & 5) == 5 && !(k == 1 && w[2] >> 4 & 1) &&
+             (sw >> 2 * x & 3) != (sw >> (2 * x + 4) & 3))
+            return false;
+      }
+   return true;
+}
+
 static void
 finish(struct cc *c, int inputs)
 {
@@ -1821,7 +1909,7 @@ finish(struct cc *c, int inputs)
          const Src *a = &i->s[k];
          unsigned nd = need(i, k), sw = 0;
          if (!a->on || (k == 1 && one1)) {
-            s[k] = 0xE4 << 2;
+            s[k] = c->key->narrow ? 0 : 0xE4 << 2;
             continue;
          }
          for (int L = 0; L < 4; L++) {
@@ -1847,6 +1935,18 @@ finish(struct cc *c, int inputs)
       p->code[n][0] = lo;
       p->code[n][1] = lo >> 32;
       p->code[n][2] = hi;
+   }
+   if (c->key->narrow && !c->fail) {
+      /* the core picks an instruction before it has read it: the one before says
+         whether what can come next takes one clock */
+      for (int n = 0, loop = 0; n < c->n - 1; n++) {
+         if (c->i[n].kind == LOOP)
+            loop = n + 1;
+         if (narrow(p->code[n + 1]) &&
+             (c->i[n].kind != ENDLOOP || narrow(p->code[loop])))
+            p->code[n][2] |= 1 << 9;
+      }
+      p->narrow = narrow(p->code[0]);
    }
    p->slots = ns;
    p->slot = calloc(ns + 1, sizeof *p->slot);
