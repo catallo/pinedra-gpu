@@ -25,7 +25,7 @@ module setup_unit #(parameter UCODE = "setup_prog.hex") (
     output logic        idle,
     output logic        st_tri, st_discard
 );
-    logic in_we, go, go_half, go_swap, fp_busy, fp_done, slot_take, hdr_we, pl_we, int_idle; logic [7:0] in_waddr;
+    logic in_we, go, go_swap, fp_busy, fp_done, slot_take, hdr_we, pl_we, int_idle; logic [8:0] in_waddr; logic [1:0] go_half;
     logic [31:0] in_wdata; logic [2:0] go_variant; logic [1:0] go_slot; logic [5:0] go_n, hdr_waddr;
     logic [63:0] hdr_wdata; logic [55:0] pl_wdata; logic [8:0] pl_waddr;
     // ring of slots: taken by the front end, complete in order, released by the binner

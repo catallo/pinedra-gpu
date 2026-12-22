@@ -18,15 +18,18 @@
 //
 // One DSP product per clock serves A2 and the six edge products; 1/area is
 // a restoring division, one quotient bit per clock (correctly rounded,
-// SPEC §9.3.5). Nothing here is throughput-critical: a triangle takes about
-// 100 clocks against 130 to 180 for its program.
+// SPEC §9.3.5). Nothing here is throughput-critical in the GL core: a triangle takes
+// about 100 clocks against 130 to 180 for its program.
 //
 // With COMPS (doc/SPEC_ES2.md §4) a vertex is x, y, z, 1/w and `ctx_fmt` components of varyings, 0 to COMPS, all binary32
 // behind z; IN has the layout of rtl/es2/setup_prog.py; the header tells the components and the side.
+// The program takes a triangle every 11 clocks for each component and 22 more, so this part takes a word a clock and writes
+// the header during the division: about 54 clocks and one for each word that a component adds.
 
 module setup_int #(
     parameter int COMPS = 0,                 // components of varyings in a vertex at most; 0: the GL core's two formats
-    parameter int FW = COMPS != 0 ? $clog2(COMPS + 1) : 1, KW = COMPS != 0 ? 6 : 4, IW = COMPS != 0 ? 7 : 6
+    parameter int FW = COMPS != 0 ? $clog2(COMPS + 1) : 1, KW = COMPS != 0 ? 6 : 4, IW = COMPS != 0 ? 7 : 6,
+    parameter int HW = COMPS != 0 ? 2 : 1    // parts of IN: one is filled while the program works on the others
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -43,10 +46,10 @@ module setup_int #(
     input  logic [15:0] ctx_state,
     // setup_fp
     output logic        in_we,
-    output logic [IW:0] in_waddr,
+    output logic [IW+HW-1:0] in_waddr,
     output logic [31:0] in_wdata,
     output logic        go,
-    output logic        go_half,
+    output logic [HW-1:0] go_half,
     output logic [2:0]  go_variant,
     output logic        go_swap,
     output logic [1:0]  go_slot,
@@ -91,7 +94,7 @@ module setup_int #(
     logic signed [7:0] wp_eoff, w1_eoff;     // exponent offset (-4: divide by 16)
     logic [24:0] w1_mag;
     logic [4:0]  w1_lz;
-    logic        wh;                         // IN half being filled
+    logic [HW-1:0] wh;                       // part of IN being filled
 
     function automatic logic [4:0] clz25(input logic [24:0] v);
         logic [4:0] n;
@@ -297,7 +300,16 @@ module setup_int #(
             ef <= 3'd0; er <= 2'd0;
             if (k == '0) x[v] <= vw_data[23:0];
             if (k == KW'(1)) y[v] <= vw_data[23:0];
-            st <= R_EMIT;
+            if (!VC) st <= R_EMIT;
+            else begin                      // a word is one field at most: a word a clock
+                wp_v <= k >= KW'(2); wp_raw <= k != KW'(2);
+                wp_val <= k == KW'(2) ? {8'd0, vw_data[23:0]} : vw_data;
+                wp_idx <= k >= KW'(4) ? IW'({v, 5'(k - KW'(4))}) : fld(v, 4'(k == KW'(2) ? I_Z : I_RHW));
+                if (k != '0 && k == nw - KW'(1)) begin
+                    k <= '0;
+                    if (v == 2'd2) begin v <= 2'd0; st <= C_A0; st_tri <= 1'b1; end else v <= v + 2'd1;
+                end else k <= k + KW'(1);
+            end
         end
         R_EMIT: begin
             logic [2:0] nf;
@@ -464,20 +476,26 @@ module setup_int #(
                         4'd8: begin wp_idx <= cst(6'(I_ONE)); wp_val <= 32'h3F800000; wp_raw <= 1'b1; end
                         default: begin wp_idx <= cst(6'(I_SIXTEEN)); wp_val <= 32'h41800000; wp_raw <= 1'b1; end
                     endcase
+                    // with COMPS: the program takes P and Q of corner 0 only, and for the others the differences to it, after
+                    // the swap: Q1 - Q0, Q2 - Q0, P1 - P0, P2 - P0 behind the corners' fields. They are exact
+                    if (VC && (wcnt == 4'd1 || wcnt == 4'd2)) begin
+                        wp_idx <= fld(2'd3, 4'(wcnt[1:0]) - 4'd1);
+                        wp_val <= 32'($signed((wcnt[1] ^ swapped) ? d2y : d1y));
+                    end
+                    if (VC && (wcnt == 4'd4 || wcnt == 4'd5)) begin
+                        wp_idx <= fld(2'd3, 4'(wcnt) - 4'd2);
+                        wp_val <= 32'($signed((wcnt[0] ^ swapped) ? d2x : d1x));
+                    end
                 end
                 if (ecnt >= 4'd12 && wcnt == 4'd10) st <= C_WAIT;
             end
         end
         C_WAIT: begin
-            // the reciprocal, then the slot
-            if (inv_valid && !inv_written) begin
-                wp_v <= 1'b1; wp_idx <= cst(6'(I_INV)); wp_val <= inv; wp_raw <= 1'b1;
-                inv_written <= 1'b1;
-            end
+            // the reciprocal (below), then the slot
             if (!have_slot && slot_avail) begin
                 slot_take <= 1'b1; slot <= slot_id; have_slot <= 1'b1;
             end
-            if (inv_written && have_slot) begin
+            if ((VC || inv_written) && have_slot) begin     // with COMPS the header does not wait for the reciprocal
                 st <= C_HDR; hcnt <= 4'd0;
             end
         end
@@ -501,20 +519,24 @@ module setup_int #(
             hcnt <= hcnt + 4'd1;
             if (hcnt == 4'd7) st <= C_GO;
         end
-        C_GO: if (!fp_busy && !wp_v && !w1_v && !in_we) begin
+        C_GO: if (!fp_busy && inv_written && !wp_v && !w1_v && !in_we) begin
             go <= 1'b1;
             go_half <= wh;
             go_variant <= {(pof != 32'd0) || (pou != 32'd0), flags[1], flags[0]};
             go_swap <= swapped;
             go_slot <= slot;
-            wh <= ~wh;
+            wh <= wh + HW'(1);
             have_slot <= 1'b0;
             st <= R_WORD;
         end
         default: st <= R_WORD;
         endcase
+        if ((st == C_WAIT || VC && (st == C_HDR || st == C_GO)) && inv_valid && !inv_written) begin
+            wp_v <= 1'b1; wp_idx <= cst(6'(I_INV)); wp_val <= inv; wp_raw <= 1'b1;
+            inv_written <= 1'b1;
+        end
         if (rst) begin
-            st <= R_WORD; v <= 2'd0; k <= '0; wh <= 1'b0; pv <= 2'b00;
+            st <= R_WORD; v <= 2'd0; k <= '0; wh <= '0; pv <= 2'b00;
             have_slot <= 1'b0; inv_written <= 1'b0;
         end
         // edge values: E_e(R) = dx_e * (R_y - y_a) - dy_e * (R_x - x_a)

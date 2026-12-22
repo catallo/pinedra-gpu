@@ -9,13 +9,14 @@ module tb_es2_setup;
     logic [63:0] mem [logic [28:0]], init [0:524287]; logic [319:0] draws [0:1023]; logic [67:0] want [0:2097151];
     int ndraws, width, height, ntri, nculled, bad = 0;
 
+    bit fast = 0; initial fast = $test$plusargs("fast");     // +fast: a memory without waits
     // ---- memory: reads of two units, writes of one; random wait requests and pauses, 12 clocks at least
     logic v_rd, v_ready = 0, r_rd, r_ready = 0, b_we, busy = 0; logic [28:0] v_addr, r_addr, b_addr, wa;
     logic [7:0] v_bcnt, r_bcnt, b_bcnt, b_be; logic [63:0] v_dout = '0, r_dout = '0, b_din;
     logic [36:0] vq [$], rq [$]; int vw = 0, rw = 0, wn = 0;
     function automatic logic [63:0] rd(input logic [28:0] a); return mem.exists(a) ? mem[a] : 64'd0; endfunction
     always @(posedge clk) begin
-        busy <= $urandom_range(3) == 0; v_ready <= 1'b0; r_ready <= 1'b0;
+        busy <= !fast && $urandom_range(3) == 0; v_ready <= 1'b0; r_ready <= 1'b0;
         if (b_we && !busy) begin
             logic [28:0] a; logic [63:0] x;
             a = wn == 0 ? b_addr : wa; x = rd(a);
@@ -24,7 +25,7 @@ module tb_es2_setup;
         end
         if (v_rd && !busy) begin if (vq.size() == 0) vw = 12; vq.push_back({v_bcnt, v_addr}); end
         if (vw > 0) vw--;
-        else if (vq.size() > 0 && $urandom_range(3) != 0) begin
+        else if (vq.size() > 0 && (fast || $urandom_range(3) != 0)) begin
             v_ready <= 1'b1; v_dout <= rd(vq[0][28:0]); vq[0] = {vq[0][36:29] - 8'd1, vq[0][28:0] + 29'd1};
             if (vq[0][36:29] == 8'd0) void'(vq.pop_front());
         end
