@@ -2063,7 +2063,8 @@ static void encode_rect_s(int fmt, uint8_t *dst, int w, const int *r, const uint
    repeated below), which encode_texel turns into the same 16 bits again. */
 static void decode_texel(int fmt, const uint8_t *s, uint8_t *c)
 {
-    unsigned v = s[0] | (unsigned)s[1] << 8;
+    /* the second byte only for the 16-bit formats: an 8-bit level's last texel is the last byte of its image */
+    unsigned v = fmt_bpp(fmt) == 16 ? s[0] | (unsigned)s[1] << 8 : s[0];
     switch (fmt) {
     case FMT_RGBA8888: memcpy(c, s, 4); return;
     case FMT_LA88: c[0] = c[1] = c[2] = s[0], c[3] = s[1]; return;
