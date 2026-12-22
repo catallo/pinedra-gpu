@@ -5,7 +5,7 @@
 // port. There is one sample a pixel and no logic op, so no pixel is ever split and the lane never holds. New are a
 // stencil state for back faces and factors of its own for alpha.
 //
-// The banks hold two tiles of 512 pixels, address bit 9 picks the buffer. An entry whose generation is not its
+// The banks hold NB tiles of 512 pixels, the address from bit 9 on picks the buffer. An entry whose generation is not its
 // buffer's current one reads as that tile's start value. Each buffer has blocks of its own, so the resolve of one tile and
 // the pixels of the next read at the same time: a tile resolves only when no pixel of it is left. With rs_rd the entry
 // at rs_addr is on dir_color_q and dir_zs_q two clocks later.
@@ -16,7 +16,8 @@
 //   3   blend factors, with the equation's sign     4  src fs + dst fd     5  + 128     6  / 255, limits, select
 //   7   colour mask, write
 module pixel_lane #(
-    parameter BLEND_MULTSTYLE = "dsp"
+    parameter BLEND_MULTSTYLE = "dsp",
+    parameter int NB = 2, BW = $clog2(NB)   // tile buffers, bits of their number
 ) (
     input  logic        clk, rst,
     // ---- state slots ----
@@ -30,7 +31,7 @@ module pixel_lane #(
     // ---- pixels ----
     input  logic        op_valid,
     output logic        op_ready,               // registered
-    input  logic [9:0]  op_addr,                // {buffer, row, pixel pair}
+    input  logic [BW+8:0] op_addr,                // {buffer, row, pixel pair}
     input  logic [31:0] op_color,               // r in the low byte
     input  logic [23:0] op_z,
     input  logic        op_front,
@@ -38,24 +39,26 @@ module pixel_lane #(
     output logic        busy,
     output logic        ret_v,                  // a pixel has read its slot's state for the last time
     output logic [1:0]  ret_slot,
-    output logic        wb_v, wb_buf,           // a pixel is written this clock, into this buffer
+    output logic        wb_v,                   // a pixel is written this clock
+    output logic [BW-1:0] wb_buf,               // into this buffer
     // ---- each buffer's generation and start value ----
-    input  logic [9:0]  g_cur [2],
-    input  logic [31:0] g_color [2], g_zs [2],  // zs: {stencil, depth}
+    input  logic [9:0]  g_cur [NB],
+    input  logic [31:0] g_color [NB], g_zs [NB],  // zs: {stencil, depth}
     // ---- resolve reads, of a buffer without pixels ----
     input  logic        rs_rd,
-    input  logic [9:0]  rs_addr,
+    input  logic [BW+8:0] rs_addr,
     // ---- direct access, only with direct and not busy ----
     input  logic        direct,
     input  logic        dir_we,
     input  logic        dir_keep,               // the write leaves the colour alone
     input  logic        dir_inval,              // the write marks the entry unwritten
-    input  logic [9:0]  dir_addr, dir_waddr,
+    input  logic [BW+8:0] dir_addr, dir_waddr,
     input  logic [31:0] dir_color, dir_zs,
     output logic [31:0] dir_color_q, dir_zs_q,  // two clocks after dir_addr or rs_addr
     // ---- the banks' writes, for depth_copy.sv ----
     output logic        zw_v, zw_px,
-    output logic [9:0]  zw_addr, zw_gen,
+    output logic [BW+8:0] zw_addr,
+    output logic [9:0]  zw_gen,
     output logic [31:0] zw_zs
 );
     // ---- state slots ----
@@ -138,19 +141,21 @@ module pixel_lane #(
     endfunction
 
     // ---- banks ----
-    logic [9:0]  wr_addr, wr_gen;
-    logic        wr_en, wr_c, wr_px, ram_buf, rd_valid, rd_buf, rs_b1, rs_valid, rs_buf;
-    logic [31:0] wr_color, wr_zs, ram_color [2], ram_zs [2], rd_color, rd_zs, cur_color, cur_zs, rs_color, rs_zs;
-    logic [1:0]  ram_ok;
-    wire  [9:0]  rs_a = direct ? dir_addr : rs_addr;
+    logic [BW+8:0] wr_addr;
+    logic [9:0]  wr_gen;
+    logic        wr_en, wr_c, wr_px, rd_valid, rs_valid;
+    logic [BW-1:0] ram_buf, rd_buf, rs_b1, rs_buf;
+    logic [31:0] wr_color, wr_zs, ram_color [NB], ram_zs [NB], rd_color, rd_zs, cur_color, cur_zs, rs_color, rs_zs;
+    logic [NB-1:0] ram_ok;
+    wire  [BW+8:0] rs_a = direct ? dir_addr : rs_addr;
     genvar b;
-    generate for (b = 0; b < 2; b = b + 1) begin : bank
+    generate for (b = 0; b < NB; b = b + 1) begin : bank
         (* ramstyle = "M10K, no_rw_check" *) logic [31:0] cmem [512];
         (* ramstyle = "M10K, no_rw_check" *) logic [31:0] zmem [512];
         (* ramstyle = "M10K, no_rw_check" *) logic [9:0]  gmem [512];
         logic [9:0] gen;
-        wire  [8:0] ra = (direct || rs_rd) && rs_a[9] == b[0] ? rs_a[8:0] : head.addr[8:0];
-        wire        we = wr_en && wr_addr[9] == b[0];
+        wire  [8:0] ra = (direct || rs_rd) && rs_a[BW+8:9] == b[BW-1:0] ? rs_a[8:0] : head.addr[8:0];
+        wire        we = wr_en && wr_addr[BW+8:9] == b[BW-1:0];
         always_ff @(posedge clk) begin
             ram_color[b] <= cmem[ra]; ram_zs[b] <= zmem[ra]; gen <= gmem[ra];
             if (we && wr_c) cmem[wr_addr[8:0]] <= wr_color;
@@ -159,7 +164,7 @@ module pixel_lane #(
         assign ram_ok[b] = gen == g_cur[b];
     end endgenerate
     always_ff @(posedge clk) begin
-        ram_buf <= head.addr[9]; rs_b1 <= rs_a[9];
+        ram_buf <= head.addr[BW+8:9]; rs_b1 <= rs_a[BW+8:9];
         rd_color <= ram_color[ram_buf]; rd_zs <= ram_zs[ram_buf]; rd_valid <= ram_ok[ram_buf]; rd_buf <= ram_buf;
         rs_color <= ram_color[rs_b1];   rs_zs <= ram_zs[rs_b1];   rs_valid <= ram_ok[rs_b1];   rs_buf <= rs_b1;
     end
@@ -168,17 +173,17 @@ module pixel_lane #(
     assign dir_color_q = rs_valid ? rs_color : g_color[rs_buf];
     assign dir_zs_q    = rs_valid ? rs_zs : g_zs[rs_buf];
     assign zw_v = wr_en; assign zw_px = wr_px; assign zw_addr = wr_addr; assign zw_zs = wr_zs; assign zw_gen = wr_gen;
-    assign wb_v = wr_en && wr_px; assign wb_buf = wr_addr[9];
+    assign wb_v = wr_en && wr_px; assign wb_buf = wr_addr[BW+8:9];
 
     // ---- queue ----
-    typedef struct packed { logic [9:0] addr; logic [31:0] color; logic [23:0] z; logic front; logic [1:0] slot; } op_t;
+    typedef struct packed { logic [BW+8:0] addr; logic [31:0] color; logic [23:0] z; logic front; logic [1:0] slot; } op_t;
     (* ramstyle = "logic" *) op_t qw [3];
     op_t        head;
     logic [1:0] qn;
     logic       head_v, hazard;
     logic       v1, v1b, v2a, v2b, v3, v4, v5, v6;
     op_t        p1, p1b, p2a;                   // the pixel, up to the tests
-    logic [9:0] a2b, a3, a4, a5, a6;            // its address, its slot and the rest behind them
+    logic [BW+8:0] a2b, a3, a4, a5, a6;            // its address, its slot and the rest behind them
     logic [1:0] s2b;
     always_comb
         hazard = (v1  && p1.addr  == head.addr) || (v1b && p1b.addr == head.addr) || (v2a && p2a.addr == head.addr) ||
@@ -186,7 +191,7 @@ module pixel_lane #(
                  (v6 && a6 == head.addr) || (wr_en && wr_addr == head.addr);
     wire advance = head_v && !hazard && !direct;
 `ifdef VERILATOR
-    always @(posedge clk) if (!rst && rs_rd && advance && rs_addr[9] == head.addr[9]) begin $display("pixel_lane: a pixel in the tile that resolves"); $fatal; end
+    always @(posedge clk) if (!rst && rs_rd && advance && rs_addr[BW+8:9] == head.addr[BW+8:9]) begin $display("pixel_lane: a pixel in the tile that resolves"); $fatal; end
 `endif
     assign busy = head_v || v1 || v1b || v2a || v2b || v3 || v4 || v5 || v6 || wr_en;
     op_t        nq [3];                         // the queue, the head and their count a clock later
@@ -289,7 +294,7 @@ module pixel_lane #(
         wr_addr <= direct ? dir_waddr : a6;
         wr_color <= direct ? dir_color : sel6;
         wr_zs <= direct ? dir_zs : z6;
-        wr_gen <= !direct ? g_cur[a6[9]] : dir_inval ? 10'd0 : g_cur[dir_waddr[9]];
+        wr_gen <= !direct ? g_cur[a6[BW+8:9]] : dir_inval ? 10'd0 : g_cur[dir_waddr[BW+8:9]];
         if (rst) begin v3 <= 1'b0; v4 <= 1'b0; v5 <= 1'b0; v6 <= 1'b0; wr_en <= 1'b0; ret_v <= 1'b0; end
     end
 endmodule

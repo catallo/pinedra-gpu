@@ -12,15 +12,28 @@ module tb_es2_tile;
     logic tm_rd, tm_busy, tm_dout_ready; logic [28:0] tm_addr; logic [7:0] tm_bcnt;
     logic [63:0] ddr_din, wo_din, q;
     logic clk_2x; assign clk_2x = 1'b0;
-    tile_renderer dut (.*, .ddr_dout(q), .sq_dout(q), .ld_dout(q), .tm_dout(q));
+`ifndef TILES
+`define TILES 3
+`endif
+    tile_renderer #(.NB(`TILES)) dut (.*, .ddr_dout(q), .sq_dout(q), .ld_dout(q), .tm_dout(p2 ? q2 : q));
+
+    // +port2: the texture reads have a port of their own
+    bit p2 = 0; initial p2 = $test$plusargs("port2"); logic [63:0] q2; logic b2 = 1, r2 = 0, tb2, tr2;
+    logic [28:0] ra2 [$]; int rt2 [$];
+    assign tm_busy = p2 ? b2 : tb2; assign tm_dout_ready = p2 ? r2 : tr2;
+    always @(posedge clk) begin
+        b2 <= $urandom_range(99) < BUSY; r2 <= 0;
+        if (!rst && p2 && !b2 && tm_rd) for (int i = 0; i < int'(tm_bcnt); i++) begin ra2.push_back(tm_addr + 29'(i)); rt2.push_back(t + LAT); end
+        if (ra2.size() != 0 && rt2[0] <= t && $urandom_range(99) >= BUSY / 4) begin r2 <= 1; q2 <= mem[ra2[0][MW-1:0]]; void'(ra2.pop_front()); void'(rt2.pop_front()); end
+    end
 
     logic m_rd, m_we, m_busy = 1, m_rdy = 0; logic [28:0] m_addr; logic [7:0] m_bcnt, m_be; logic [63:0] m_din;
     logic [28:0] aa [4]; logic [7:0] ab [4], ae [4]; logic [63:0] ad [4];
     assign aa = '{ddr_addr, wo_addr, rf_addr, tm_addr}; assign ab = '{ddr_burstcnt, wo_bcnt, rf_bcnt, tm_bcnt};
     assign ae = '{ddr_be, wo_be, 8'd0, 8'd0}; assign ad = '{ddr_din, wo_din, 64'd0, 64'd0};
     logic nc;
-    ddr_arb #(.N(4)) u_arb (.clk, .rst, .m_rd({tm_rd, rf_rd, 1'b0, ddr_rd}), .m_we({2'b00, wo_we, ddr_we}), .m_addr(aa), .m_bcnt(ab),
-        .m_din(ad), .m_be(ae), .m_busy({tm_busy, rf_busy, wo_busy, ddr_busy}), .m_dout_ready({tm_dout_ready, rf_dout_ready, nc, ddr_dout_ready}),
+    ddr_arb #(.N(4)) u_arb (.clk, .rst, .m_rd({tm_rd && !p2, rf_rd, 1'b0, ddr_rd}), .m_we({2'b00, wo_we, ddr_we}), .m_addr(aa), .m_bcnt(ab),
+        .m_din(ad), .m_be(ae), .m_busy({tb2, rf_busy, wo_busy, ddr_busy}), .m_dout_ready({tr2, rf_dout_ready, nc, ddr_dout_ready}),
         .ddr_rd(m_rd), .ddr_we(m_we), .ddr_addr(m_addr), .ddr_burstcnt(m_bcnt), .ddr_din(m_din), .ddr_be(m_be),
         .ddr_busy(m_busy), .ddr_dout_ready(m_rdy));
 
@@ -45,13 +58,19 @@ module tb_es2_tile;
         if (!rst && dut.u_in.owed > 9'd256) begin $display("%0d: %0d registers are waiting", t, dut.u_in.owed); bad++; end
         if (bad > 20) $fatal;
         if (dut.busy) begin
+            pg[0] <= pg[0] + int'(dut.u_in.wv && !(dut.u_in.owed < 9'(dut.u_in.BD - 4)));
+            pg[1] <= pg[1] + int'(dut.u_in.wv && !(dut.u_in.rows < 9'(dut.u_in.MD - 6))); pg[2] <= pg[2] + int'(dut.u_in.wv && !dut.room);
+            pg[3] <= pg[3] + int'(!dut.u_in.wv); pg[4] <= pg[4] + int'(dut.u_tex.u_cache.v4 && !dut.u_tex.u_cache.push);
+            pg[5] <= pg[5] + int'(dut.u_tex.u_cache.v4 && !dut.u_tex.u_cache.q_room); pg[6] <= pg[6] + int'(dut.u_tex.u_cache.l4 == 2 && !dut.u_tex.u_cache.ft_room);
+            pg[7] <= pg[7] + int'(dut.u_tex.u_cache.h_v && !dut.u_tex.u_cache.h_in); pg[8] <= pg[8] + int'(tm_rd && tm_busy); pg[9] <= pg[9] + int'(!dut.u_tex.u_cache.h_v);
             pf[0] <= pf[0] + int'(dut.b_v && dut.b_rdy); pf[1] <= pf[1] + int'(dut.b_v && dut.b_tex && !dut.u_early.x_v);
             pf[2] <= pf[2] + int'(dut.in_v && !dut.in_rdy); pf[3] <= pf[3] + int'(!dut.b_v);
             pf[4] <= pf[4] + int'(dut.tq_v && dut.tq_rdy); pf[5] <= pf[5] + int'(dut.tq_v && !dut.tq_rdy);
-            pf[6] <= pf[6] + int'(dut.state == dut.S_LDEC); pf[7] <= pf[7] + int'(dut.q_stall); pf[8] <= pf[8] + int'(tm_rd && !tm_busy);
+            pf[6] <= pf[6] + int'(6'(dut.state) == 6'd14); pf[7] <= pf[7] + int'(dut.q_stall); pf[8] <= pf[8] + int'(tm_rd && !tm_busy);
         end
     end
 
+    int pg [10] = '{default: 0};
     int pf [9] = '{default: 0};             // +prof: what the clocks went to
     initial begin
         int fd, n, w, h, stride, recs, px; logic [31:0] fb;
@@ -80,6 +99,9 @@ module tb_es2_tile;
         if ($test$plusargs("prof"))
             $display("rows in %0d, waiting for early texels %0d, core refuses %0d, none %0d; requests %0d, refused %0d; S_LDEC %0d, walker stalled %0d, texture lines %0d",
                      pf[0], pf[1], pf[2], pf[3], pf[4], pf[5], pf[6], pf[7], pf[8]);
+        if ($test$plusargs("prof"))
+            $display("rows: issue waits for the queue %0d, for places behind the core %0d, for the lanes %0d, no quad %0d; cache: lookup held %0d, queue full %0d, fills full %0d, head waits for its line %0d, no head %0d, read command waits %0d",
+                     pg[0], pg[1], pg[2], pg[3], pg[4], pg[5], pg[6], pg[7], pg[9], pg[8]);
         if (bad != 0) $fatal; $finish;
     end
 endmodule

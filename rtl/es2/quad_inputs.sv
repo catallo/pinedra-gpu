@@ -9,7 +9,7 @@
 //
 // Nothing between the issue and the second queue can wait; a quad is issued when that queue and the pixels' way behind the core
 // (`room`) have the space. Depth and place of each row leave through another queue, in step with the core's output.
-module quad_inputs (
+module quad_inputs #(parameter int NB = 2, BW = $clog2(NB)) (    // tile buffers, bits of their number
     input  logic        clk, rst,
     // ---- a record's planes: `start`, then its items (plane_prep.sv) with the varying and component they belong to ----
     output logic        ctx_free,               // `start` may come
@@ -26,7 +26,7 @@ module quad_inputs (
     output logic signed [64:0] z_p0,
     // ---- with the record's load into the walker ----
     input  logic        load,
-    input  logic [2:0]  l_slot,                 // {buffer, state slot}
+    input  logic [BW+1:0] l_slot,                 // {buffer, state slot}
     input  logic [3:0]  l_nvar,
     input  logic        l_front,
     // ---- the walker's quads ----
@@ -44,8 +44,8 @@ module quad_inputs (
     // ---- pixels begun: for the renderer's counts ----
     input  logic        room,
     output logic [1:0]  is_px,
-    output logic [2:0]  is_slot,
-    output logic [7:0]  slot_use,               // {buffer, slot} of the records still here
+    output logic [BW+1:0] is_slot,
+    output logic [4*NB-1:0] slot_use,               // {buffer, slot} of the records still here
     output logic        idle,
     // ---- the shader core's inputs ----
     output logic        in_v,
@@ -63,7 +63,7 @@ module quad_inputs (
     // ---- a row's pixels, one entry for every row the core gives out ----
     input  logic        m_pop,
     output logic        m_v,
-    output logic [2:0]  m_slot,
+    output logic [BW+1:0] m_slot,
     output logic [8:0]  m_at,                   // {row of the tile, pixel pair}
     output logic [1:0]  m_cov,
     output logic        m_front,
@@ -78,7 +78,7 @@ module quad_inputs (
     logic [1:0]  cw, cl, cq;                    // the context being filled, the next to load, that of the walker's quads
     logic [2:0]  used;                          // contexts taken
     logic [3:0]  live;                          // loaded and not finished
-    logic [2:0]  x_slot [4]; logic [3:0] x_nvar [4]; logic x_front [4];
+    logic [BW+1:0] x_slot [4]; logic [3:0] x_nvar [4]; logic x_front [4];
     logic [3:0]  x_i0 [4], x_j0 [4]; logic signed [7:0] x_ew [4];
     logic        fin; logic [1:0] fin_c;        // the context's last quad has been issued
     assign ctx_free = used < 3'd4;
@@ -134,7 +134,7 @@ module quad_inputs (
     end
     // the quad at work, with what its state says
     typedef struct packed {
-        quad_t q; logic [2:0] slot; logic [3:0] nvar, last; logic [3:0] i, j; logic front, coord, face; logic [15:0] sizes, early; logic [31:0] win;
+        quad_t q; logic [BW+1:0] slot; logic [3:0] nvar, last; logic [3:0] i, j; logic front, coord, face; logic [15:0] sizes, early; logic [31:0] win;
     } work_t;
     work_t wk, wn; logic wv; logic [3:0] wr;    // wr: the register
     logic ph, go;
@@ -195,7 +195,7 @@ module quad_inputs (
 
     // ------------------------------------------------------------------ what goes with a row of a register
     typedef struct packed {
-        logic v, row, first, last, coord, front; logic [3:0] r, cov; logic [2:0] slot; logic [3:0][1:0] fix; logic [10:0] x, y;
+        logic v, row, first, last, coord, front; logic [3:0] r, cov; logic [BW+1:0] slot; logic [3:0][1:0] fix; logic [10:0] x, y;
         logic [31:0] win; logic [1:0] ctx; logic tex; logic [2:0] samp;
     } row_t;
     localparam int RL = 3 + PL;                 // issue to `val`, and the clock that makes the dividers' inputs
@@ -294,22 +294,22 @@ module quad_inputs (
         .dout({in_tex, in_row, in_last, in_reg, in_cov, in_slot, in_d}), .dvalid(in_v), .count());
 
     // ------------------------------------------------------------------ rows for the pixels behind the core
-    logic mw; logic [62:0] md;
+    logic mw; logic [BW+61:0] md;
     always_ff @(posedge clk) begin
         mw <= rm.v && rm.first && !rst;
         md <= {rm.slot, rm.y[3:0], rm.row, rm.x[3:0], rm.row ? rm.cov[3:2] : rm.cov[1:0], rm.front, zz[1], zz[0]};
     end
-    sync_fifo #(.W(63), .DEPTH(MD)) u_m (.clk, .rst, .wr(mw), .din(md), .pop(m_pop), .dout({m_slot, m_at, m_cov, m_front, m_z}),
+    sync_fifo #(.W(BW + 62), .DEPTH(MD)) u_m (.clk, .rst, .wr(mw), .din(md), .pop(m_pop), .dout({m_slot, m_at, m_cov, m_front, m_z}),
         .dvalid(m_v), .count());
 
-    logic [7:0] u;
+    logic [4*NB-1:0] u;
     always_comb begin
-        u = 8'd0;
+        u = '0;
         for (int n = 0; n < 4; n++) if (live[n]) u[x_slot[n]] = 1'b1;
         if (load) u[l_slot] = 1'b1;
     end
     always_ff @(posedge clk) begin
-        slot_use <= rst ? 8'd0 : u;
+        slot_use <= rst ? '0 : u;
         idle <= live == 4'd0 && !load && !rst;         // not the record on its way in: it waits for this
     end
 endmodule

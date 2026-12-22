@@ -1,7 +1,7 @@
 // tile_renderer.sv - Renders one binned frame from DDR: the profile's (SPEC_ES2), chosen by the file list in place of
 // rtl/core/tile_renderer.sv.
 //
-// The sequencer, the two tile buffers, clears, early depth rejection, resolve and write engine are those of the GL
+// The sequencer, the tile buffers (three here), clears, early depth rejection, resolve and write engine are those of the GL
 // core's renderer, and its header describes them; what is said there about them is not repeated. Different are
 //   - the records (SPEC_ES2 §4) and the state snapshots (§8),
 //   - the way of a pixel:  walker -> quad_inputs -> sh_core (<-> texel_unit) -> sync_fifo -> pixel_lane.
@@ -23,7 +23,8 @@
 // resolve of a tile goes on while the one before is written.
 
 module tile_renderer #(
-    parameter bit EZ = 1'b1                 // early depth rejection
+    parameter bit EZ = 1'b1,                // early depth rejection
+    parameter int NB = 3, BW = $clog2(NB)   // tile buffers, bits of their number
 ) (
     input  logic        clk,
     input  logic        clk_2x,             // not used: the GL core's renderer has it for its cache at 125 MHz
@@ -195,7 +196,7 @@ module tile_renderer #(
     // early depth rejection: the record's test (from the latest snapshot at its load), its depth
     // bound's offset over the box, the depth copy
     logic        z_en, z_lt, q_zrej, zc_dpend;
-    logic [1:0]  ez_inc;                     // per buffer: a record of its tile may raise the depth
+    logic [NB-1:0] ez_inc;                     // per buffer: a record of its tile may raise the depth
     logic signed [64:0] z_kbox;
     // the walker's depth bound, summed and saturated here: 24 bits to the walker instead of two
     // 65-bit values (2026-11-17); z_p0 is record_prep's fourth item and z_kbox comes from words 2
@@ -206,12 +207,13 @@ module tile_renderer #(
         zs = 66'(z_p0) + 66'(z_kbox);
         z_bnd <= zs[65] ? 24'd0 : (|zs[64:32]) ? 24'hFF_FFFF : zs[31:8];
     end
-    logic [8:0]  zc_addr;
+    logic [BW+7:0] zc_addr;
     logic [9:0]  zc_gen [4];
     logic [23:0] zc_z [4];
-    logic [23:0] g_zd [2];
+    logic [23:0] g_zd [NB];
     logic        zw_v [2], zw_px [2];            // the lanes' bank writes
-    logic [9:0]  zw_addr [2], zw_gen [2];
+    logic [BW+8:0] zw_addr [2];
+    logic [9:0]  zw_gen [2];
     logic [127:0] zw_zs [2];
     // min(0, 32 (ncol + 1) C1) + min(0, 32 (nrow + 1) C2) - 8 (C1 + C2) from the record registers,
     // in five stages: relative to z_p0, which is 8 (C1 + C2) + 128 from the quad's corner. They
@@ -233,7 +235,7 @@ module tile_renderer #(
         end
         z_kbox <= kb_m[0] + kb_m[1];
     end
-    quad_coverage u_walk (
+    quad_coverage #(.NB(NB)) u_walk (
         .clk(clk), .rst(rst), .load_ready(w_ready), .load(rec_load),
         .e_origin0(e_org[0]), .e_origin1(e_org[1]), .e_origin2(e_org[2]),
         .dedx0(r_dedx[0]), .dedx1(r_dedx[1]), .dedx2(r_dedx[2]),
@@ -253,13 +255,13 @@ module tile_renderer #(
     logic [72:0] prog_d;
     logic [95:0] uni_d;
     logic [1:0]  is_px, in_slot, m_cov, sh_alive;
-    logic [2:0]  is_slot, m_slot;
+    logic [BW+1:0] is_slot, m_slot;
     logic [3:0]  in_reg, in_cov;
     logic [8:0]  m_at;
     logic [1:0][95:0] in_d;
     logic [1:0][23:0] m_z;
     logic [1:0][31:0] sh_rgba;
-    quad_inputs u_in (
+    quad_inputs #(.NB(NB)) u_in (
         .clk(clk), .rst(rst), .ctx_free(ctx_free), .start(prep_start), .bx0(r_bx0), .by0(r_by0), .qx0(r_qx0), .qy0(r_qy0),
         .item_v(item_valid), .item_last(item_last), .item_i(item_idx), .item_var(item_var), .item_comp(item_comp),
         .item_c0(item_c0), .item_c1(item_c1), .item_c2(item_c2), .item_e(item_e),
@@ -320,7 +322,7 @@ module tile_renderer #(
     logic        st_wr;
     logic [1:0]  cur_slot;                   // slot of the records loaded now
     logic [1:0]  nsl;                        // slot a snapshot is being written to
-    logic [7:0]  step_slots;                 // {buffer, slot} pairs quad_inputs still holds
+    logic [4*NB-1:0] step_slots;                 // {buffer, slot} pairs quad_inputs still holds
     logic [9:0]  scnt [2][4];                // per lane, slot: pixels issued and not yet retired
     logic [3:0]  slot_free;                  // no record and no pixel of the slot left
     // ---- what the core's memories hold ----
@@ -334,7 +336,7 @@ module tile_renderer #(
         .size({1'b0, sh_u > 7'd64}), .slot(cur_slot), .slot_free(slot_free), .known(ub_known), .free(ub_free), .bank(ub_bank));
 
     // ---- pixels from the core to the lanes ----
-    localparam int PW = 70;                  // {kill, address, front, color, z, slot}
+    localparam int PW = 69 + BW;                // {kill, address, front, color, z, slot}
     logic [9:0]  cnt [2];                    // credits in use
     logic        lane_busy [2], lane_ready [2];
     logic [PW-1:0] fifo_dout [2];
@@ -345,24 +347,26 @@ module tile_renderer #(
     logic        dir_mode;
     logic [31:0] ld_sc;                      // a load of depth alone: the colour it writes (the start value)
     logic        dir_we [2], dir_keep;       // dir_keep: the write leaves the colour
-    logic [9:0]  dir_raddr, dir_waddr;
+    logic [BW+8:0] dir_raddr, dir_waddr;
     logic [31:0] dir_color [2], dir_zs [2];
     logic [31:0] dir_color_q [2], dir_zs_q [2];
-    // the two tile buffers
-    logic        cur_buf;                    // buffer of the tile being walked
-    logic [9:0]  g_cur [2];                  // generation of each buffer's tile
-    logic [31:0] g_color [2], g_zs [2];      // each buffer's start value
-    logic [9:0]  bcnt [2][2];                // per lane, buffer: pixels issued and not yet written
-    logic [1:0]  buf_done;                   // no record and no pixel of the buffer left
-    // the resolve: reads of buffer rq, beside the lanes' pixels, which are in the other one
-    logic        rq;                         // the buffer whose tile resolves next (tiles resolve in order)
+    // the tile buffers: tiles take them in turn
+    logic [BW-1:0] cur_buf;                  // buffer of the tile being walked
+    function automatic logic [BW-1:0] after(input logic [BW-1:0] b); return b == BW'(NB - 1) ? '0 : b + 1'b1; endfunction
+    wire  [BW-1:0] nxt_buf = after(cur_buf);
+    logic [9:0]  g_cur [NB];                  // generation of each buffer's tile
+    logic [31:0] g_color [NB], g_zs [NB];      // each buffer's start value
+    logic [9:0]  bcnt [2][NB];                // per lane, buffer: pixels issued and not yet written
+    logic [NB-1:0] buf_done;                   // no record and no pixel of the buffer left
+    // the resolve: reads of buffer rq, beside the lanes' pixels, which are in others
+    logic [BW-1:0] rq;                         // the buffer whose tile resolves next (tiles resolve in order)
     logic        rs_rd;                      // entries of the tile are still to be read
     logic        rs_take;                    // a read of both lanes this clock: rs_rd, a register of its own
     logic [5:0]  rs_row, rs_i;
-    wire  [9:0]  rs_addr = {rq, rs_row[4:0], rs_i[3:0]};
-    // every entry of both buffers marked unwritten at a frame's start
+    wire  [BW+8:0] rs_addr = {rq, rs_row[4:0], rs_i[3:0]};
+    // every entry of all buffers marked unwritten at a frame's start
     logic        inv_run;
-    logic [9:0]  inv_a;
+    logic [BW+8:0] inv_a;
 
     logic [31:0] st_sf [2], st_so [2];       // stencil registers: back, front
     assign st_sf[0] = regs2[5]; assign st_sf[1] = regs[6];
@@ -373,18 +377,18 @@ module tile_renderer #(
         for (l = 0; l < 2; l++) begin : lane
             wire issue = is_px[l];
             assign fifo_wr[l]  = sh_v && m_cov[l];
-            assign fifo_din[l] = {!sh_alive[l], m_slot[2], m_at, m_front, sh_rgba[l], m_z[l], m_slot[1:0]};
+            assign fifo_din[l] = {!sh_alive[l], m_slot[BW+1:2], m_at, m_front, sh_rgba[l], m_z[l], m_slot[1:0]};
             sync_fifo #(.W(PW), .DEPTH(FD)) u_fifo (
                 .clk(clk), .rst(rst), .wr(fifo_wr[l]), .din(fifo_din[l]), .pop(fifo_pop[l]),
                 .dout(fifo_dout[l]), .dvalid(fifo_dvalid[l]), .count(fifo_count[l]));
             wire kill = fifo_dout[l][PW-1];
             assign fifo_pop[l] = fifo_dvalid[l] && (kill || lane_ready[l]);
-            pixel_lane u_lane (
+            pixel_lane #(.NB(NB)) u_lane (
                 .clk(clk), .rst(rst),
                 .st_wr(st_wr), .st_slot(nsl), .st_depth(regs[3]), .st_stencil_func(st_sf), .st_stencil_op(st_so),
                 .st_blend(regs[9]), .st_blend_alpha(regs2[7]), .st_blend_color(regs[10]), .st_color_mask(regs[12][3:0]),
                 .op_valid(fifo_dvalid[l] && !kill), .op_ready(lane_ready[l]),
-                .op_addr(fifo_dout[l][PW-2 -: 10]), .op_color(fifo_dout[l][57:26]), .op_z(fifo_dout[l][25:2]),
+                .op_addr(fifo_dout[l][PW-2 -: BW + 9]), .op_color(fifo_dout[l][57:26]), .op_z(fifo_dout[l][25:2]),
                 .op_front(fifo_dout[l][58]), .op_slot(fifo_dout[l][1:0]), .busy(lane_busy[l]),
                 .ret_v(ret_v), .ret_slot(ret_slot), .wb_v(wb_v), .wb_buf(wb_buf),
                 .g_cur(g_cur), .g_color(g_color), .g_zs(g_zs),
@@ -411,20 +415,21 @@ module tile_renderer #(
                 end
             end
             // per buffer: given back when the lane writes the pixel (or at the pop for a killed one)
-            logic       wb_v, wb_buf;
+            logic       wb_v;
+            logic [BW-1:0] wb_buf;
             always_ff @(posedge clk) begin
-                for (int b = 0; b < 2; b++) begin
+                for (int b = 0; b < NB; b++) begin
                     if (rst) bcnt[l][b] <= 10'd0;
-                    else bcnt[l][b] <= bcnt[l][b] + ((issue && is_slot[2] == b[0]) ? 10'd1 : 10'd0)
-                                     - ((fifo_pop[l] && kill && fifo_dout[l][PW-2] == b[0]) ? 10'd1 : 10'd0)
-                                     - ((wb_v && wb_buf == b[0]) ? 10'd1 : 10'd0);
+                    else bcnt[l][b] <= bcnt[l][b] + ((issue && is_slot[BW+1:2] == b[BW-1:0]) ? 10'd1 : 10'd0)
+                                     - ((fifo_pop[l] && kill && fifo_dout[l][PW-2 -: BW] == b[BW-1:0]) ? 10'd1 : 10'd0)
+                                     - ((wb_v && wb_buf == b[BW-1:0]) ? 10'd1 : 10'd0);
                 end
             end
         end
     endgenerate
 
     // ---- early depth rejection: the depth copy, and the record's test ----
-    depth_copy u_zcopy (
+    depth_copy #(.BW(BW)) u_zcopy (
         .clk(clk), .rst(rst), .msaa(1'b0), .zw_v(zw_v), .zw_px(zw_px), .zw_addr(zw_addr), .zw_zs(zw_zs),
         .zw_gen(zw_gen), .dpend(zc_dpend), .ra(zc_addr), .rd_gen(zc_gen), .rd_z(zc_z)
         );
@@ -433,7 +438,7 @@ module tile_renderer #(
     assign z_en = EZ && regs[3][0] && (regs[3][3:1] == 3'd1 || regs[3][3:1] == 3'd3) &&
                   (!st_sf[r_front][0] || st_so[r_front][5:0] == 6'd0) && !ez_inc[cur_buf];
     assign z_lt = (regs[3][3:1] == 3'd1);
-    always_comb for (int b = 0; b < 2; b++) g_zd[b] = g_zs[b][23:0];
+    always_comb for (int b = 0; b < NB; b++) g_zd[b] = g_zs[b][23:0];
 
     // registered; two pixels a lane are on their way to the counts when it falls
     always_ff @(posedge clk) room <= !rst && cnt[0] < 10'(FD - 8) && cnt[1] < 10'(FD - 8);
@@ -443,9 +448,13 @@ module tile_renderer #(
     // A buffer is done likewise; its tile has ended, but quad_inputs reports a record loaded just before
     // that end a few clocks late (the resolve waits rs_age clocks after the end)
     always_ff @(posedge clk) begin
-        for (int sl = 0; sl < 4; sl++)
-            slot_free[sl] <= !step_slots[sl] && !step_slots[sl + 4] && (scnt[0][sl] == 10'd0) && (scnt[1][sl] == 10'd0);
-        for (int b = 0; b < 2; b++)
+        for (int sl = 0; sl < 4; sl++) begin
+            logic any;
+            any = 1'b0;
+            for (int b = 0; b < NB; b++) any |= step_slots[4*b + sl];
+            slot_free[sl] <= !any && (scnt[0][sl] == 10'd0) && (scnt[1][sl] == 10'd0);
+        end
+        for (int b = 0; b < NB; b++)
             buf_done[b] <= (step_slots[4*b +: 4] == 4'd0) && (bcnt[0][b] == 10'd0) && (bcnt[1][b] == 10'd0);
     end
 
@@ -553,15 +562,15 @@ module tile_renderer #(
     logic [31:0] crc;
     logic [5:0]  cw_i;                       // word of the row the CRC takes next
     logic        rs_odd;                     // the tile's width is odd: the last word of a row has one pixel
-    logic [10:0] res_t [2];                  // per buffer: the tile's number (the clear map's)
+    logic [10:0] res_t [NB];                  // per buffer: the tile's number (the clear map's)
     logic [63:0] res_q;                      // a pixel pair as it is stored
     logic        loaded;                     // the tile has content in the lanes (loaded or started)
     logic        discard;                    // descriptor: the frame's tiles start with color 0, no load
     logic        offscreen;                  // descriptor: the frame is not shown (SPEC §4.3, FRAME_END A bit 1)
     // per buffer: a finished tile waiting for its resolve
-    logic [1:0]  res_pend;
-    logic [31:0] res_base [2];               // byte address of its first row
-    logic [5:0]  res_rows [2], res_cols [2];
+    logic [NB-1:0] res_pend;
+    logic [31:0] res_base [NB];               // byte address of its first row
+    logic [5:0]  res_rows [NB], res_cols [NB];
     // the resolve
     logic        rs_run;                     // reading the tile of buffer rq
     logic [5:0]  rs_rows, rs_nb;             // its rows, pixel pairs per row
@@ -574,7 +583,7 @@ module tile_renderer #(
     logic [5:0]  cl_y;
     logic [4:0]  cl_i, cl_i0, cl_i1;
     logic        cl_issue_done;
-    logic [9:0]  cl_a1, cl_a2, cl_a3;
+    logic [BW+8:0] cl_a1, cl_a2, cl_a3;
     logic [1:0]  cl_v1, cl_v2, cl_v3;        // per lane: pixel inside the rectangle
     logic [3:0]  cl_wait;
 
@@ -650,8 +659,8 @@ module tile_renderer #(
 
         // ---- frame start: every entry unwritten ----
         if (inv_run) begin
-            inv_a <= inv_a + 10'd1;
-            if (inv_a == 10'h3FF) inv_run <= 1'b0;
+            inv_a <= inv_a + 1'b1;
+            if (inv_a == {BW'(NB - 1), 9'h1FF}) inv_run <= 1'b0;
         end
 
         // ---- the resolve, beside the sequencer: once a finished tile's last pixel is written and
@@ -666,9 +675,9 @@ module tile_renderer #(
                     rs_run <= 1'b1; nrd = 1'b1; rs_row <= 6'd0; rs_i <= 6'd0;
                     rs_rows <= res_rows[rq]; rs_nb <= (res_cols[rq] + 6'd1) >> 1; rs_odd <= res_cols[rq][0];
                     crc <= 32'hFFFF_FFFF; cw_i <= 6'd0;
-                end else if (!res_pend[rq] && res_pend[!rq]) begin
-                    // the tile before was not written out (the clear map): the next one is in the other buffer
-                    rq <= !rq;
+                end else if (!res_pend[rq] && res_pend != '0) begin
+                    // the tile before was not written out (the clear map): the next one is in the next buffer
+                    rq <= after(rq);
                 end
             end else if (rs_take) begin
                 if (rs_i + 6'd1 == rs_nb) begin
@@ -690,7 +699,7 @@ module tile_renderer #(
                 rs_z <= keep_z && !rs_z;
                 if (!keep_z || rs_z) begin
                     res_pend[rq] <= 1'b0;
-                    rq <= !rq;
+                    rq <= after(rq);
                 end
             end
         end
@@ -727,7 +736,7 @@ module tile_renderer #(
         // ----------------------------------------------------------
         S_IDLE: if (start) begin
             stat_cycles <= 32'd0;
-            inv_run <= 1'b1; inv_a <= 10'd0; g_cur[0] <= 10'd0; g_cur[1] <= 10'd0;
+            inv_run <= 1'b1; inv_a <= '0; for (int b = 0; b < NB; b++) g_cur[b] <= 10'd0;
             ddr_rd <= 1'b1; ddr_addr <= desc_addr[31:3]; ddr_burstcnt <= 8'd8;
             rx_left <= 8'd8; rx_k <= 8'd0; rx_busy <= 1'b1;
             state_valid <= 1'b0; cm_on <= 1'b0;
@@ -968,10 +977,10 @@ module tile_renderer #(
                 state <= S_ENTRY;
             end
         end
-        // ---- the tile's first record: the tile takes the other buffer once the tile before the
-        // last one has left it; load the tile unless it is a full color clear; under DISCARD never:
+        // ---- the tile's first record: the tile takes the next buffer once the tile that had it
+        // has left it; load the tile unless it is a full color clear; under DISCARD never:
         // any clear of the whole tile is merged into the start value ----
-        S_LDEC: if (!res_pend[!cur_buf] && !inv_run) begin
+        S_LDEC: if (!res_pend[nxt_buf] && !inv_run) begin
             logic [11:0] sx0, sy0, sx1, sy1;
             logic        whole, fill, lc, lz, mf;
             logic [63:0] sv;
@@ -989,10 +998,10 @@ module tile_renderer #(
             // the area outside the framebuffer that the scissor may leave out is never written out
             sv = clear_merge(mf ? fb_to_rgba(cm_color) : 32'd0, 32'h00FF_FFFF, whole ? r_cmask : 3'b000, regs[24],
                              regs[12][3:0], regs[3][4], regs[25][23:0], regs[26][7:0], regs[6][31:24]);
-            cur_buf <= !cur_buf;
-            g_cur[!cur_buf] <= g_cur[!cur_buf] + 10'd1;
-            ez_inc[!cur_buf] <= 1'b0;
-            g_color[!cur_buf] <= sv[31:0]; g_zs[!cur_buf] <= sv[63:32];
+            cur_buf <= nxt_buf;
+            g_cur[nxt_buf] <= g_cur[nxt_buf] + 10'd1;
+            ez_inc[nxt_buf] <= 1'b0;
+            g_color[nxt_buf] <= sv[31:0]; g_zs[nxt_buf] <= sv[63:32];
             ld_c <= lc; ld_z <= !lc; ld_zn <= lz; ld_sc <= sv[31:0];
             pristine <= fill;
             if (fill) begin
@@ -1108,7 +1117,7 @@ module tile_renderer #(
             end
             state <= S_TILE;
         end
-        S_FENCE: if (res_pend == 2'b00 && !rs_run && !sg_busy && !q_push && q_n == 2'd0 && !wo_run) begin
+        S_FENCE: if (res_pend == '0 && !rs_run && !sg_busy && !q_push && q_n == 2'd0 && !wo_run) begin
             // after the last write-out
             if (cm_on) begin
                 cm_k <= 6'd0; cm_ra <= 5'd0; cm_wait <= 2'd2; cm_ph <= 1'b0; sg_k <= 11'd0; sig_ra <= 10'd0;
@@ -1158,9 +1167,9 @@ module tile_renderer #(
             prep_start <= 1'b0; item_valid <= 1'b0; item_last <= 1'b0; rec_load <= 1'b0; st_wr <= 1'b0; dir_mode <= 1'b0;
             rb_wr <= 1'b0; loaded <= 1'b0; sg_busy <= 1'b0; q_push <= 1'b0; rb_commit <= 1'b0; rb_drop <= 1'b0;
             sig_we <= 2'b00;
-            ez_inc <= 2'b00;
-            cur_buf <= 1'b1; rq <= 1'b0; res_pend <= 2'b00; rs_run <= 1'b0; rs_rd <= 1'b0; rs_take <= 1'b0; rs_p <= 3'd0; rs_age <= 2'd0; rs_z <= 1'b0;
-            inv_run <= 1'b0; g_cur[0] <= 10'd0; g_cur[1] <= 10'd0;
+            ez_inc <= '0;
+            cur_buf <= BW'(NB - 1); rq <= '0; res_pend <= '0; rs_run <= 1'b0; rs_rd <= 1'b0; rs_take <= 1'b0; rs_p <= 3'd0; rs_age <= 2'd0; rs_z <= 1'b0;
+            inv_run <= 1'b0; for (int b = 0; b < NB; b++) g_cur[b] <= 10'd0;
             cur_slot <= 2'd0; nsl <= 2'd0; sh_ok <= 1'b0; bk_wait <= 3'd0;
             dir_we[0] <= 1'b0; dir_we[1] <= 1'b0; state_valid <= 1'b0; bad_desc <= 1'b0;
             fb_base <= 32'h3000_0000; fb_w <= 12'd640; fb_h <= 12'd480; fb_stride <= 32'd2560;
