@@ -306,8 +306,8 @@ traced(struct mf_context *c)
    return k;
 }
 
-/* PND_ES2_DUMP=n: the commands of the first frame with at least ten draws after
-   picture n, and all memory they read, to /tmp/pinedra.dump for model/c/cost.c
+/* PND_ES2_DUMP=n: the commands of the first frame with at least ten draws
+   (PND_ES2_DUMP_DRAWS) after picture n, and all memory they read, to /tmp/pinedra.dump for model/c/cost.c
    and the core's simulation. Words: "MFG2", the number of command words, they;
    then address, bytes, data, as often as needed; the target comes first */
 static void
@@ -326,7 +326,7 @@ dump(struct mf_context *c)
    for (unsigned i = 0; i < c->ncmd; i += len[c->cmd[i] >> 24])
       draws += c->cmd[i] >> 24 == P_DRAW;
    FILE *f;
-   if (draws < 10 || !(f = fopen("/tmp/pinedra.dump", "wb")))
+   if (draws < debug_get_num_option("PND_ES2_DUMP_DRAWS", 10) || !(f = fopen("/tmp/pinedra.dump", "wb")))
       return;
    const uint32_t h[2] = {0x3247464D, c->ncmd};
    c->screen->dump = -1;

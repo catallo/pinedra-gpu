@@ -1,10 +1,11 @@
 // The profile's whole core: commands in the ring, memory with random waits behind the DDR port and the texture cache's, the scanout reading
 // beside the rendering. After the last fence the memory must be the model's, in every word.
+// +frame: frames of a program, from frame.py, only for the clocks that each takes: ring.hex and frame.bin
 module tb_es2_top;
     logic clk = 0, clk_2x = 1, rst = 1; always #5 clk = ~clk; always #2.5 clk_2x = ~clk_2x;
-    localparam logic [31:0] CTRL = 32'h3100_0000, RING = 32'h3180_0000, HEAP = 32'h3400_0000;
+    localparam logic [31:0] CTRL = 32'h3100_0000, RING = 32'h3180_0000, HEAP = 32'h3800_0000;
     localparam int MW = 20;                     // the scene's memory: 2^20 words of 8 bytes; the rest is sparse
-    logic [63:0] low [1 << MW], want [1 << MW], high [logic [28:0]]; logic [87:0] img [1 << MW]; logic [31:0] ring [1 << 18];
+    logic [63:0] low [1 << MW], want [1 << MW], high [1 << 25]; logic [87:0] img [1 << MW]; logic [31:0] ring [1 << 18];
 
     logic ddr_rd, ddr_we, ddr_busy = 1, ddr_dout_ready = 0; logic [28:0] ddr_addr; logic [7:0] ddr_burstcnt, ddr_be; logic [63:0] ddr_din, ddr_dout;
     logic tx_rd, tx_busy = 1, tx_dout_ready = 0; logic [28:0] tx_addr; logic [7:0] tx_burstcnt; logic [63:0] tx_dout;
@@ -18,9 +19,9 @@ module tb_es2_top;
 
     // the core forces every address into the top half of the memory; the model's start at 0
     function automatic logic [63:0] rd(input logic [28:0] a);
-        return a[25:MW] == 0 ? low[a[MW-1:0]] : high.exists(a) ? high[a] : 64'd0;
+        return a[25:MW] == 0 ? low[a[MW-1:0]] : a[25] ? high[a[24:0]] : 64'd0;
     endfunction
-    int BUSY = 25, seed = 1, bad = 0; longint t = 0;
+    int BUSY = 25, seed = 1, bad = 0; longint t = 0, tf = 0; bit frame = 0; initial frame = $test$plusargs("frame");
     logic [28:0] ra [$]; longint rt [$]; int wl = 0; logic [28:0] wa;
     always @(posedge clk) begin
         t <= t + 1; ddr_busy <= $urandom_range(99) < BUSY; ddr_dout_ready <= 0;
@@ -28,7 +29,8 @@ module tb_es2_top;
             logic [28:0] a; logic [63:0] w;
             a = wl == 0 ? ddr_addr : wa; w = rd(a);
             for (int b = 0; b < 8; b++) if (ddr_be[b]) w[8*b +: 8] = ddr_din[8*b +: 8];
-            if (a[25:MW] == 0) low[a[MW-1:0]] = w; else high[a] = w;
+            if (a[25:MW] == 0) low[a[MW-1:0]] = w; else high[a[24:0]] = w;
+            if (frame && {a, 3'd0} == CTRL + 32'h1000) begin $display("frame %0d: %0d clocks", w[31:0], t - tf); tf = t; end
             wl <= wl == 0 ? int'(ddr_burstcnt) - 1 : wl - 1; wa <= a + 29'd1;
         end
         if (!rst && !ddr_busy && ddr_rd) for (int i = 0; i < int'(ddr_burstcnt); i++) begin ra.push_back(ddr_addr + 29'(i)); rt.push_back(t + 14); end
@@ -52,6 +54,9 @@ module tb_es2_top;
         pf[0] <= pf[0] + int'(dut.u_render.busy); pf[1] <= pf[1] + int'(dut.u_setup.fp_busy); pf[2] <= pf[2] + int'(!dut.u_setup.idle);
         pf[3] <= pf[3] + int'(dut.u_render.busy && !dut.u_setup.idle);
     end
+    function automatic logic [24:0] idx(input logic [31:0] a);
+        return a[27:3];
+    endfunction
     function automatic logic [28:0] at(input logic [31:0] a);
         return {3'b001, a[28:3]};
     endfunction
@@ -60,22 +65,30 @@ module tb_es2_top;
         int fd, n, words, frames;
         void'($value$plusargs("busy=%d", BUSY)); void'($value$plusargs("seed=%d", seed)); void'($urandom(seed));
         fd = $fopen("info.txt", "r"); void'($fscanf(fd, "%d %d", words, frames)); $fclose(fd);
+        for (int i = 0; i < 1 << 25; i++) high[i] = 0;
         for (int i = 0; i < 1 << MW; i++) begin low[i] = 0; img[i] = '1; end
-        $readmemh("mem.hex", img); $readmemh("ring.hex", ring, 0, words - 1);
+        if (frame) begin                        // address, bytes, data, as often as needed
+            logic [31:0] base, bytes; logic [63:0] x; fd = $fopen("frame.bin", "rb");
+            while ($fread(base, fd) == 4 && $fread(bytes, fd) == 4) for (int i = 0; i < int'(bytes); i += 8) begin
+                void'($fread(x, fd)); high[idx(base + 32'(i))] = x;
+            end
+            $fclose(fd);
+        end else $readmemh("mem.hex", img);
+        $readmemh("ring.hex", ring, 0, words - 1);
         for (int i = 0; i < 1 << MW && !(&img[i]); i++) low[img[i][64 +: MW]] = img[i][63:0];
         want = low;
         for (int i = 0; i < 1 << MW; i++) img[i] = '1;
-        $readmemh("want.hex", img);
+        if (!frame) $readmemh("want.hex", img);
         for (int i = 0; i < 1 << MW && !(&img[i]); i++) want[img[i][64 +: MW]] = img[i][63:0];
-        for (int i = 0; i < words; i += 2) high[at(RING + 32'(4 * i))] = {ring[i + 1], ring[i]};
+        for (int i = 0; i < words; i += 2) high[idx(RING + 32'(4 * i))] = {ring[i + 1], ring[i]};
         repeat (8) @(posedge clk); #1; rst = 0;
         repeat (2000) @(posedge clk); #1;
-        if (high[at(CTRL + 32'h10)] !== {32'd4, "2SEP"}) begin $display("the identity is %h", high[at(CTRL + 32'h10)]); bad++; end
-        high[at(CTRL + 32'h20)] = {32'd262144, RING};
-        high[at(CTRL + 32'h28)] = {32'h0200_0000, HEAP};
+        if (high[idx(CTRL + 32'h10)] !== {32'd4, "2SEP"}) begin $display("the identity is %h", high[idx(CTRL + 32'h10)]); bad++; end
+        high[idx(CTRL + 32'h20)] = {32'd262144, RING};
+        high[idx(CTRL + 32'h28)] = {32'h0200_0000, HEAP};
         repeat (1000) @(posedge clk); #1;       // a poll in between must not find the epoch with an older ring
-        high[at(CTRL + 32'h30)] = {32'd0, 12'd1, 20'(words)};
-        for (n = 0; n < 100000000 && rd(at(CTRL + 32'h1000)) != 64'h600D; n++) @(posedge clk);
+        high[idx(CTRL + 32'h30)] = {32'd0, 12'd1, 20'(words)};
+        for (n = 0; n < 100000000 && rd(at(CTRL + 32'h1000)) != 64'h600D && !(bad != 0); n++) @(posedge clk);
         if (n == 100000000) begin $display("no end: command processor in state %0d at word %0d of %0d, renderer in state %0d", dut.u_cp.st, dut.u_cp.head, words, dut.u_render.state); bad++; end
         repeat (200) @(posedge clk);
         for (int i = 0; i < 1 << MW; i++) if (low[i] !== want[i]) begin
