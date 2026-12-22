@@ -679,27 +679,37 @@ variant(struct mf_context *c)
    for (unsigned i = 0; i < c->fs->flags; i++) {
       const unsigned at = c->fs->flag[i] - 1;
       const float f = at < c->cb[1].size / 4 ? c->cb[1].data[at] : 0;
-      if (f == 0 || (f == 1 && !(c->fs->factors >> i & 1))) {
+      const bool limit = c->fs->limits >> i & 1;
+      if (f == 0 || (f == 1 && !(c->fs->factors >> i & 1)) ||
+          (limit && f > 0 && f <= 32 && f == (int)f)) {
          key.flag[i].at = at + 1;
-         key.flag[i].one = f == 1;
+         key.flag[i].one = f;
       }
    }
-   bool flagged = false;
-   for (unsigned i = 0; i < MF_FLAGS; i++)
-      flagged |= key.flag[i].at != 0;
-   if (flagged) { /* at most MF_VERSIONS programs made for such values, then one
-                     for any */
+   /* at most MF_VERSIONS programs made for numbers of rounds, then at most as
+      many for the other values, then one for any */
+   for (unsigned way = 0; way < 2; way++) {
+      const unsigned of = way ? 0xFF : c->fs->limits;
       unsigned n = 0;
-      bool have = false;
+      bool have = false, flagged = false;
+      for (unsigned i = 0; i < MF_FLAGS; i++)
+         flagged |= of >> i & 1 && key.flag[i].at;
+      if (!flagged)
+         continue;
       for (struct mf_variant *v = c->fs->variants; v && !have; v = v->next) {
+         bool f = false, l = false;
          have = !memcmp(&v->key, &key, sizeof key);
-         bool f = false;
-         for (unsigned i = 0; i < MF_FLAGS; i++)
+         for (unsigned i = 0; i < MF_FLAGS; i++) {
             f |= v->key.flag[i].at != 0;
-         n += f;
+            l |= c->fs->limits >> i & 1 && v->key.flag[i].at;
+         }
+         n += way ? f && !l : l;
       }
-      if (!have && n >= MF_VERSIONS)
-         memset(key.flag, 0, sizeof key.flag);
+      if (have || n < MF_VERSIONS)
+         break;
+      for (unsigned i = 0; i < MF_FLAGS; i++)
+         if (of >> i & 1)
+            memset(&key.flag[i], 0, sizeof key.flag[i]);
    }
    return keyed(c, &key);
 }
@@ -2077,7 +2087,7 @@ create_fs(struct pipe_context *p, const struct pipe_shader_state *t)
    tgsi_scan_shader(f->tokens, &i);
    f->samplers = i.samplers_declared;
    f->face = i.uses_frontface;
-   f->flags = mf_flags(f->tokens, f->flag, &f->factors);
+   f->flags = mf_flags(f->tokens, f->flag, &f->factors, &f->limits);
    mf_coords(f->tokens, f->coord);
    for (unsigned k = 0; k < i.num_inputs && f->nin < 8; k++)
       if (i.input_semantic_name[k] != TGSI_SEMANTIC_POSITION &&

@@ -16,7 +16,8 @@ struct tgsi_token;
  * byte, blue the low one. */
 /* flag: uniform scalars with the value 0 or 1 in this draw, which choose
  * between two results: index * 4 + component + 1, and the value. The choice is
- * made here and not at each pixel. */
+ * made here and not at each pixel. Or up to 32, the number of a loop's rounds,
+ * which is then written out. */
 #define MF_FLAGS 4
 #define MF_VERSIONS                                                            \
    4 /* programs made for the values of flags, at most, for one shader */
@@ -78,9 +79,10 @@ struct mf_link {
 unsigned mf_links(const struct tgsi_token *tokens, struct mf_link *out,
                   unsigned n);
 /* The uniform scalars of a shader that may be flags, as in mf_key. factors: bit
- * per flag, a whole product is multiplied by it: only 0 is worth a program */
+ * per flag, a whole product is multiplied by it: only 0 is worth a program.
+ * limits: compared with something in a loop, any number of rounds is */
 unsigned mf_flags(const struct tgsi_token *tokens, uint16_t at[MF_FLAGS],
-                  uint8_t *factors);
+                  uint8_t *factors, uint8_t *limits);
 /* Where a sampler's coordinates come from, if every read of it takes them
  * unchanged from one varying: ok, its semantic, and which components are s and
  * t. proj: they are divided by component q. bias: one is added to the level of

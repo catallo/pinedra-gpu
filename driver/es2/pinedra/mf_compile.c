@@ -1038,6 +1038,148 @@ compare_of(const Ins *p, int n, int r, int x, int *at, int *op, Src *a, Src *b)
    return false;
 }
 
+/* ---- loops whose rounds are known ----
+   A loop is written out, round after round, if what ends it follows from
+   constants alone: small whole numbers and halves, which f24 counts exactly. At
+   most a bank of the core's program memory. */
+enum { ROUNDS = 32, BANK = 240 };
+static bool
+exact(float f)
+{
+   return fabsf(f) <= 32768 && 2 * f == floorf(2 * f);
+}
+struct state {
+   float (*v)[4];
+   uint8_t *known;
+};
+static bool
+get(const struct state *s, const Src *a, int x, float *f)
+{
+   if (a->k) {
+      if (!is_imm(a->c[x]))
+         return false;
+      *f = value(a, x);
+   } else {
+      if (!(s->known[a->reg] >> a->sw[x] & 1))
+         return false;
+      *f = s->v[a->reg][a->sw[x]];
+      if (a->abs)
+         *f = fabsf(*f);
+      if (a->neg)
+         *f = -*f;
+   }
+   return exact(*f);
+}
+/* follows one instruction. True: it only gives constants, which are in *to */
+static bool
+step(struct state *s, const Ins *i, Src *to)
+{
+   float r[4] = {0};
+   unsigned ok = 0;
+   if (i->dst < 0)
+      return false;
+   for (int x = 0; x < 4 && i->kind == ALU; x++) {
+      float a, b, d = 0;
+      if (!(i->mask >> x & 1) || !get(s, &i->s[0], x, &a) ||
+          !get(s, &i->s[1], x, &b) ||
+          (i->s[2].on && !get(s, &i->s[2], x, &d)))
+         continue;
+      switch (i->op) {
+      case MUL:
+         r[x] = a * b;
+         break;
+      case MAD:
+         r[x] = a * b + d;
+         break;
+      case MIN_:
+         r[x] = MIN2(a, b);
+         break;
+      case MAX_:
+         r[x] = MAX2(a, b);
+         break;
+      case SLT:
+         r[x] = a < b;
+         break;
+      case SGE:
+         r[x] = a >= b;
+         break;
+      default:
+         continue;
+      }
+      if (i->sat)
+         r[x] = CLAMP(r[x], 0, 1);
+      ok |= (unsigned)exact(r[x]) << x;
+   }
+   *to = lit(0);
+   for (int x = 0; x < 4; x++)
+      if (ok >> x & 1) {
+         s->v[i->dst][x] = r[x];
+         to->c[x] = imm(r[x]);
+      }
+   s->known[i->dst] = (s->known[i->dst] & ~i->mask) | ok;
+   return ok == i->mask;
+}
+static void
+unroll(struct cc *c)
+{
+   bool any = false;
+   for (int n = 0; n < c->n; n++)
+      any |= c->i[n].kind == LOOP;
+   if (!any || c->n > BANK)
+      return;
+   Ins *const p = c->i, *const o = malloc(MAXI * sizeof *o);
+   struct state s = {calloc(c->regs, sizeof *s.v), calloc(c->regs, 1)};
+   int m = 0;
+   Src v;
+   if (!o || !s.v || !s.known) {
+      BAD(c, "memory");
+      goto out;
+   }
+   for (int n = 0; n < c->n; n++) {
+      if (p[n].kind != LOOP) {
+         step(&s, &p[n], &v);
+         o[m++] = p[n];
+         continue;
+      }
+      const int start = m;
+      int end = n, state = 0; /* 1: left, 2: not known */
+      while (p[end].kind != ENDLOOP)
+         end++;
+      for (int round = 0; !state; round++) {
+         if (round > ROUNDS)
+            state = 2;
+         for (int j = n + 1; j < end && !state; j++) {
+            float f;
+            if (m + c->n - end > BANK)
+               state = 2;
+            else if (p[j].kind == BRK) {
+               state = !get(&s, &p[j].s[0], 0, &f) ? 2 : f != 0;
+            } else {
+               o[m] = p[j];
+               if (step(&s, &p[j], &v)) {
+                  copy_of(&o[m], v);
+                  o[m].sat = false;
+               }
+               m++;
+            }
+         }
+      }
+      if (state == 2) {
+         m = start;
+         memset(s.known, 0, c->regs);
+         memcpy(&o[m], &p[n], (end + 1 - n) * sizeof *p);
+         m += end + 1 - n;
+      }
+      n = end;
+   }
+   memcpy(p, o, m * sizeof *p);
+   c->n = m;
+out:
+   free(o);
+   free(s.v);
+   free(s.known);
+}
+
 /* ---- one register for each value ----
    A temporary that is written again, with nothing of what it held read after
    that, goes on as another register: the passes below give up where a source is
@@ -2134,12 +2276,14 @@ finish(struct cc *c, int inputs)
       }
       p->narrow = narrow(p->code[0]);
    }
-   /* the inputs' registers and the program work side by side. A program with
-    * more than 8 registers has half as many quads in flight */
+   /* The inputs' registers and the program take turns at the registers' memory:
+    * measured, glmark2's texture has 160 frames a second with one instruction
+    * and 125 with two. A program with more than 8 registers has half as many
+    * quads in flight */
    unsigned clocks = 0;
    for (int n = 0; n < c->n && !c->fail; n++)
       clocks += c->key->narrow && narrow(p->code[n]) ? 1 : 2;
-   p->cost = 16 * MAX2(clocks, 2 * (p->varyings + p->coord + p->face)) +
+   p->cost = 16 * (clocks + 2 * (p->varyings + p->coord + p->face)) +
              (p->regs > 8 ? 4 * clocks : 0);
    for (unsigned k = 0; k < p->varyings; k++)
       p->cost += p->var[k].comps;
@@ -2161,15 +2305,46 @@ finish(struct cc *c, int inputs)
    free(comp);
 }
 
-/* First those that choose between two results, then those that a whole product
- * is multiplied by: an effect that is off has 0 there */
+/* First those that a comparison in a loop has, mostly the number of rounds, then
+ * those that choose between two results, then those that a whole product is
+ * multiplied by: an effect that is off has 0 there */
 unsigned
 mf_flags(const struct tgsi_token *tokens, uint16_t at[MF_FLAGS],
-         uint8_t *factors)
+         uint8_t *factors, uint8_t *limits)
 {
    struct tgsi_parse_context t;
    unsigned n = 0;
-   *factors = 0;
+   int loops = 0;
+   *factors = *limits = 0;
+   tgsi_parse_init(&t, tokens);
+   while (!tgsi_parse_end_of_tokens(&t)) {
+      tgsi_parse_token(&t);
+      if (t.FullToken.Token.Type != TGSI_TOKEN_TYPE_INSTRUCTION)
+         continue;
+      const struct tgsi_full_instruction *i = &t.FullToken.FullInstruction;
+      const int op = i->Instruction.Opcode;
+      loops += (op == TGSI_OPCODE_BGNLOOP) - (op == TGSI_OPCODE_ENDLOOP);
+      if (!loops || (op != TGSI_OPCODE_SGE && op != TGSI_OPCODE_SLT))
+         continue;
+      for (int q = 0; q < 2; q++) {
+         const struct tgsi_src_register *r = &i->Src[q].Register;
+         const int sw[4] = {r->SwizzleX, r->SwizzleY, r->SwizzleZ, r->SwizzleW};
+         const unsigned m = i->Dst[0].Register.WriteMask;
+         if (r->File != TGSI_FILE_CONSTANT || r->Indirect ||
+             (r->Dimension && i->Src[q].Dimension.Index) || r->Index >= 4096 ||
+             !util_is_power_of_two_nonzero(m))
+            continue;
+         const uint16_t v = r->Index * 4 + sw[ffs(m) - 1] + 1;
+         unsigned j = 0;
+         while (j < n && at[j] != v)
+            j++;
+         if (j == n && n < MF_FLAGS) {
+            *limits |= 1 << n;
+            at[n++] = v;
+         }
+      }
+   }
+   tgsi_parse_free(&t);
    tgsi_parse_init(&t, tokens);
    while (!tgsi_parse_end_of_tokens(&t)) {
       tgsi_parse_token(&t);
@@ -2649,6 +2824,8 @@ mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,
       }
       tgsi_parse_free(&t);
    }
+   if (!c.fail)
+      unroll(&c);
    if (!c.fail)
       split(&c);
    if (!c.fail) {

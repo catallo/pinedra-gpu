@@ -186,7 +186,7 @@ struct mf_fs {
    unsigned samplers, flags;
    bool face; /* reads gl_FrontFacing */
    uint16_t flag[MF_FLAGS];
-   uint8_t factors; /* as mf_flags() gives them */
+   uint8_t factors, limits; /* as mf_flags() gives them */
    struct mf_coord coord[8];
    struct mf_link in[8]; /* its varyings, in the order of mf_prog.all */
    unsigned nin;

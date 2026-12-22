@@ -589,6 +589,21 @@ static void s_branch_loop(void)
     glUniform1i(glGetUniformLocation(p, "b"), 1);
     quad(-.9, -.9, .9, .9, 0, 1, 1);
 }
+/* loops whose number of rounds is a uniform: written out for a few of its values, a loop for the others */
+static void s_loop_rounds(void)
+{
+    static const float N[] = {0, 1, 5, 2.5, 5, 32, 3, 7, 40, 1, 12, -2};
+    GLuint p = prog("uniform float n, most; void main() { float d = fract(v.x * 0.37 + v.y * 0.11), e = 0.0; for (float i "
+                    "= 0.0; i < n; i += 1.0) { d = fract(d + 0.37); if (i >= most) break; e += d * 0.1; } for (float j = "
+                    "0.0; j < 3.0; j += 1.0) { if (d > 0.5) e += 0.1 * j; else d += 0.2; } gl_FragColor = vec4(d, e, "
+                    "e * 0.3, 1.0); }");
+    for (int i = 0; i < 12; i++) {
+        const float x = -.95 + i % 4 * .48, y = -.95 + i / 4 * .64;
+        glUniform1f(glGetUniformLocation(p, "n"), N[i]);
+        glUniform1f(glGetUniformLocation(p, "most"), i & 1 ? 100 : 4);
+        quad(x, y, x + .44, y + .6, 0, 1, 1);
+    }
+}
 static void s_math(void)
 {
     prog("void main() { vec2 q = v.xy * 4.0 - 2.0; float r = length(q); gl_FragColor = vec4(0.5 + 0.5 * sin(r * 6.0), "
@@ -1238,6 +1253,7 @@ static const struct {
          S(fragcoord),
          S(discard),
          S(branch_loop),
+         S(loop_rounds),
          S(math),
          S(fbo),
          S(fbo_big),
