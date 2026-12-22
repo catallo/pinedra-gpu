@@ -34,8 +34,9 @@ def tex(samp, s, t):
     return [f(k) for k in range(4)]
 
 
-def check(P, R, n=12, ones=()):
-    """pixels compared, pixels wrong. ones: the inputs that are 1 in all pixels"""
+def check(P, R, n=12, ones=(), links={}):
+    """pixels compared, pixels wrong. ones: the inputs that are 1 in all pixels. links: mf_key.link of inputs, which their
+    components keep. The colour must keep P.claims, what mf_links() says of it"""
     cmpd = bad = 0
     for _ in range(n):
         cv = {}
@@ -46,6 +47,11 @@ def check(P, R, n=12, ones=()):
         inp = [
             [[1.0 if k in ones else R.uniform(0.01, 1) for _ in range(4)] for k in range(P.sh.inputs)] for _ in range(4)
         ]
+        for q in inp:
+            for k, l in links.items():
+                for x in range(4):
+                    c = l >> 3 * x & 7
+                    q[k][x] = q[k][x] if c == 0 else q[k][c - 1] if c < 4 else float(c - 4)
         ref = []
         for p in range(4):
             T = lambda s, a, b: [x / 255 for x in tex(s, *(max(-1, min(1, v / LIM)) * LIM for v in (a, b)))]
@@ -71,7 +77,8 @@ def check(P, R, n=12, ones=()):
         regs = [[[0] * 4 for _ in range(200)] for _ in range(4)]
         for p in range(4):
             for k, r in P.inputs.items():
-                regs[p][r] = [f24.enc(x) for x in inp[p][k]]
+                regs[p][r] = [f24.enc(inp[p][k][x]) for x in P.sel.get(r, range(4))]
+                regs[p][r] += [f24.enc(77.0)] * (4 - len(regs[p][r]))  # must not be read
         for r, samp in P.early:  # a texel in the place of its varying (ES2 §3.4)
             for p in range(4):
                 s, t = (conv.f24_to_s18(x) / 262144 for x in regs[p][r][:2])
@@ -81,6 +88,10 @@ def check(P, R, n=12, ones=()):
         )
         for p in range(4):
             (k, c), *near = ref[p]
+            for x in range(4):
+                l = P.claims >> 3 * x & 7
+                if l and not k and c[x] != (c[l - 1] if l < 4 else l - 4):
+                    return cmpd, bad + 1, "links"
             if any(
                 n[0] != k
                 or not k

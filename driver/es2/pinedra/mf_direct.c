@@ -1378,7 +1378,8 @@ mf_direct_renamed(const struct mf_batch *b, const uint16_t *t, uint16_t *o,
 #define E4L3 "vst4.32 {d1[1],d3[1],d5[1],d7[1]}, [%[d]]!\n\t"
 #define LANES(c0, c1)                                                          \
    static void lanes_##c0##c1(const struct mf_batch *b, const int *r,          \
-                              uint8_t *o, unsigned bytes, const uint8_t *used) \
+                              const uint8_t *const *x, uint8_t *o,             \
+                              unsigned bytes, const uint8_t *used)             \
    {                                                                           \
       const float *s = b->soa;                                                 \
       const float32x4_t zero = vdupq_n_f32(0);                                 \
@@ -1419,29 +1420,29 @@ mf_direct_renamed(const struct mf_batch *b, const uint16_t *t, uint16_t *o,
          p1 = vld1q_f32(s + 4);                                                \
          p2 = vld1q_f32(s + 8);                                                \
          p3 = vld1q_f32(s + 12);                                               \
-         /* only the components stored (mf_vs_written()): the others stay 0 \
+         /* only the components stored (mf_vs_written()): the others stay 0    \
           * in their registers */                                              \
          if (c0 && r[0] >= 0) {                                                \
             const float *f = s + 16 * (r[0] + 1);                              \
-            if (w0 & 1)                                                        \
-               a0 = vld1q_f32(f);                                              \
-            if (c0 > 1 && w0 & 2)                                              \
-               a1 = vld1q_f32(f + 4);                                          \
-            if (c0 > 2 && w0 & 4)                                              \
-               a2 = vld1q_f32(f + 8);                                          \
-            if (c0 > 3 && w0 & 8)                                              \
-               a3 = vld1q_f32(f + 12);                                         \
+            if (c0 > 0 && w0 >> x[0][0] & 1)                                   \
+               a0 = vld1q_f32(f + 4 * x[0][0]);                                \
+            if (c0 > 1 && w0 >> x[0][1] & 1)                                   \
+               a1 = vld1q_f32(f + 4 * x[0][1]);                                \
+            if (c0 > 2 && w0 >> x[0][2] & 1)                                   \
+               a2 = vld1q_f32(f + 4 * x[0][2]);                                \
+            if (c0 > 3 && w0 >> x[0][3] & 1)                                   \
+               a3 = vld1q_f32(f + 4 * x[0][3]);                                \
          }                                                                     \
          if (c1 && r[1] >= 0) {                                                \
             const float *f = s + 16 * (r[1] + 1);                              \
-            if (w1 & 1)                                                        \
-               e0 = vld1q_f32(f);                                              \
-            if (c1 > 1 && w1 & 2)                                              \
-               e1 = vld1q_f32(f + 4);                                          \
-            if (c1 > 2 && w1 & 4)                                              \
-               e2 = vld1q_f32(f + 8);                                          \
-            if (c1 > 3 && w1 & 8)                                              \
-               e3 = vld1q_f32(f + 12);                                         \
+            if (c1 > 0 && w1 >> x[1][0] & 1)                                   \
+               e0 = vld1q_f32(f + 4 * x[1][0]);                                \
+            if (c1 > 1 && w1 >> x[1][1] & 1)                                   \
+               e1 = vld1q_f32(f + 4 * x[1][1]);                                \
+            if (c1 > 2 && w1 >> x[1][2] & 1)                                   \
+               e2 = vld1q_f32(f + 4 * x[1][2]);                                \
+            if (c1 > 3 && w1 >> x[1][3] & 1)                                   \
+               e3 = vld1q_f32(f + 4 * x[1][3]);                                \
          }                                                                     \
          VERTEX(c0, c1, 0)                                                     \
          VERTEX(c0, c1, 1)                                                     \
@@ -1469,7 +1470,8 @@ LANES(4, 1) LANES(4, 2) LANES(4, 3) LANES(4, 4)
 #undef LANES
 #undef VERTEX
 static void (*const lanes_for[5][5])(const struct mf_batch *, const int *,
-                                     uint8_t *, unsigned, const uint8_t *) = {
+                                     const uint8_t *const *, uint8_t *,
+                                     unsigned, const uint8_t *) = {
    {lanes_00},
    {lanes_10, lanes_11, lanes_12, lanes_13, lanes_14},
    {lanes_20, lanes_21, lanes_22, lanes_23, lanes_24},
@@ -1491,7 +1493,9 @@ mf_direct_vertices(const struct mf_batch *b, const struct mf_prog *p,
       const int r[2] = {p->varyings > 0 ? src[p->from[0]] : -1,
                         p->varyings > 1 ? src[p->from[1]] : -1};
       lanes_for[p->varyings > 0 ? p->var[0].comps : 0]
-               [p->varyings > 1 ? p->var[1].comps : 0](b, r, o, bytes, used);
+               [p->varyings > 1 ? p->var[1].comps : 0](
+                  b, r, (const uint8_t *const[]){p->var[0].sel, p->var[1].sel}, o,
+                  bytes, used);
       return;
    }
 #endif
@@ -1517,8 +1521,9 @@ mf_direct_vertices(const struct mf_batch *b, const struct mf_prog *p,
             q[0] = q[1] = q[2] = q[3] = vdupq_n_f32(0);
          else {
             for (int j = 0; j < 4; j++)
-               q[j] = b->written[r] >> j & 1 ? vld1q_f32(f + 4 * j)
-                                              : vdupq_n_f32(0);
+               q[j] = b->written[r] >> p->var[k].sel[j] & 1
+                         ? vld1q_f32(f + 4 * p->var[k].sel[j])
+                         : vdupq_n_f32(0);
             turn(q);
          }
          for (int l = 0; l < 4; l++)

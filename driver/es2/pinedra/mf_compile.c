@@ -75,6 +75,7 @@ struct cc {
    int in_reg[PIPE_MAX_SHADER_INPUTS], out_reg[PIPE_MAX_SHADER_OUTPUTS];
    struct level lv[32];
    int nreal;     /* registers that have shadows: inputs, outputs, temporaries */
+   uint8_t pack[10][4]; /* an input's components in its register */
    bool noshadow; /* a loop inside a branch: each write is selected at once */
 };
 
@@ -289,6 +290,32 @@ reads(const Ins *i,
    return m;
 }
 
+/* An input, of which the instruction reads the components m: those that the
+ * vertex shader gives the same value come from one, constants from nowhere */
+static Src
+input(struct cc *c, int r, unsigned m)
+{
+   const unsigned link = r < 8 ? c->key->link[r] : 0;
+   Src s = reg(r), k = lit(0);
+   unsigned konst = 0;
+   for (int x = 0; x < 4; x++) {
+      const unsigned l = link >> 3 * x & 7;
+      if (l > 3) {
+         konst |= 1 << x;
+         k.c[x] = imm(l == 5);
+      } else if (l)
+         s.sw[x] = l - 1;
+   }
+   if (!(m & konst))
+      return s;
+   if (!(m & ~konst))
+      return k;
+   const int t = tmp(c);
+   mov(c, t, m & ~konst, s);
+   mov(c, t, m & konst, k);
+   return reg(t);
+}
+
 static int current(struct cc *c, int r, unsigned m);
 static Src
 operand(struct cc *c, const struct tgsi_full_src_register *r, unsigned m)
@@ -307,7 +334,7 @@ operand(struct cc *c, const struct tgsi_full_src_register *r, unsigned m)
       s = c->in_reg[i] < 0 ? lit(c->key->face) /* see mf_key */
           : c->in_reg[i] < 8 && c->key->ones >> c->in_reg[i] & 1
              ? lit(1)
-             : reg(c->in_reg[i]);
+             : input(c, c->in_reg[i], m);
       break;
    case TGSI_FILE_IMMEDIATE:
       s = lit(0);
@@ -1604,7 +1631,12 @@ assign(struct cc *c, int inputs, uint8_t *place, uint8_t (*comp)[4])
             if (busy[k][q] <= v[x].a && !(busy[k][q] == -1 && v[x].a == -1))
                fr |= 1 << q;
          uint8_t mp[4] = {0, 1, 2, 3};
-         if (v[x].pin ? (v[x].use & ~fr) != 0
+         if (v[x].reg < inputs)
+            memcpy(mp, c->pack[v[x].reg], 4);
+         unsigned at = 0;
+         for (int q = 0; q < 4; q++)
+            at |= (v[x].use >> q & 1) << mp[q];
+         if (v[x].pin ? (at & ~fr) != 0
                       : __builtin_popcount(fr) < __builtin_popcount(v[x].use)) {
             if (k == 255)
                BAD(c, "registers");
@@ -1788,6 +1820,8 @@ finish(struct cc *c, int inputs)
    K sc[12];
    int to[10], left = 0;
    const unsigned nv = p->varyings;
+   for (int k = 0; k < 10; k++)
+      memcpy(c->pack[k], XYZW, 4);
    memcpy(p->all, p->var, sizeof p->all);
    p->inputs = nv;
    p->varyings = 0;
@@ -1811,9 +1845,17 @@ finish(struct cc *c, int inputs)
       if (m) {
          const unsigned k = p->varyings++;
          p->var[k] = p->all[v];
-         p->var[k].comps = m & 8 ? 4 : m & 4 ? 3 : m & 2 ? 2 : 1;
+         p->var[k].comps = 0;
+         for (int q = 0; q < 4; q++)
+            if (m >> q & 1) {
+               c->pack[to[v]][q] = p->var[k].comps;
+               p->var[k].sel[p->var[k].comps++] = q;
+            }
          for (int e = 0; e < c->early; e++)
             if (c->fetch[e].reg == v) {
+               /* its coordinates, and in the program the texel */
+               memcpy(p->var[k].sel, XYZW, 4);
+               memcpy(c->pack[to[v]], XYZW, 4);
                p->var[k].comps = c->fetch[e].comps;
                p->early |= (64 | c->fetch[e].samp << 3 | k) << 8 * e;
             }
@@ -1948,6 +1990,9 @@ finish(struct cc *c, int inputs)
       }
       p->narrow = narrow(p->code[0]);
    }
+   p->cost = 2 * MAX2(inputs, 1);
+   for (int n = 0; n < c->n && !c->fail; n++)
+      p->cost += c->key->narrow && narrow(p->code[n]) ? 1 : 2;
    p->slots = ns;
    p->slot = calloc(ns + 1, sizeof *p->slot);
    if (ns > 127)
@@ -2039,6 +2084,218 @@ mf_flags(const struct tgsi_token *tokens, uint16_t at[MF_FLAGS],
    }
    tgsi_parse_free(&t);
    return n;
+}
+
+/* ---- equal components of a vertex shader's outputs ----
+   Every value gets a number, the same for the same operation on the same
+   values. A node is an operation and up to 8 numbers. */
+enum { VALUES = 2048, V_ZERO = 0, V_ONE = 1 };
+struct value {
+   uint16_t op, n; /* op 0: the constant with the bits at[0]. 1: nothing known */
+   uint32_t at[8];
+};
+struct values {
+   struct value v[VALUES];
+   unsigned n;
+};
+static int
+numbered(struct values *t, unsigned op, unsigned n, const uint32_t *at)
+{
+   struct value v = {.op = op, .n = n};
+   memcpy(v.at, at, 4 * n);
+   if (op != 1)
+      for (unsigned k = 0; k < t->n; k++)
+         if (!memcmp(&t->v[k], &v, sizeof v))
+            return k;
+   if (t->n == VALUES)
+      return -1;
+   t->v[t->n] = v;
+   return t->n++;
+}
+static int
+constant(struct values *t, float f)
+{
+   const uint32_t b = imm(f);
+   return numbered(t, 0, 1, &b);
+}
+enum { V_NEG = 1000, V_ABS, V_SAT, V_READ };
+
+unsigned
+mf_links(const struct tgsi_token *tokens, struct mf_link *out, unsigned room)
+{
+   struct tgsi_shader_info info;
+   struct tgsi_parse_context p;
+   tgsi_scan_shader(tokens, &info);
+   const unsigned nt = info.file_max[TGSI_FILE_TEMPORARY] + 1,
+                  no = MIN2(info.num_outputs, room);
+   struct values *t = calloc(1, sizeof *t);
+   int(*temp)[4] = malloc((nt + 1) * sizeof *temp),
+       (*imms)[4] = malloc((info.immediate_count + 1) * sizeof *imms),
+       to[PIPE_MAX_SHADER_OUTPUTS][4];
+   unsigned ni = 0;
+   bool ok = t && temp && imms;
+   if (ok) {
+      constant(t, 0);
+      constant(t, 1);
+      for (unsigned k = 0; k < nt; k++)
+         for (unsigned x = 0; x < 4; x++)
+            temp[k][x] = numbered(t, 1, 0, NULL);
+      memset(to, -1, sizeof to);
+   }
+   tgsi_parse_init(&p, tokens);
+   while (ok && !tgsi_parse_end_of_tokens(&p)) {
+      tgsi_parse_token(&p);
+      if (p.FullToken.Token.Type == TGSI_TOKEN_TYPE_IMMEDIATE) {
+         const struct tgsi_full_immediate *m = &p.FullToken.FullImmediate;
+         for (unsigned k = 0; k < 4; k++)
+            imms[ni][k] = k < m->Immediate.NrTokens - 1u
+                             ? constant(t, m->u[k].Float)
+                             : V_ZERO;
+         ni++;
+         continue;
+      }
+      if (p.FullToken.Token.Type != TGSI_TOKEN_TYPE_INSTRUCTION)
+         continue;
+      const struct tgsi_full_instruction *i = &p.FullToken.FullInstruction;
+      const unsigned op = i->Instruction.Opcode, ns = i->Instruction.NumSrcRegs;
+      int s[3][4], r[4];
+      unsigned dots = 0; /* the components a sum of products takes */
+      bool each = false; /* a component of the result from those of the operands */
+      if (op == TGSI_OPCODE_END)
+         break;
+      switch (op) {
+      case TGSI_OPCODE_MOV:
+      case TGSI_OPCODE_ADD:
+      case TGSI_OPCODE_MUL:
+      case TGSI_OPCODE_MAD:
+      case TGSI_OPCODE_MIN:
+      case TGSI_OPCODE_MAX:
+      case TGSI_OPCODE_SLT:
+      case TGSI_OPCODE_SGE:
+      case TGSI_OPCODE_SEQ:
+      case TGSI_OPCODE_SNE:
+      case TGSI_OPCODE_CMP:
+      case TGSI_OPCODE_LRP:
+      case TGSI_OPCODE_FLR:
+      case TGSI_OPCODE_FRC:
+      case TGSI_OPCODE_CEIL:
+      case TGSI_OPCODE_SSG:
+         each = true;
+         break;
+      case TGSI_OPCODE_DP2:
+         dots = 2;
+         break;
+      case TGSI_OPCODE_DP3:
+         dots = 3;
+         break;
+      case TGSI_OPCODE_DP4:
+         dots = 4;
+         break;
+      case TGSI_OPCODE_RCP:
+      case TGSI_OPCODE_RSQ:
+      case TGSI_OPCODE_SQRT:
+      case TGSI_OPCODE_EX2:
+      case TGSI_OPCODE_LG2:
+      case TGSI_OPCODE_POW:
+      case TGSI_OPCODE_SIN:
+      case TGSI_OPCODE_COS:
+         dots = 1;
+         break;
+      default: /* branches, addresses and the like */
+         ok = i->Instruction.NumDstRegs == 1 && op != TGSI_OPCODE_ARL;
+      }
+      if (!ok || ns > 3 || i->Instruction.NumDstRegs != 1 ||
+          i->Dst[0].Register.Indirect) {
+         ok = false;
+         break;
+      }
+      for (unsigned k = 0; k < ns; k++) {
+         const struct tgsi_full_src_register *a = &i->Src[k];
+         const unsigned f = a->Register.File, at = a->Register.Index;
+         for (unsigned x = 0; x < 4; x++) {
+            const unsigned c = tgsi_util_get_full_src_register_swizzle(a, x);
+            int v;
+            if (a->Register.Indirect)
+               v = numbered(t, 1, 0, NULL);
+            else if (f == TGSI_FILE_TEMPORARY)
+               v = temp[at][c];
+            else if (f == TGSI_FILE_IMMEDIATE)
+               v = imms[at][c];
+            else
+               v = numbered(t, V_READ, 4,
+                            (uint32_t[]){f, a->Register.Dimension
+                                               ? a->Dimension.Index
+                                               : 0, at, c});
+            if (v >= 0 && a->Register.Absolute && v != V_ZERO && v != V_ONE)
+               v = numbered(t, V_ABS, 1, (uint32_t[]){v});
+            if (v >= 0 && a->Register.Negate && v != V_ZERO)
+               v = numbered(t, V_NEG, 1, (uint32_t[]){v});
+            ok &= v >= 0;
+            s[k][x] = v;
+         }
+      }
+      for (unsigned x = 0; x < 4 && ok; x++) {
+         uint32_t a[8];
+         unsigned n = 0;
+         if (each)
+            for (unsigned k = 0; k < ns; k++)
+               a[n++] = s[k][x];
+         else
+            for (unsigned k = 0; k < ns; k++)
+               for (unsigned y = 0; y < dots; y++)
+                  a[n++] = s[k][y];
+         r[x] = -1;
+         if (op == TGSI_OPCODE_MOV)
+            r[x] = a[0];
+         if (op == TGSI_OPCODE_MUL || op == TGSI_OPCODE_MAD) {
+            /* products with 0 and 1 */
+            const int m = a[0] == V_ZERO || a[1] == V_ZERO ? V_ZERO
+                          : a[0] == V_ONE                  ? (int)a[1]
+                          : a[1] == V_ONE                  ? (int)a[0]
+                                                           : -1;
+            if (op == TGSI_OPCODE_MUL)
+               r[x] = m;
+            else if (m == V_ZERO)
+               r[x] = a[2];
+            else if (a[2] == V_ZERO)
+               r[x] = m >= 0 ? m : numbered(t, TGSI_OPCODE_MUL, 2, a);
+         }
+         if (op == TGSI_OPCODE_ADD && (a[0] == V_ZERO || a[1] == V_ZERO))
+            r[x] = a[a[0] == V_ZERO];
+         if (r[x] < 0)
+            r[x] = numbered(t, each || dots ? op : 1, each || dots ? n : 0, a);
+         if (r[x] >= 0 && i->Instruction.Saturate && r[x] != V_ZERO &&
+             r[x] != V_ONE)
+            r[x] = numbered(t, V_SAT, 1, (uint32_t[]){r[x]});
+         ok &= r[x] >= 0;
+      }
+      const unsigned f = i->Dst[0].Register.File, at = i->Dst[0].Register.Index;
+      for (unsigned x = 0; x < 4 && ok; x++)
+         if (i->Dst[0].Register.WriteMask >> x & 1) {
+            if (f == TGSI_FILE_TEMPORARY)
+               temp[at][x] = r[x];
+            else if (f == TGSI_FILE_OUTPUT)
+               to[at][x] = r[x];
+            else
+               ok = false;
+         }
+   }
+   tgsi_parse_free(&p);
+   for (unsigned o = 0; o < no && ok; o++) {
+      out[o] = (struct mf_link){info.output_semantic_name[o],
+                                info.output_semantic_index[o], 0};
+      for (unsigned x = 0; x < 4; x++) {
+         unsigned l = to[o][x] == V_ZERO ? 4 : to[o][x] == V_ONE ? 5 : 0;
+         for (unsigned y = 0; y < x && !l; y++)
+            if (to[o][x] >= 0 && to[o][x] == to[o][y])
+               l = y + 1;
+         out[o].link |= l << 3 * x;
+      }
+   }
+   free(t);
+   free(temp);
+   free(imms);
+   return ok ? no : 0;
 }
 
 void
@@ -2183,7 +2440,8 @@ mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,
                                 m & 8   ? 4
                                 : m & 4 ? 3
                                 : m & 2 ? 2
-                                        : 1};
+                                        : 1,
+                                {0, 1, 2, 3}};
       }
    for (unsigned k = 0; k < info.num_outputs;
         k++) { /* colours past the first have nowhere to go */

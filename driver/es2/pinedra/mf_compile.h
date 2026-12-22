@@ -24,7 +24,11 @@ struct tgsi_token;
  * divide by. */
 /* ones: bit per varying, in the order of mf_prog.all: every component the
  * shader has of it is 1 all over the draw, as the colour of a plain sprite is. */
+/* link: what the vertex shader makes of each varying, in the order of
+ * mf_prog.all, three bits a component: 0 a value of its own; 1 to 3 the same as
+ * component 0 to 2; 4 always 0, 5 always 1 (mf_links()) */
 struct mf_key {
+   uint16_t link[8];
    uint8_t swz[8][4], wrap[8], depth[8], q1, ones;
    int8_t face; /* gl_FrontFacing for the whole draw: culling leaves one side */
    bool dot, early, narrow; /* what the core has: a dot product; texels fetched
@@ -42,8 +46,8 @@ struct mf_scalar {
    float value;
 }; /* a literal, or a component of CONST[0][index] */
 struct mf_varying {
-   uint8_t name, index, comps;
-}; /* TGSI semantic */
+   uint8_t name, index, comps, sel[4];
+}; /* TGSI semantic. comps are sent, of the shader's output those in sel */
 struct mf_prog {
    uint32_t (*code)[4];
    struct mf_scalar (*slot)[4]; /* free() both */
@@ -55,6 +59,7 @@ struct mf_prog {
    bool kill, coord, face; /* var: those that are read */
    bool narrow; /* the first instruction takes one clock a quad */
    bool copies; /* the colour is what sampler 0 gives, unchanged */
+   unsigned cost; /* the core's clocks a quad, loops as if passed once */
    unsigned inputs;
    struct mf_varying
       all[8]; /* the shader's, the same for every key; var[k] is all[from[k]] */
@@ -62,6 +67,14 @@ struct mf_prog {
 };
 bool mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,
                 struct mf_prog *p);
+/* A vertex shader's outputs: link as in mf_key, of up to n of them. Gives their
+ * number, 0 if it has branches */
+struct mf_link {
+   uint8_t name, index;
+   uint16_t link;
+};
+unsigned mf_links(const struct tgsi_token *tokens, struct mf_link *out,
+                  unsigned n);
 /* The uniform scalars of a shader that may be flags, as in mf_key. factors: bit
  * per flag, a whole product is multiplied by it: only 0 is worth a program */
 unsigned mf_flags(const struct tgsi_token *tokens, uint16_t at[MF_FLAGS],

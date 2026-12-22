@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 /* Reads TGSI programs between lines "FRAG" and "END" from stdin; a line "KEY
  * abcd n" sets the swizzle of sampler n, "DOT 1" lets it use the core's dot
- * product, "EARLY 1" fetch texels before the program, "NARROW 1" use a core of level 8, and "ONES n" says which varyings are 1 (mf_key.ones). Prints each
+ * product, "EARLY 1" fetch texels before the program, "NARROW 1" use a core of level 8,
+ * "LINK a b c d e f g h" (hexadecimal) says which components of the varyings are equal (mf_key.link), and "ONES n" says which varyings are 1 (mf_key.ones). Prints each
  * compiled program for test_compiler.py. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,6 +33,12 @@ int main(void)
         }
         if (!strncmp(line, "EARLY", 5)) {
             key.early = line[6] == '1';
+            continue;
+        }
+        if (!strncmp(line, "LINK", 4)) {
+            char *e = line + 4;
+            for (int k = 0; k < 8; k++)
+                key.link[k] = strtoul(e, &e, 16);
             continue;
         }
         if (!strncmp(line, "NARROW", 6)) {
@@ -75,7 +82,11 @@ int main(void)
             }
         printf(" from");
         for (unsigned k = 0; k < p.varyings; k++)
-            printf(" %u", p.from[k]);
+        {
+            printf(" %u:", p.from[k]);
+            for (unsigned x = 0; x < p.var[k].comps; x++)
+                printf("%u", p.var[k].sel[x]);
+        }
         if (p.coord)
             printf(" %u", p.inputs);
         if (p.face)
@@ -85,6 +96,9 @@ int main(void)
                 printf(" E%u", p.early >> 8 * k & 63);
         if (p.narrow)
             printf(" N");
+        struct mf_link l;
+        if (mf_links(tok, &l, 1))
+            printf(" L%x", l.link);
         printf("\n");
         mf_prog_free(&p);
     }

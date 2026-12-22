@@ -667,6 +667,14 @@ variant(struct mf_context *c)
                     (s->wrap_s == PIPE_TEX_WRAP_MIRROR_REPEAT) << 2 |
                     (s->wrap_t == PIPE_TEX_WRAP_MIRROR_REPEAT) << 3;
    }
+   /* points get coordinates in a varying's place, lines go through line() */
+   if (c->screen->link && u_reduced_prim(c->mode) != PIPE_PRIM_POINTS)
+      for (unsigned i = 0; i < c->fs->nin; i++)
+         for (unsigned k = 0; k < c->vs->links; k++)
+            if (c->fs->in[i].name == TGSI_SEMANTIC_GENERIC &&
+                c->vs->link[k].name == TGSI_SEMANTIC_GENERIC &&
+                c->vs->link[k].index == c->fs->in[i].index)
+               key.link[i] = c->vs->link[k].link;
    for (unsigned i = 0; i < c->fs->flags; i++) {
       const unsigned at = c->fs->flag[i] - 1;
       const float f = at < c->cb[1].size / 4 ? c->cb[1].data[at] : 0;
@@ -706,6 +714,30 @@ keyed(struct mf_context *c, const struct mf_key *key)
    c->fs->variants = v;
    const uint64_t t = os_time_get_nano();
    v->ok = mf_compile(c->fs->tokens, key, &v->p);
+   /* a component that is always 0 or 1 can cost the program more than the
+      varying: the cheaper of both ways */
+   struct mf_key sent = *key;
+   for (unsigned i = 0; i < 8; i++)
+      for (unsigned x = 0, zero = 0, one = 0; x < 4; x++) {
+         const unsigned l = key->link[i] >> 3 * x & 7;
+         unsigned *const first = l == 4 ? &zero : &one;
+         if (l < 4)
+            continue;
+         sent.link[i] ^= (l ^ *first) << 3 * x;
+         if (!*first)
+            *first = x + 1;
+      }
+   if (memcmp(&sent, key, sizeof sent)) {
+      struct mf_prog q;
+      const bool ok = mf_compile(c->fs->tokens, &sent, &q);
+      if (ok && (!v->ok || q.cost < v->p.cost)) {
+         if (v->ok)
+            mf_prog_free(&v->p);
+         v->p = q;
+         v->ok = true;
+      } else if (ok)
+         mf_prog_free(&q);
+   }
    if (c->screen->stats)
       fprintf(stderr,
               "pinedra shader: %.1f ms, %u instructions, after picture %llu\n",
@@ -1199,13 +1231,14 @@ vertex(uint8_t *o, const float *f, const struct mf_prog *p)
    for (unsigned k = 0; k < p->varyings; k++) {
       const unsigned n = p->var[k].comps;
       const float *s = f + 4 + 4 * p->from[k];
-      q[0] = s[0];
+      const uint8_t *x = p->var[k].sel;
+      q[0] = s[x[0]];
       if (n > 1)
-         q[1] = s[1];
+         q[1] = s[x[1]];
       if (n > 2)
-         q[2] = s[2];
+         q[2] = s[x[2]];
       if (n > 3)
-         q[3] = s[3];
+         q[3] = s[x[3]];
       q += n;
    }
 #if defined(__ARM_NEON) && defined(__arm__)
@@ -2043,6 +2076,11 @@ create_fs(struct pipe_context *p, const struct pipe_shader_state *t)
    f->face = i.uses_frontface;
    f->flags = mf_flags(f->tokens, f->flag, &f->factors);
    mf_coords(f->tokens, f->coord);
+   for (unsigned k = 0; k < i.num_inputs && f->nin < 8; k++)
+      if (i.input_semantic_name[k] != TGSI_SEMANTIC_POSITION &&
+          i.input_semantic_name[k] != TGSI_SEMANTIC_FACE)
+         f->in[f->nin++] = (struct mf_link){i.input_semantic_name[k],
+                                            i.input_semantic_index[k], 0};
    f->draw = draw_create_fragment_shader(mf_context(p)->draw, &s);
    return f;
 }
@@ -2084,6 +2122,7 @@ create_vs(struct pipe_context *p, const struct pipe_shader_state *t)
    s.stream_output = t->stream_output;
    v->draw = draw_create_vertex_shader(mf_context(p)->draw, &s);
    mf_vs_hook(v, mf_context(p)->screen->debug);
+   v->links = mf_links(v->tokens, v->link, PIPE_MAX_SHADER_OUTPUTS);
    return v;
 }
 static void

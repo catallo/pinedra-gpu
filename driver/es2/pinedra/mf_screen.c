@@ -924,6 +924,8 @@ mf_create_screen(struct sw_winsys *w)
             (!s->hw || i.level >= 3); /* use the core's dot product */
    s->early = debug_get_bool_option("PND_ES2_EARLY", true) &&
               (!s->hw || i.level >= 7); /* texels before the program */
+   s->link = debug_get_bool_option(
+      "PND_ES2_LINK", true); /* varyings without the components that are equal */
    s->narrow = debug_get_bool_option("PND_ES2_NARROW", true) &&
                (!s->hw || i.level >= 8); /* one clock a quad for an instruction
                                             that writes one component or two */

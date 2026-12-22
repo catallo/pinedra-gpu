@@ -82,7 +82,7 @@ struct mf_screen {
    mtx_t lock;
    struct pnd_es2 *gpu;
    struct mf_hw *hw;
-   bool debug, stats, sync, overflow, dot, early, narrow, astc, minmax;
+   bool debug, stats, sync, overflow, dot, early, narrow, link, astc, minmax;
    int parts, trace, less, direct, plain, dump, scaler, dedup;
    int ahead;      /* PND_ES2_AHEAD: pictures the program may be ahead of the GPU by
                       without vertical sync, 1 or 2: screen() */
@@ -188,12 +188,16 @@ struct mf_fs {
    uint16_t flag[MF_FLAGS];
    uint8_t factors; /* as mf_flags() gives them */
    struct mf_coord coord[8];
+   struct mf_link in[8]; /* its varyings, in the order of mf_prog.all */
+   unsigned nin;
 };
 struct mf_vs_code; /* a vertex shader as ARM code, mf_vs.c */
 struct mf_vs {
    struct tgsi_token *tokens;
    struct draw_vertex_shader *draw;
    struct mf_vs_code *code, *lean;
+   struct mf_link link[PIPE_MAX_SHADER_OUTPUTS];
+   unsigned links;
 }; /* lean: gives the position only. NULL if that saves little */
 bool mf_vs_ready(struct mf_vs *, unsigned const_bytes);
 float *mf_vs_places(struct mf_vs *, bool lean); /* where the inputs go */

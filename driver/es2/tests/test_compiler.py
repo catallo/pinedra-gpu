@@ -3,13 +3,14 @@
 """The ES2 driver's shader compiler (mf_compile.c, through mf_compile_test) against the model: each compiled fragment
 program runs on the ES2 profile's Python model and its TGSI on a floating-point interpreter, and the two must agree.
 
-    test_compiler.py RUN [FILE...] [--random=N] [--folds=N] [--dot] [--ones] [--early] [--narrow]
+    test_compiler.py RUN [FILE...] [--random=N] [--folds=N] [--dot] [--ones] [--early] [--narrow] [--link]
 
 RUN starts mf_compile_test, for example build/host/mf_compile_test. FILE holds TGSI dumps, each from a line "FRAG" to
 "END"; --random=N adds N generated programs, --folds=N others with a * (1 - b), a colour in two parts and pixels
 discarded by comparisons. --dot lets the compiler use the dot product (a core of level 3). --early lets it have texels
 fetched before the program (level 7). --narrow is for a core of level 8: the fraction, and the marks of instructions
-that take one clock a quad, which must be the model's (core.mark). --ones makes some of each
+that take one clock a quad, which must be the model's (core.mark). --link gives varyings equal and constant components
+(mf_key.link). What mf_links() says of each program's colour must hold. --ones makes some of each
 program's varyings 1 and tells the compiler (mf_key.ones). Ends with status 1 when a program computes a wrong pixel."""
 
 import collections, os, random, re, shlex, subprocess, sys
@@ -57,7 +58,7 @@ def main():
     T = {}
     tot = collections.Counter()
     for a in sys.argv[2:]:
-        if a in ("--dot", "--ones", "--early", "--narrow"):
+        if a in ("--dot", "--ones", "--early", "--narrow", "--link"):
             continue
         if a.startswith("--random="):
             T.update({f"random {k}": K.rand_shader(R) for k in range(int(a[9:]))})
@@ -68,19 +69,26 @@ def main():
     if "--early" in sys.argv:
         T = {n: own_inputs(t, R) if "random" in n and "DCL IN" in t else t for n, t in T.items()}
     ones = [random.Random(k).randrange(1, 8) if "--ones" in sys.argv else 0 for k in range(len(T))]
+    links = [{}] * len(T)
+    if "--link" in sys.argv:
+        L = [random.Random(k) for k in range(len(T))]
+        links = [{k: r.choice([0o1110, 0o5110, 0o5000, 0o5144, 0o4000, 0o3010, 0o0100, 0o5555, 0]) for k in range(8)} for r in L]
     # immediates are declared in front of CONST etc. in the generated text: order does not matter to Mesa
     o = subprocess.run(
         run,
         input="DOT 1\n" * ("--dot" in sys.argv)
         + "EARLY 1\n" * ("--early" in sys.argv)
         + "NARROW 1\n" * ("--narrow" in sys.argv)
-        + "".join(f"ONES {o}\nFRAG\n{declare(t).rstrip()}\n" for o, t in zip(ones, T.values())),
+        + "".join(
+            f"ONES {o}\nLINK {' '.join('%x' % l.get(k, 0) for k in range(8))}\nFRAG\n{declare(t).rstrip()}\n"
+            for o, l, t in zip(ones, links, T.values())
+        ),
         capture_output=True,
         text=True,
     )
     L = o.stdout.splitlines()
     assert len(L) == len(T), (len(L), len(T), o.stderr[-500:])
-    for (name, t), l, one in zip(T.items(), L, ones):
+    for (name, t), l, one, link in zip(T.items(), L, ones, links):
         f = l.split()
         if f[0] != "ok":
             tot[l[:46]] += 1
@@ -96,7 +104,12 @@ def main():
         }
         at = f.index("from")
         order = sorted(range(p.sh.inputs), key=lambda k: (cls[k], k))
-        p.inputs = {order[-1] if x == "F" else order[int(x)]: r for r, x in enumerate(f[at + 1 :]) if x[0] not in "EN"}
+        v = [x for x in f[at + 1 :] if x[0] not in "ENL"]
+        p.inputs = {order[-1] if x == "F" else order[int(x.split(":")[0])]: r for r, x in enumerate(v)}
+        p.sel = {r: [int(c) for c in x.split(":")[1]] for r, x in enumerate(v) if ":" in x}
+        p.claims = int(([x[1:] for x in f[at + 1 :] if x[0] == "L"] + ["0"])[0], 16)
+        tot["components sent"] += sum(map(len, p.sel.values()))
+        tot["colours with equal components"] += p.claims != 0
         p.early = [(int(x[1:]) & 7, int(x[1:]) >> 3) for x in f[at + 1 :] if x[0] == "E"]
         tot["texels before the program"] += len(p.early)
         tot["inputs left out"] += p.sh.inputs - len(p.inputs)
@@ -106,7 +119,8 @@ def main():
             for k in range(ns)
         ]
         assert len(s) == 4 * ns
-        a, bad, why = K.check(p, R, ones={k for x, k in enumerate(order) if one >> x & 1 and not cls.get(k)})
+        by = {k: link.get(x, 0) for x, k in enumerate(order) if not cls.get(k)}
+        a, bad, why = K.check(p, R, links=by, ones={k for x, k in enumerate(order) if one >> x & 1 and not cls.get(k)})
         tot["compiled"] += 1
         tot["pixels compared"] += a
         tot["pixels wrong"] += bad
@@ -119,7 +133,7 @@ def main():
         tot["past 8 registers"] += p.regs > 8  # half as many quads of it in the core
         if bad:
             tot["wrong"] += 1
-            print(f"{name[:70]:70s} wrong {bad}/{a}")
+            print(f"{name[:70]:70s} wrong {bad}/{a} {why}")
     print(dict(tot))
     sys.exit(tot["wrong"] > 0)
 
