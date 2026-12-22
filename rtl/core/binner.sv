@@ -345,7 +345,7 @@ module binner #(
             if (rw == RW'({lines, 3'd0}) - RW'(1)) st <= B_RECDRAIN;
             // with COMPS the padding is not written, and the tiles begin at once: the first entry goes into the FIFO five
             // clocks later at the earliest, behind the record's last word
-            range();
+            if (VC) range();
             if (VC && !is_clear && rw == nwords - RW'(1)) begin
                 rec_release <= e_ready;
                 st <= e_ready ? B_TILE : B_RECDRAIN;
@@ -478,8 +478,9 @@ module binner #(
         endcase
         if (ovf_clear) overflow <= 1'b0;
         if (rst) begin
-            st <= B_INIT; fe_i <= '0; rw <= '0; cp <= CHUNK_START; fresh <= 1'b1; room <= 22'd0;
+            st <= B_INIT; fe_i <= '0; cp <= CHUNK_START; fresh <= 1'b1; room <= 22'd0;
             overflow <= 1'b0; rv <= 4'd0; fe_rv <= 3'd0;
+            if (VC) rw <= '0;
             st_records <= 32'd0; st_refs <= 32'd0; st_skips <= 32'd0;
         end
         // record words arriving from setup_unit (three clocks after the address)

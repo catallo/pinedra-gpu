@@ -76,8 +76,7 @@
 // never rejected this way.
 
 module quad_coverage #(
-    parameter int NROW0 = 1,                // copies of out_row0 (the stepper's planes take one each)
-    parameter int NB = 2, ZB = $clog2(NB)   // tile buffers, bits of their number
+    parameter int NROW0 = 1                 // copies of out_row0 (the stepper's planes take one each)
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -106,11 +105,11 @@ module quad_coverage #(
     // ---- early depth rejection: per record (with load), the tile buffers, the depth copy ----
     input  logic        z_en,            // the record's quads may be rejected by depth
     input  logic        z_lt,            // the test is LESS (else LEQUAL)
-    input  logic [ZB-1:0] z_buf,           // the record's tile buffer
+    input  logic        z_buf,           // the record's tile buffer
     input  logic [23:0] z_bnd,           // the record's depth bound, SATU_24((z_p0 + z_kbox) >> 8) (the renderer's)
-    input  logic [9:0]  g_cur [NB],       // each buffer's generation ...
-    input  logic [23:0] g_z [NB],         // ... and start depth
-    output logic [ZB+7:0] zc_addr,         // copy address (taken at the clock edge)
+    input  logic [9:0]  g_cur [2],       // each buffer's generation ...
+    input  logic [23:0] g_z [2],         // ... and start depth
+    output logic [8:0]  zc_addr,         // copy address (taken at the clock edge)
     input  logic [9:0]  zc_gen [4],      // the four pixels' entries, the clock after
     input  logic [23:0] zc_z [4],
     output logic        out_zrej         // the quad's mask is 0 by the depth test (with out_valid)
@@ -128,7 +127,7 @@ module quad_coverage #(
     logic        n_ms;
     logic [11:0] n_qx0, n_qy0, n_qx1, n_qy1, n_bx0, n_by0, n_bx1, n_by1;
     logic [11:0] n_bx0m, n_by0m, n_bx1m, n_by1m;   // bounds for the odd pixel: x + 1 in [x0, x1) <=> x in [x0 - 1, x1 - 1)
-    logic        n_zen, n_zlt; logic [ZB-1:0] n_zbuf;
+    logic        n_zen, n_zlt, n_zbuf;
     logic [23:0] n_zb;                         // the record's depth bound (the renderer sums and saturates it)
 
     // three times each slope (the second sample's offset is 6 dx + 6 dy)
@@ -235,7 +234,7 @@ module quad_coverage #(
     logic        col0;                       // cur_qx is first_qx (the row's first column)
     logic        phase;                      // 0: pixels 0, 1; 1: pixels 2, 3
     logic        gen_last;
-    logic        zen, zlt; logic [ZB-1:0] zbuf;             // the record's depth test and bound
+    logic        zen, zlt, zbuf;             // the record's depth test and bound
     logic [23:0] zb;
     logic        zr;                         // the quad in the generator fails the depth test
 

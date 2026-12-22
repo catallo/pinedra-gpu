@@ -114,7 +114,7 @@ module setup_int #(
         w1_v <= wp_v; w1_h <= wp_h; w1_idx <= wp_idx; w1_raw <= wp_raw; w1_rawv <= wp_val; w1_eoff <= wp_eoff;
         w1_s <= sv[25]; w1_mag <= mag; w1_zero <= (mag == 25'd0); w1_lz <= clz25(mag);
         // stage 2
-        in_we <= w1_v; in_waddr <= {w1_h, w1_idx};
+        in_we <= w1_v; in_waddr <= {VC ? w1_h : wh, w1_idx};
         sh = w1_mag << w1_lz;                  // bit 24 is the leading one
         if (w1_raw)       in_wdata <= w1_rawv;
         else if (w1_zero) in_wdata <= 32'd0;
@@ -437,7 +437,7 @@ module setup_int #(
             if (VC) side <= front;
             a2 <= gl_ccw ? -d : d;
             if (!h_v) st <= C_EDGE;         // the divider and its result belong to the triangle before
-            hcnt <= 4'd0;
+            if (VC) hcnt <= 4'd0;
             ecnt <= 4'd0;
             wcnt <= 4'd0;
         end
@@ -546,7 +546,7 @@ module setup_int #(
             header();
             if (hcnt == 4'd7) st <= C_GO;
         end
-        C_GO: if (!fp_busy && inv_written && !wp_v && !w1_v && !in_we) begin
+        C_GO: if (!fp_busy && !wp_v && !w1_v && !in_we) begin
             go <= 1'b1;
             go_half <= wh;
             go_variant <= {(pof != 32'd0) || (pou != 32'd0), flags[1], flags[0]};
