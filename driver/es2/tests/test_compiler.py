@@ -3,7 +3,7 @@
 """The ES2 driver's shader compiler (mf_compile.c, through mf_compile_test) against the model: each compiled fragment
 program runs on the ES2 profile's Python model and its TGSI on a floating-point interpreter, and the two must agree.
 
-    test_compiler.py RUN [FILE...] [--random=N] [--folds=N] [--dot] [--ones] [--early] [--narrow] [--link]
+    test_compiler.py RUN [FILE...] [--random=N] [--folds=N] [--dot] [--ones] [--early] [--narrow] [--pack] [--link]
 
 RUN starts mf_compile_test, for example build/host/mf_compile_test. FILE holds TGSI dumps, each from a line "FRAG" to
 "END"; --random=N adds N generated programs, --folds=N others with a * (1 - b), a colour in two parts and pixels
@@ -58,7 +58,7 @@ def main():
     T = {}
     tot = collections.Counter()
     for a in sys.argv[2:]:
-        if a in ("--dot", "--ones", "--early", "--narrow", "--link"):
+        if a in ("--dot", "--ones", "--early", "--narrow", "--pack", "--link"):
             continue
         if a.startswith("--random="):
             T.update({f"random {k}": K.rand_shader(R) for k in range(int(a[9:]))})
@@ -79,6 +79,7 @@ def main():
         input="DOT 1\n" * ("--dot" in sys.argv)
         + "EARLY 1\n" * ("--early" in sys.argv)
         + "NARROW 1\n" * ("--narrow" in sys.argv)
+        + "PACK 1\n" * ("--pack" in sys.argv)
         + "".join(
             f"ONES {o}\nLINK {' '.join('%x' % l.get(k, 0) for k in range(8))}\nFRAG\n{declare(t).rstrip()}\n"
             for o, l, t in zip(ones, links, T.values())
@@ -105,14 +106,22 @@ def main():
         at = f.index("from")
         order = sorted(range(p.sh.inputs), key=lambda k: (cls[k], k))
         v = [x for x in f[at + 1 :] if x[0] not in "ENL"]
-        p.inputs = {order[-1] if x == "F" else order[int(x.split(":")[0])]: r for r, x in enumerate(v)}
-        p.sel = {r: [int(c) for c in x.split(":")[1]] for r, x in enumerate(v) if ":" in x}
+        # each register's components: (input, component)
+        p.inputs = {
+            r: [(order[int(x[k])], int(x[k + 1])) for k in range(1, len(x), 2)]
+            if x[0] == ":"
+            else [(order[-1] if x == "F" else order[int(x)], c) for c in range(4)]
+            for r, x in enumerate(v)
+        }
         p.claims = int(([x[1:] for x in f[at + 1 :] if x[0] == "L"] + ["0"])[0], 16)
-        tot["components sent"] += sum(map(len, p.sel.values()))
+        tot["components sent"] += sum(len(x) // 2 for x in v if x[0] == ":")
         tot["colours with equal components"] += p.claims != 0
-        p.early = [(int(x[1:]) & 7, int(x[1:]) >> 3) for x in f[at + 1 :] if x[0] == "E"]
+        e = [int(x[1:]) for x in f[at + 1 :] if x[0] == "E"]
+        p.early = [(x & 7, x >> 3 & 7, len(v) + (x >> 8) if x >> 7 & 1 else x & 7) for x in e]
+        tot["varyings that stay"] += sum(x >> 7 & 1 for x in e)
+        tot["registers of inputs"] += len(v)
         tot["texels before the program"] += len(p.early)
-        tot["inputs left out"] += p.sh.inputs - len(p.inputs)
+        tot["inputs left out"] += p.sh.inputs - len({k for x in p.inputs.values() for k, _ in x})
         s = f[8 + n : at]
         p.consts = [
             [("i", float(x[1:])) if x[0] == "i" else ("c", *map(int, x[1:].split("."))) for x in s[4 * k : 4 * k + 4]]

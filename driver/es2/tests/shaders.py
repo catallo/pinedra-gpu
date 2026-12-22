@@ -76,13 +76,13 @@ def check(P, R, n=12, ones=(), links={}):
                 uni[k][j] = f24.enc(x[1] if x[0] == "i" else const(x[1], x[2]))
         regs = [[[0] * 4 for _ in range(200)] for _ in range(4)]
         for p in range(4):
-            for k, r in P.inputs.items():
-                regs[p][r] = [f24.enc(inp[p][k][x]) for x in P.sel.get(r, range(4))]
+            for r, parts in P.inputs.items():
+                regs[p][r] = [f24.enc(inp[p][k][x]) for k, x in parts]
                 regs[p][r] += [f24.enc(77.0)] * (4 - len(regs[p][r]))  # must not be read
-        for r, samp in P.early:  # a texel in the place of its varying (ES2 §3.4)
+        for r, samp, to in P.early:  # a texel in the place of its varying, or behind the inputs (ES2 §3.4)
             for p in range(4):
                 s, t = (conv.f24_to_s18(x) / 262144 for x in regs[p][r][:2])
-                regs[p][r] = [conv.u8_to_f24(x) for x in tex(samp, s, t)]
+                regs[p][to] = [conv.u8_to_f24(x) for x in tex(samp, s, t)]
         al, col, st = core.quad(
             P.ins, 0, uni, 0, regs, [True] * 4, lambda samp, st: [tex(samp, s / 262144, t / 262144) for s, t in st]
         )

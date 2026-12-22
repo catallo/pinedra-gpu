@@ -82,7 +82,7 @@ struct mf_screen {
    mtx_t lock;
    struct pnd_es2 *gpu;
    struct mf_hw *hw;
-   bool debug, stats, sync, overflow, dot, early, narrow, link, astc, minmax;
+   bool debug, stats, sync, overflow, dot, early, narrow, pack, link, astc, minmax;
    int parts, trace, less, direct, plain, dump, scaler, dedup, help;
    int ahead;      /* PND_ES2_AHEAD: pictures the program may be ahead of the GPU by
                       without vertical sync, 1 or 2: screen() */

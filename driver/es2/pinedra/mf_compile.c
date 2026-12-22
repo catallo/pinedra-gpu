@@ -63,6 +63,7 @@ struct cc {
    struct {
       int reg;
       uint8_t samp, comps;
+      int tex; /* the register the program reads the texel from */
    } fetch[2]; /* early() */
    struct mf_prog *p;
    bool fail;
@@ -75,7 +76,6 @@ struct cc {
    int in_reg[PIPE_MAX_SHADER_INPUTS], out_reg[PIPE_MAX_SHADER_OUTPUTS];
    struct level lv[32];
    int nreal;     /* registers that have shadows: inputs, outputs, temporaries */
-   uint8_t pack[10][4]; /* an input's components in its register */
    bool noshadow; /* a loop inside a branch: each write is selected at once */
 };
 
@@ -1494,9 +1494,10 @@ two_parts(struct cc *c)
 }
 
 /* ---- texels before the program ----
-   A read of a texture at a varying's own coordinates, if nothing else reads the
-   varying: the core fetches the texel while the quad waits for its place, and
-   puts it into the varying's register (SPEC_ES2 3.4). Two for a program. */
+   A read of a texture at a varying's own coordinates: the core fetches the texel
+   while the quad waits for its place, and puts it into the varying's register,
+   if nothing else reads the varying, or into one behind the inputs (SPEC_ES2
+   3.4). Two for a program, of different varyings. finish() gives the places */
 static void
 early(struct cc *c)
 {
@@ -1510,26 +1511,22 @@ early(struct cc *c)
           a->neg || a->abs || a->reg >= (int)p->varyings || a->sw[0] != 0 ||
           a->sw[1] != 1 || (i.tc & 4 && a->sw[2] != 2))
          continue;
-      bool ok = true;
+      bool ok = !c->early || c->fetch[0].reg != a->reg;
       for (int x = 0; x < c->n && ok; x++) {
          if (x == n)
             continue;
          ok = c->i[x].dst != i.dst;
-         for (int k = 0; k < 3; k++)
+         for (int k = 0; k < 3 && !c->key->pack; k++)
             ok &= !reads(&c->i[x], k) || c->i[x].s[k].reg != a->reg;
       }
       if (!ok)
          continue;
       c->fetch[c->early].reg = a->reg;
       c->fetch[c->early].samp = i.samp;
+      c->fetch[c->early].tex = i.dst;
       c->fetch[c->early++].comps = i.tc & 4 ? 3 : 2;
       memmove(&c->i[n], &c->i[n + 1], (c->n - n - 1) * sizeof *c->i);
       c->n--;
-      for (int x = 0; x < c->n; x++)
-         for (int k = 0; k < 3; k++)
-            if (c->i[x].s[k].on && !c->i[x].s[k].k &&
-                c->i[x].s[k].reg == i.dst)
-               c->i[x].s[k].reg = i.s[0].reg;
       n--;
    }
 }
@@ -1631,12 +1628,7 @@ assign(struct cc *c, int inputs, uint8_t *place, uint8_t (*comp)[4])
             if (busy[k][q] <= v[x].a && !(busy[k][q] == -1 && v[x].a == -1))
                fr |= 1 << q;
          uint8_t mp[4] = {0, 1, 2, 3};
-         if (v[x].reg < inputs)
-            memcpy(mp, c->pack[v[x].reg], 4);
-         unsigned at = 0;
-         for (int q = 0; q < 4; q++)
-            at |= (v[x].use >> q & 1) << mp[q];
-         if (v[x].pin ? (at & ~fr) != 0
+         if (v[x].pin ? (v[x].use & ~fr) != 0
                       : __builtin_popcount(fr) < __builtin_popcount(v[x].use)) {
             if (k == 255)
                BAD(c, "registers");
@@ -1809,6 +1801,94 @@ narrow(const uint32_t w[4])
    return true;
 }
 
+/* ---- the inputs' registers ----
+   Only the inputs and their components that are still read, each register takes
+   the GPU two clocks for every four pixels. With key->pack whole varyings share
+   one as far as they fit: first those with a texel's coordinates, which have to
+   be its x and y (and z), then the others, the largest first. Gives the number
+   of registers that are written before the program starts, texels included */
+static int
+places(struct cc *c, int inputs)
+{
+   struct mf_prog *p = c->p;
+   const int nv = p->varyings;
+   uint8_t pos[10][4], m[10] = {0}, first[10] = {0}; /* first: coordinates */
+   int to[10], tex[2] = {-1, -1}, left = 0;
+   memset(pos, 0, sizeof pos);
+   memcpy(p->all, p->var, sizeof p->all);
+   memset(p->var, 0, sizeof p->var);
+   p->inputs = nv;
+   for (int n = 0; n < c->n; n++)
+      for (int k = 0; k < 3; k++)
+         if (c->i[n].s[k].on && !c->i[n].s[k].k && c->i[n].s[k].reg < inputs)
+            m[c->i[n].s[k].reg] |= reads(&c->i[n], k);
+   for (int e = 0; e < c->early; e++)
+      first[c->fetch[e].reg] = c->fetch[e].comps;
+   for (int size = 8; size > 0; size--)
+      for (int v = 0; v < nv; v++) {
+         const unsigned all = m[v] | ((1 << first[v]) - 1);
+         const int have = __builtin_popcount(all);
+         int k = 0;
+         if (!have || (c->key->pack ? have + (first[v] ? 4 : 0) != size
+                                    : size != 8 - v))
+            continue;
+         while (k < left && (!c->key->pack || first[v] ||
+                             p->var[k].comps + have > 4))
+            k++;
+         struct mf_varying *const a = &p->var[k];
+         if (k == left) {
+            *a = p->all[v];
+            a->comps = 0;
+            left++;
+         }
+         to[v] = k;
+         for (int q = 0; q < 4; q++)
+            if (all >> q & 1) {
+               pos[v][q] = a->comps;
+               a->from[a->comps] = v;
+               a->sel[a->comps++] = q;
+            }
+      }
+   p->varyings = left;
+   for (int v = nv; v < inputs; v++) {
+      for (int q = 0; q < 4; q++)
+         pos[v][q] = q;
+      if (m[v])
+         to[v] = left++;
+      else if (p->coord && v == nv)
+         p->coord = false;
+      else
+         p->face = false;
+   }
+   inputs = left;
+   for (int e = 0; e < c->early; e++) {
+      const int v = c->fetch[e].reg, k = to[v];
+      const bool stays = m[v] || p->var[k].comps > c->fetch[e].comps;
+      tex[e] = stays ? left + e : k;
+      if (stays)
+         inputs = left + e + 1;
+      p->early |= (stays << 7 | 64 | c->fetch[e].samp << 3 | k) << 8 * e;
+   }
+   for (int n = 0; n < c->n; n++)
+      for (int k = 0; k < 3; k++) {
+         Src *const a = &c->i[n].s[k];
+         if (!a->on || a->k)
+            continue;
+         for (int e = 0; e < c->early; e++)
+            if (a->reg == c->fetch[e].tex) {
+               a->reg = tex[e];
+               goto next;
+            }
+         if (a->reg < R_OUT) {
+            for (int q = 0; q < 4; q++)
+               a->sw[q] = pos[a->reg][a->sw[q]];
+            a->reg = to[a->reg];
+         }
+      next:;
+      }
+   return inputs;
+}
+
 static void
 finish(struct cc *c, int inputs)
 {
@@ -1818,55 +1898,7 @@ finish(struct cc *c, int inputs)
    uint8_t *place = calloc(c->regs, 1);
    uint8_t (*comp)[4] = calloc(c->regs, 4);
    K sc[12];
-   int to[10], left = 0;
-   const unsigned nv = p->varyings;
-   for (int k = 0; k < 10; k++)
-      memcpy(c->pack[k], XYZW, 4);
-   memcpy(p->all, p->var, sizeof p->all);
-   p->inputs = nv;
-   p->varyings = 0;
-   for (int v = 0; v < inputs;
-        v++) { /* only the inputs and their components that are still read: each
-                  takes the GPU two clocks for every four pixels */
-      unsigned m = 0;
-      for (int n = 0; n < c->n; n++)
-         for (int k = 0; k < 3; k++)
-            if (c->i[n].s[k].on && !c->i[n].s[k].k &&
-                c->i[n].s[k].reg == (int)v)
-               m |= reads(&c->i[n], k);
-      to[v] = m ? left++ : -1;
-      if (v >= (int)nv) {
-         if (!m && p->coord && v == (int)nv)
-            p->coord = false;
-         else if (!m)
-            p->face = false;
-         continue;
-      }
-      if (m) {
-         const unsigned k = p->varyings++;
-         p->var[k] = p->all[v];
-         p->var[k].comps = 0;
-         for (int q = 0; q < 4; q++)
-            if (m >> q & 1) {
-               c->pack[to[v]][q] = p->var[k].comps;
-               p->var[k].sel[p->var[k].comps++] = q;
-            }
-         for (int e = 0; e < c->early; e++)
-            if (c->fetch[e].reg == v) {
-               /* its coordinates, and in the program the texel */
-               memcpy(p->var[k].sel, XYZW, 4);
-               memcpy(c->pack[to[v]], XYZW, 4);
-               p->var[k].comps = c->fetch[e].comps;
-               p->early |= (64 | c->fetch[e].samp << 3 | k) << 8 * e;
-            }
-         p->from[k] = v;
-      }
-   }
-   for (int n = 0; n < c->n; n++)
-      for (int k = 0; k < 3; k++)
-         if (c->i[n].s[k].on && !c->i[n].s[k].k && c->i[n].s[k].reg < inputs)
-            c->i[n].s[k].reg = to[c->i[n].s[k].reg];
-   inputs = left;
+   inputs = places(c, inputs);
    p->regs = assign(c, inputs, place, comp);
    if (p->regs > 8 && !c->fail) {
       /* the GPU has 16 registers, and with at most 8 it works on twice as many
@@ -1990,9 +2022,15 @@ finish(struct cc *c, int inputs)
       }
       p->narrow = narrow(p->code[0]);
    }
-   p->cost = 2 * MAX2(inputs, 1);
+   /* the inputs' registers and the program work side by side. A program with
+    * more than 8 registers has half as many quads in flight */
+   unsigned clocks = 0;
    for (int n = 0; n < c->n && !c->fail; n++)
-      p->cost += c->key->narrow && narrow(p->code[n]) ? 1 : 2;
+      clocks += c->key->narrow && narrow(p->code[n]) ? 1 : 2;
+   p->cost = 16 * MAX2(clocks, 2 * (p->varyings + p->coord + p->face)) +
+             (p->regs > 8 ? 4 * clocks : 0);
+   for (unsigned k = 0; k < p->varyings; k++)
+      p->cost += p->var[k].comps;
    p->slots = ns;
    p->slot = calloc(ns + 1, sizeof *p->slot);
    if (ns > 127)
@@ -2441,7 +2479,7 @@ mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,
                                 : m & 4 ? 3
                                 : m & 2 ? 2
                                         : 1,
-                                {0, 1, 2, 3}};
+                                {0}, {0, 1, 2, 3}};
       }
    for (unsigned k = 0; k < info.num_outputs;
         k++) { /* colours past the first have nowhere to go */

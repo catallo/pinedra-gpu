@@ -35,6 +35,7 @@ struct mf_key {
                                before the program; the fraction, and one clock a
                                quad for an instruction that writes one component
                                or two */
+   bool pack; /* varyings share registers, one with a texel's coordinates too */
    struct {
       uint16_t at, one;
    } flag[MF_FLAGS];
@@ -46,23 +47,24 @@ struct mf_scalar {
    float value;
 }; /* a literal, or a component of CONST[0][index] */
 struct mf_varying {
-   uint8_t name, index, comps, sel[4];
-}; /* TGSI semantic. comps are sent, of the shader's output those in sel */
+   uint8_t name, index, comps, from[4], sel[4];
+}; /* TGSI semantic. comps are sent, each component sel of all[from] */
 struct mf_prog {
    uint32_t (*code)[4];
    struct mf_scalar (*slot)[4]; /* free() both */
    unsigned n, slots, regs, varyings;
    struct mf_varying var[8];
-   uint8_t from[8];
    uint16_t early; /* VARYING_SIZE's upper bits: registers that get a texel at
-                     their varying's coordinates before the program */
+                     their varying's coordinates before the program, and in
+                     bit 7 of each byte that the varying stays */
    bool kill, coord, face; /* var: those that are read */
    bool narrow; /* the first instruction takes one clock a quad */
    bool copies; /* the colour is what sampler 0 gives, unchanged */
-   unsigned cost; /* the core's clocks a quad, loops as if passed once */
+   unsigned cost; /* 16 for each of the core's clocks a quad, loops as if passed
+                     once, and 1 for each component sent */
    unsigned inputs;
    struct mf_varying
-      all[8]; /* the shader's, the same for every key; var[k] is all[from[k]] */
+      all[8]; /* the shader's, the same for every key */
    char error[96];
 };
 bool mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,

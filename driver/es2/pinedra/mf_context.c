@@ -631,6 +631,7 @@ variant(struct mf_context *c)
    key.dot = c->screen->dot;
    key.narrow = c->screen->narrow;
    key.early = c->screen->early;
+   key.pack = c->screen->pack;
    /* triangles that one side of is culled are all of the other; points and
       lines are always front */
    if (c->fs->face && u_reduced_prim(c->mode) == PIPE_PRIM_TRIANGLES &&
@@ -727,9 +728,18 @@ keyed(struct mf_context *c, const struct mf_key *key)
          if (!*first)
             *first = x + 1;
       }
-   if (memcmp(&sent, key, sizeof sent)) {
+   /* and varyings that share registers can need too many of them */
+   for (int way = 1; way < 4; way++) {
+      struct mf_key other = way & 1 ? sent : *key;
       struct mf_prog q;
-      const bool ok = mf_compile(c->fs->tokens, &sent, &q);
+      if (way >= 2) {
+         if (!key->pack || (v->ok && v->p.regs <= 8))
+            break;
+         other.pack = false;
+      }
+      if (way & 1 && !memcmp(&sent, key, sizeof sent))
+         continue;
+      const bool ok = mf_compile(c->fs->tokens, &other, &q);
       if (ok && (!v->ok || q.cost < v->p.cost)) {
          if (v->ok)
             mf_prog_free(&v->p);
@@ -1230,15 +1240,9 @@ vertex(uint8_t *o, const float *f, const struct mf_prog *p)
    t.f[3] = f[3];
    for (unsigned k = 0; k < p->varyings; k++) {
       const unsigned n = p->var[k].comps;
-      const float *s = f + 4 + 4 * p->from[k];
-      const uint8_t *x = p->var[k].sel;
-      q[0] = s[x[0]];
-      if (n > 1)
-         q[1] = s[x[1]];
-      if (n > 2)
-         q[2] = s[x[2]];
-      if (n > 3)
-         q[3] = s[x[3]];
+      const struct mf_varying *const v = &p->var[k];
+      for (unsigned x = 0; x < n; x++)
+         q[x] = f[4 + 4 * v->from[x] + v->sel[x]];
       q += n;
    }
 #if defined(__ARM_NEON) && defined(__arm__)

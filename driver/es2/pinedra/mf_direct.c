@@ -1466,14 +1466,11 @@ mf_direct_renamed(const struct mf_batch *b, const uint16_t *t, uint16_t *o,
 #define E4L3 "vst4.32 {d1[1],d3[1],d5[1],d7[1]}, [%[d]]!\n\t"
 #define LANES(c0, c1)                                                          \
    static void lanes_##c0##c1(const struct mf_batch *b, const int *r,          \
-                              const uint8_t *const *x, uint8_t *o,             \
-                              unsigned bytes, const uint8_t *used,             \
+                              uint8_t *o, unsigned bytes, const uint8_t *used, \
                               unsigned from, unsigned to)                      \
    {                                                                           \
       const float *s = b->soa + from / 4 * b->step;                            \
       const float32x4_t zero = vdupq_n_f32(0);                                 \
-      const unsigned w0 = r[0] >= 0 ? b->written[r[0]] : 0,                    \
-                     w1 = r[1] >= 0 ? b->written[r[1]] : 0;                    \
       register float32x4_t p0 __asm__("q8"), p1 __asm__("q9"), p2 __asm__("q10"),          \
          p3 __asm__("q11");                                                        \
       register float32x4_t a0 __asm__("q12") = zero, a1 __asm__("q13") = zero,         \
@@ -1494,16 +1491,14 @@ mf_direct_renamed(const struct mf_batch *b, const uint16_t *t, uint16_t *o,
             const float *t = s + 2 * b->step;                                  \
             __builtin_prefetch(t);                                             \
             __builtin_prefetch(t + 8);                                         \
-            if (c0 && r[0] >= 0) {                                             \
-               __builtin_prefetch(t + 16 * (r[0] + 1));                        \
-               if (c0 > 2)                                                     \
-                  __builtin_prefetch(t + 16 * (r[0] + 1) + 8);                 \
-            }                                                                  \
-            if (c1 && r[1] >= 0) {                                             \
-               __builtin_prefetch(t + 16 * (r[1] + 1));                        \
-               if (c1 > 2)                                                     \
-                  __builtin_prefetch(t + 16 * (r[1] + 1) + 8);                 \
-            }                                                                  \
+            if (c0 && r[0] >= 0)                                               \
+               __builtin_prefetch(t + r[0]);                                   \
+            if (c0 > 2 && r[2] >= 0)                                           \
+               __builtin_prefetch(t + r[2]);                                   \
+            if (c1 && r[4] >= 0)                                               \
+               __builtin_prefetch(t + r[4]);                                   \
+            if (c1 > 2 && r[6] >= 0)                                           \
+               __builtin_prefetch(t + r[6]);                                   \
          }                                                                     \
          p0 = vld1q_f32(s);                                                    \
          p1 = vld1q_f32(s + 4);                                                \
@@ -1511,28 +1506,22 @@ mf_direct_renamed(const struct mf_batch *b, const uint16_t *t, uint16_t *o,
          p3 = vld1q_f32(s + 12);                                               \
          /* only the components stored (mf_vs_written()): the others stay 0    \
           * in their registers */                                              \
-         if (c0 && r[0] >= 0) {                                                \
-            const float *f = s + 16 * (r[0] + 1);                              \
-            if (c0 > 0 && w0 >> x[0][0] & 1)                                   \
-               a0 = vld1q_f32(f + 4 * x[0][0]);                                \
-            if (c0 > 1 && w0 >> x[0][1] & 1)                                   \
-               a1 = vld1q_f32(f + 4 * x[0][1]);                                \
-            if (c0 > 2 && w0 >> x[0][2] & 1)                                   \
-               a2 = vld1q_f32(f + 4 * x[0][2]);                                \
-            if (c0 > 3 && w0 >> x[0][3] & 1)                                   \
-               a3 = vld1q_f32(f + 4 * x[0][3]);                                \
-         }                                                                     \
-         if (c1 && r[1] >= 0) {                                                \
-            const float *f = s + 16 * (r[1] + 1);                              \
-            if (c1 > 0 && w1 >> x[1][0] & 1)                                   \
-               e0 = vld1q_f32(f + 4 * x[1][0]);                                \
-            if (c1 > 1 && w1 >> x[1][1] & 1)                                   \
-               e1 = vld1q_f32(f + 4 * x[1][1]);                                \
-            if (c1 > 2 && w1 >> x[1][2] & 1)                                   \
-               e2 = vld1q_f32(f + 4 * x[1][2]);                                \
-            if (c1 > 3 && w1 >> x[1][3] & 1)                                   \
-               e3 = vld1q_f32(f + 4 * x[1][3]);                                \
-         }                                                                     \
+         if (c0 > 0 && r[0] >= 0)                                              \
+            a0 = vld1q_f32(s + r[0]);                                          \
+         if (c0 > 1 && r[1] >= 0)                                              \
+            a1 = vld1q_f32(s + r[1]);                                          \
+         if (c0 > 2 && r[2] >= 0)                                              \
+            a2 = vld1q_f32(s + r[2]);                                          \
+         if (c0 > 3 && r[3] >= 0)                                              \
+            a3 = vld1q_f32(s + r[3]);                                          \
+         if (c1 > 0 && r[4] >= 0)                                              \
+            e0 = vld1q_f32(s + r[4]);                                          \
+         if (c1 > 1 && r[5] >= 0)                                              \
+            e1 = vld1q_f32(s + r[5]);                                          \
+         if (c1 > 2 && r[6] >= 0)                                              \
+            e2 = vld1q_f32(s + r[6]);                                          \
+         if (c1 > 3 && r[7] >= 0)                                              \
+            e3 = vld1q_f32(s + r[7]);                                          \
          VERTEX(c0, c1, 0)                                                     \
          VERTEX(c0, c1, 1)                                                     \
          VERTEX(c0, c1, 2)                                                     \
@@ -1559,9 +1548,8 @@ LANES(4, 1) LANES(4, 2) LANES(4, 3) LANES(4, 4)
 #undef LANES
 #undef VERTEX
 static void (*const lanes_for[5][5])(const struct mf_batch *, const int *,
-                                     const uint8_t *const *, uint8_t *,
-                                     unsigned, const uint8_t *, unsigned,
-                                     unsigned) = {
+                                     uint8_t *, unsigned, const uint8_t *,
+                                     unsigned, unsigned) = {
    {lanes_00},
    {lanes_10, lanes_11, lanes_12, lanes_13, lanes_14},
    {lanes_20, lanes_21, lanes_22, lanes_23, lanes_24},
@@ -1570,6 +1558,17 @@ static void (*const lanes_for[5][5])(const struct mf_batch *, const int *,
 };
 #endif
 
+/* where a varying's component x is in a group of four vertices, or -1: 0 in all,
+ * not stored (mf_vs_written()) */
+static inline int
+component(const struct mf_batch *b, const int *src, const struct mf_varying *v,
+          unsigned x)
+{
+   const int r = src[v->from[x]];
+   return r >= 0 && b->written[r] >> v->sel[x] & 1
+             ? 16 * (r + 1) + 4 * v->sel[x]
+             : -1;
+}
 struct vertices {
    const struct mf_batch *b;
    const struct mf_prog *p;
@@ -1590,12 +1589,13 @@ vertices_part(void *data, unsigned from, unsigned to, unsigned who)
    uint8_t *o = j->o + b->renamed[from] * bytes;
 #ifdef __arm__
    if (p->varyings <= 2) {
-      const int r[2] = {p->varyings > 0 ? src[p->from[0]] : -1,
-                        p->varyings > 1 ? src[p->from[1]] : -1};
+      int r[8];
+      for (unsigned k = 0; k < p->varyings; k++)
+         for (unsigned x = 0; x < p->var[k].comps; x++)
+            r[4 * k + x] = component(b, src, &p->var[k], x);
       lanes_for[p->varyings > 0 ? p->var[0].comps : 0]
-               [p->varyings > 1 ? p->var[1].comps : 0](
-                  b, r, (const uint8_t *const[]){p->var[0].sel, p->var[1].sel}, o,
-                  bytes, used, from, to);
+               [p->varyings > 1 ? p->var[1].comps : 0](b, r, o, bytes, used,
+                                                       from, to);
       return;
    }
 #endif
@@ -1615,17 +1615,12 @@ vertices_part(void *data, unsigned from, unsigned to, unsigned who)
       for (int l = 0; l < 4; l++)
          vst1q_f32(t[l], q[l]);
       for (unsigned k = 0; k < p->varyings; k++) {
-         const int r = src[p->from[k]];
-         const float *f = s + 16 * (r + 1);
-         if (r < 0)
-            q[0] = q[1] = q[2] = q[3] = vdupq_n_f32(0);
-         else {
-            for (int j = 0; j < 4; j++)
-               q[j] = b->written[r] >> p->var[k].sel[j] & 1
-                         ? vld1q_f32(f + 4 * p->var[k].sel[j])
-                         : vdupq_n_f32(0);
-            turn(q);
+         for (unsigned x = 0; x < 4; x++) {
+            const int f =
+               x < p->var[k].comps ? component(b, src, &p->var[k], x) : -1;
+            q[x] = f >= 0 ? vld1q_f32(s + f) : vdupq_n_f32(0);
          }
+         turn(q);
          for (int l = 0; l < 4; l++)
             vst1q_f32(t[l] + at, q[l]);
          at += p->var[k].comps;
