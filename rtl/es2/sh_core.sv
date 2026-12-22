@@ -71,7 +71,8 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
     logic [NQ-1:0] wide, skip;          // takes the next context too; an odd one left out before such a quad
 
     // ---- pick: the next ready quad after the last one picked. None after one whose instruction takes two clocks ----
-    logic hold, go, p1_v, p1_n; logic [QB-1:0] p1_q;
+    logic hold, go, p1_v;
+    (* altera_attribute = "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF" *) logic p1_n, n1, n2, n3; logic [QB-1:0] p1_q;
     logic [NQ-1:0] above, hi; logic [QB-1:0] pq; logic pv;
     function automatic logic [QB-1:0] low(input logic [NQ-1:0] x);
         low = '0; for (int i = NQ - 1; i >= 0; i--) if (x[i]) low = i[QB-1:0];
@@ -84,7 +85,7 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
     // ---- state: program counter, loop count, loop start. Read after the pick, written at the decode ----
     typedef struct packed { logic [PA-1:0] pc; logic [7:0] cnt; logic [PA-1:0] lpc; } st_t;
     (* ramstyle = "MLAB, no_rw_check" *) logic [2*PA+7:0] stm [NQ];
-    st_t s1, s2, s3, sn; logic v1, v2, v3, n1, n2, n3; logic [QB-1:0] q1, q2, q3; logic [1:0] sl1, sl2, sl3;
+    st_t s1, s2, s3, sn; logic v1, v2, v3; logic [QB-1:0] q1, q2, q3; logic [1:0] sl1, sl2, sl3;
     (* ramstyle = "M10K, no_rw_check" *) logic [73:0] prog [1 << PA];
     logic [73:0] pr2, pr3; insn_t d3;
     assign d3 = insn_t'(pr3);
@@ -133,13 +134,17 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
         logic row; logic [QB-1:0] q; kind_t kind; logic [1:0] run; logic [3:0] dst, wmask;
         logic [2:0] samp; logic bias; logic [1:0] slot;
     } tag_t;
-    logic [LAT+2:1] gv; tag_t g [1:LAT+2]; tag_t gl; logic glv;
+    logic [LAT+2:1] gv; tag_t g [1:LAT+2];
+    // beside the result: registers, for Quartus makes a slow block of the stages before
+    (* altera_attribute = "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF" *) tag_t gl; logic gl_tex, gl_kill, gl_brk;
     always_ff @(posedge clk) begin
         gv <= r ? '0 : {gv[LAT+1:1], is_v};
         g[1] <= {is_row, is_q, is.kind, is_run, is.dst, is.wmask, is.samp, is.bias, is_s};
         for (int i = 2; i <= LAT + 2; i++) g[i] <= g[i-1];
+        gl <= g[LAT-1];
+        gl_tex <= gv[LAT-1] && g[LAT-1].kind == K_TEX && !r; gl_kill <= gv[LAT-1] && g[LAT-1].kind == K_KILL && !r;
+        gl_brk <= gv[LAT-1] && g[LAT-1].kind == K_BRK && !r;
     end
-    assign gl = g[LAT]; assign glv = gv[LAT];
 
     // ---- a quad becomes ready again ----
     // plain: so that the next issue is 16 clocks after this one, when the result is in the registers.
@@ -163,9 +168,9 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
         if (in_wake) begin first[tail] <= 1'b1; alive[tail] <= in_cov; slot[tail] <= in_slot; run[tail] <= 4'hF; nar[tail] <= s_nar[in_slot]; end
         if (dec) begin first[q3] <= 1'b0; nar[q3] <= d3.nn; end
         if (dec && d3.kind == K_ENDLOOP && !again) run[q3] <= 4'hF;
-        for (int n = 0; n < 2; n++) if (glv && nz[n]) begin
-            if (gl.kind == K_KILL) alive[gl.q][{gl.row, n[0]}] <= 1'b0;
-            if (gl.kind == K_BRK)  run[gl.q][{gl.row, n[0]}] <= 1'b0;
+        for (int n = 0; n < 2; n++) if (nz[n]) begin
+            if (gl_kill) alive[gl.q][{gl.row, n[0]}] <= 1'b0;
+            if (gl_brk)  run[gl.q][{gl.row, n[0]}] <= 1'b0;
         end
         if (r) begin ready <= '0; first <= '0; end
     end
@@ -173,7 +178,7 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
     // ---- texture requests, through a FIFO. 32 quads have at most 64 rows waiting ----
     genvar n, k;
     tag_t gx; logic gxv; assign gx = g[LAT+2]; assign gxv = gv[LAT+2];
-    wire tq_wr = glv && gl.kind == K_TEX;
+    wire tq_wr = gl_tex;
     sync_fifo #(.W(192 + 7), .DEPTH(2*NQ)) u_tq (.clk, .rst(r), .wr(tq_wr), .din({gl.row, gl.slot, gl.samp, gl.bias, res}),
         .pop(tq_v && tq_rdy), .dout({tq_row, tq_slot, tq_samp, tq_bias, tq_c}), .dvalid(tq_v), .count());
     // where the texels go

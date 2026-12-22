@@ -113,10 +113,12 @@ module sh_alu import sh_pkg::*; (
     logic [95:0] uq;
     sh_ram #(.AW(8)) uni (.clk, .we(uni_we), .be('1), .wa(uni_a), .ra(insn.u), .wd(uni_d), .rd(uq));
 
-    function automatic logic [95:0] mods(input logic [1:0][95:0] v, input logic [1:0] rw, input logic [95:0] u, input src_t s);
+    // a pixel's operand: first the register's row or the uniform, for lanes 0 and 1 and for 2 and 3, then the swizzle. In
+    // this order a bit takes a LUT of five inputs and one of six
+    function automatic logic [95:0] mods(input logic [1:0][95:0] w, input src_t s);
         for (int k = 0; k < 4; k++) begin
             logic [23:0] x;
-            x = s.uni ? u[24*s.swz[2*k +: 2] +: 24] : v[rw[k/2]][24*s.swz[2*k +: 2] +: 24];
+            x = w[k/2][24*s.swz[2*k +: 2] +: 24];
             x[23] = (x[23] & ~s.abs_) ^ s.neg;
             mods[24*k +: 24] = x;
         end
@@ -129,6 +131,8 @@ module sh_alu import sh_pkg::*; (
         dot <= {dot[12:3], d2 && i2.op[1:0] == 2'd2}; frc <= {frc[12:3], d2 && i2.op[1:0] == 2'd3};
     end
     logic [1:0][95:0] a3, c3;
+    logic all13, z13;                           // the dot product or a fraction; a narrow fraction
+    always_ff @(posedge clk) begin all13 <= dot[12] || frc[12]; z13 <= frc[12] && dn[12]; end
 
     genvar n, k, w;
     generate for (n = 0; n < 2; n = n + 1) begin : alu
@@ -148,10 +152,17 @@ module sh_alu import sh_pkg::*; (
             sh_ram #(.AW(8)) mb (.clk, .we, .be, .wa, .ra({quad, insn.b.r}), .wd, .rd(rb[w]));
             sh_ram #(.AW(8)) mc (.clk, .we, .be, .wa, .ra({quad, insn.c.r}), .wd, .rd(rc[w]));
         end
+        (* keep *) wire [1:0][95:0] wa_, wb_, wc_;
+        for (w = 0; w < 2; w = w + 1) begin : pick
+            assign wa_[w] = i2.a.uni ? uq : ra[ar[w]];
+            assign wb_[w] = i2.b.uni ? uq : rb[br[w]];
+            assign wc_[w] = i2.c.uni ? uq : rc[cr[w]];
+        end
         always_ff @(posedge clk) begin
-            a3[n] <= mods(ra, ar, uq, i2.a);
-            b3 <= i2.one ? {4{24'h3F0000}} : mods(rb, br, uq, i2.b);
-            c3[n] <= mods(rc, cr, uq, i2.c);
+            a3[n] <= mods(wa_, i2.a);
+            b3 <= mods(wb_, i2.b);
+            if (i2.one) b3 <= {4{24'h3F0000}};
+            c3[n] <= mods(wc_, i2.c);
         end
         assign al = dx3 ? a3[1] : a3[n];
         assign cl = dx3 ? c3[0] : c3[n];
@@ -162,7 +173,12 @@ module sh_alu import sh_pkg::*; (
                         .c(cl[24*k +: 24]), .r(vec[24*k +: 24]), .prod(prod[k]), .dot(k == 0 && dot[10]), .sum);
         end
         sh_scalar s (.clk, .op(op3[1:0]), .sat(sat3), .x(a3[n][23:0]), .r(sc));
-        always_ff @(posedge clk)
-            res[n] <= scl[13] ? {4{sc}} : dot[13] ? {4{vec[23:0]}} : frc[13] ? {{2{dn[13] ? vec[71:48] : vec[23:0]}}, {2{vec[23:0]}}} : vec;
+        // x of the result, or z of a narrow fraction, for the components that do not have their own
+        always_ff @(posedge clk) begin
+            res[n][23:0]  <= scl[13] ? sc : vec[23:0];
+            res[n][47:24] <= scl[13] ? sc : all13 ? vec[23:0] : vec[47:24];
+            res[n][71:48] <= scl[13] ? sc : (all13 && !z13) ? vec[23:0] : vec[71:48];
+            res[n][95:72] <= scl[13] ? sc : z13 ? vec[71:48] : all13 ? vec[23:0] : vec[95:72];
+        end
     end endgenerate
 endmodule

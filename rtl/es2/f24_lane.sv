@@ -49,13 +49,12 @@ module f24_lane #(parameter bit FRAC = 1'b0) (
     // the fraction (FRAC): of the sum's bits, 2^(i - 150) times 2^be7 each, those below the point. A negative sum's is the
     // complement, with ones from below. If the sum is below 1/4 in size, the complement also has ones from above: then its
     // top bit is 1/2, and the shifter takes 25 bits from ones and the complement in a row
-    logic [24:0] mask7, u7, low8; logic neg7, tiny7, fr7;
+    logic [24:0] mask7, u7, low8; (* altera_attribute = "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF" *) logic neg7, tiny7, fr7;
     generate if (FRAC) begin : g_f
         always_ff @(posedge clk) begin
-            fr7 <= frac;
+            fr7 <= frac; neg7 <= frac && bs6; tiny7 <= frac && bs6 && be6 < 9'd125;
             for (int i = 0; i < 25; i++) mask7[i] <= !frac || be6 < 9'(150 - i);
         end
-        assign neg7 = fr7 && bs7; assign tiny7 = neg7 && be7 < 9'd125;
     end else begin : g_f
         assign fr7 = 1'b0; assign mask7 = '1; assign neg7 = 1'b0; assign tiny7 = 1'b0;
     end endgenerate
