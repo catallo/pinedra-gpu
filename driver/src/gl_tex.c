@@ -24,6 +24,12 @@ typedef struct { uint32_t base, size, fence; } blk;
 static blk *free_list, *later;
 static size_t nfree, nlater, cap_free, cap_later;
 
+/* bytes uploaded since PND_STATS=N's last line: whole images (upload, the direct paths, the rows) and sub-images
+ * (upload_sub, which copies the whole image into a new block), with the count of the second; and the waits for
+ * room at the last line */
+static uint64_t up_full, up_sub;
+static uint32_t n_sub, waits_mark;
+
 static void heap_insert(uint32_t base, uint32_t size)
 {
     size_t i = 0;
@@ -221,6 +227,27 @@ void tex_frame_end(void)
 {
     heap_collect(dev_fence_read(g->dev));
     tex_upload_new();
+}
+
+/* the texture heap for PND_STATS=N's line: its free memory, the largest free block, the blocks waiting for the
+ * frames in flight, the uploads since the last line and the waits for room since then */
+void tex_heap_line(char *buf, size_t n)
+{
+    uint64_t fr = 0, big = 0, pend = 0;
+    for (size_t i = 0; i < nfree; i++) {
+        fr += free_list[i].size;
+        if (free_list[i].size > big)
+            big = free_list[i].size;
+    }
+    for (size_t i = 0; i < nlater; i++)
+        pend += later[i].size;
+    snprintf(buf, n, "; texture heap %.1f MB free (largest block %.1f MB, %zu free blocks), %zu blocks (%.1f MB) "
+             "waiting for frames in flight; uploads %.2f MB whole, %.2f MB of sub-images (%u); %u waits for room",
+             fr / 1048576.0, big / 1048576.0, nfree, nlater, pend / 1048576.0, up_full / 1048576.0,
+             up_sub / 1048576.0, n_sub, g->st.tex_heap_waits - waits_mark);
+    up_full = up_sub = 0;
+    n_sub = 0;
+    waits_mark = g->st.tex_heap_waits;
 }
 
 /* ---------------------------------------------------------- objects */
@@ -1569,6 +1596,7 @@ static void rows_adopt(gltex *t, uint32_t base, uint32_t size, int wp, int hp, u
     t->crc_tex = crc;
     g->st.tex_uploads++;
     g->st.tex_upload_bytes += (uint32_t)w * 4u * (uint32_t)h;
+    up_full += (uint64_t)w * 4u * (uint64_t)h;
     if (again)
         stage_offer(t);
 }
@@ -2499,6 +2527,8 @@ static int upload_sub(gltex *t)
     t->dirty = 0;
     g->st.tex_uploads++;
     g->st.tex_upload_bytes += used;
+    up_sub += used;
+    n_sub++;
     return 1;
 }
 
@@ -2699,6 +2729,7 @@ static void image_adopt(gltex *t, uint32_t base, uint32_t size, uint32_t used)
     t->dirty = 0, t->eager = 0;
     g->st.tex_uploads++;
     g->st.tex_upload_bytes += used;
+    up_full += used;
 }
 
 /* PND_KEEP_TEXTURES=1: no texture's levels released (comparisons) */

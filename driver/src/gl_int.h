@@ -949,5 +949,6 @@ void tex_frame_end(void);
 void tex_init(void);
 void tex_memory(size_t *cpu, size_t *core, unsigned *count);
 void tex_dump(FILE *f);
+void tex_heap_line(char *buf, size_t n);    /* the texture heap's part of PND_STATS=N's line */
 
 #endif

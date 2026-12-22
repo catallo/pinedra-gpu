@@ -45,7 +45,11 @@ both.
 - `PND_STATS=1`: when the program ends, the driver prints where the frames' time went (wall time,
   waiting for the core, the threads' CPU time, the core's clocks), draws, triangles, uploads,
   calls it doesn't support. `PND_STATS=60` prints the same every 60 frames (for programs that
-  never end cleanly).
+  never end cleanly), and the summary at the end too. Its line also gives the texture heap: free
+  memory, the largest free block, the blocks waiting for frames in flight, and the uploads (whole
+  images, sub-images) and waits for room since the last line. Waits for room mean the heap runs
+  short (`PND_TEXDUMP` names the textures in it); a largest block far below the free memory means
+  it is fragmented.
 - `PND_FRAMELOG=/tmp/frames.csv`: a line a frame, to find the slow ones.
 - `PND_PROF=/tmp/game.prof`: samples every thread's CPU time (1,000 a second of CPU time). Copy
   `game.prof` and `game.prof.maps` to the PC and run
