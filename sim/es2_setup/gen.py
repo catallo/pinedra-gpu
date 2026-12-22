@@ -32,8 +32,8 @@ def real(lo, hi):
 def corners():
     k = 0 if RATE is not None else R.random()
     if k < 0.5:
-        x, y = R.uniform(0, W), R.uniform(0, H)
-        return [(x + R.uniform(-20, 20), y + R.uniform(-20, 20)) for _ in range(3)]
+        x, y, d = R.uniform(0, W), R.uniform(0, H), 20 if RATE is None else 8
+        return [(x + R.uniform(-d, d), y + R.uniform(-d, d)) for _ in range(3)]
     if k < 0.9:
         return [(R.uniform(-W / 2, 1.5 * W), R.uniform(-H / 2, 1.5 * H)) for _ in range(3)]
     if k < 0.94:  # so thin that planes become too steep for their format
@@ -116,7 +116,7 @@ for state in range(1 if RATE is not None else max(16, min(250, 15000000 // (W * 
     v = vertices(n, count)
     index = list(range(count))
     ibase = 0
-    if R.random() < 0.5:
+    if RATE is None and R.random() < 0.5:
         R.shuffle(index)
         ibase = put(index, 2)
     vbase = put(sum(v, []), 4)

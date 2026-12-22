@@ -355,6 +355,12 @@ def mesh(size, comps=1, behind=False):
     `comps` components. `behind`: a nearer plane first, so that all of them fail the depth test"""
     s = Scene(320, 240)
     s.gpu = Capture(s.mem)
+    mesh_draw(s, size, comps, behind)
+    s.end(DISCARD)
+    return s
+
+
+def mesh_draw(s, size, comps=1, behind=False):
     s.cw.set_reg(S.DEPTH, 0x1F)
     s.clear((20, 24, 40, 255))
     s.cw.set_reg(S.DEPTH, 0x13)
@@ -369,8 +375,6 @@ def mesh(size, comps=1, behind=False):
           tuple(r.random() for _ in range(comps))) for j in range(ny + 1) for i in range(nx + 1)]
     n = nx + 1
     s.draw(v, (comps,), [k for j in range(ny) for i in range(nx) for a in (j * n + i,) for k in (a, a + n, a + 1, a + 1, a + n, a + n + 1)])
-    s.end(DISCARD)
-    return s
 
 
 def grid(grey):

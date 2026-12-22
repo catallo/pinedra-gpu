@@ -45,6 +45,13 @@ module tb_es2_top;
             tx_dout_ready <= 1; tx_dout <= rd(xa[0]); void'(xa.pop_front()); void'(xt.pop_front());
         end
     end
+    // +prof: the clocks of each state of the command processor and the binner, and how busy setup and the renderer are
+    int cs [64] = '{default: 0}, bs [32] = '{default: 0}, pf [6] = '{default: 0};
+    always @(posedge clk) if (!rst) begin
+        cs[6'(dut.u_cp.st)] <= cs[6'(dut.u_cp.st)] + 1; bs[5'(dut.u_bin.st)] <= bs[5'(dut.u_bin.st)] + 1;
+        pf[0] <= pf[0] + int'(dut.u_render.busy); pf[1] <= pf[1] + int'(dut.u_setup.fp_busy); pf[2] <= pf[2] + int'(!dut.u_setup.idle);
+        pf[3] <= pf[3] + int'(dut.u_render.busy && !dut.u_setup.idle);
+    end
     function automatic logic [28:0] at(input logic [31:0] a);
         return {3'b001, a[28:3]};
     endfunction
@@ -76,6 +83,11 @@ module tb_es2_top;
             bad++;
         end
         $display("top: %0d command words, %0d frames, %0d clocks, %0d wrong", words, frames, n, bad);
+        if ($test$plusargs("prof")) begin
+            for (int i = 0; i < 64; i++) if (cs[i] > n / 100) $display("command processor state %0d: %0d", i, cs[i]);
+            for (int i = 0; i < 32; i++) if (bs[i] > n / 100) $display("binner state %0d: %0d", i, bs[i]);
+            $display("busy: renderer %0d, setup's planes %0d, setup %0d, both %0d", pf[0], pf[1], pf[2], pf[3]);
+        end
         if (bad != 0) $fatal; $finish;
     end
 endmodule

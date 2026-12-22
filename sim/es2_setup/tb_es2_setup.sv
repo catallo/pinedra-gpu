@@ -94,6 +94,16 @@ module tb_es2_setup;
             sg = sg + 1; if (sg == 10) begin sg = 0; void'(states.pop_front()); end
         end
     end
+    // a unit that hangs would never let the loops below end
+    int still = 0, tlast = 0;
+    always @(posedge clk) begin
+        still <= tris != tlast || t0 == 0 || start || seen != 0 ? 0 : still + 1; tlast <= tris;
+        if (still == 200000) begin
+            $display("no triangle for %0d clocks: setup in state %0d (word %0d of corner %0d), waits to start %b, program %b holds %0d, slots %0d %0d %0d, binner in state %0d",
+                still, u_s.u_int.st, u_s.u_int.k, u_s.u_int.v, u_s.u_int.h_v, u_s.fp_busy, u_s.u_fp.held, u_s.p_alloc, u_s.p_done, u_s.p_rel, u_b.st);
+            $fatal;
+        end
+    end
     int tris = 0, disc = 0, t0 = 0, t = 0;
     always @(posedge clk) begin tris += int'(st_tri); disc += int'(st_discard); t++; end
 
