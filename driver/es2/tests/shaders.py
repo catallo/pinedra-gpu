@@ -164,6 +164,18 @@ def rand_shader(R, folds=False):
                 if R.random() < 0.8:
                     put(f'MUL TEMP[{r}]{R.choice(["", "." + m])}, {src()}, {src()}')
                 put(f"MAD TEMP[{e}].{mask()}, TEMP[{q}], {src()}, TEMP[{e}]")
+            if folds and R.random() < 0.1:  # a square root, mostly of a square, something changed in between now and then
+                q, r, e = R.sample(range(NT), 3)
+                c, x, y = (R.choice("xyzw") for _ in range(3))
+                v = lambda: f"{R.choice(['', '-'])}TEMP[{q}].{x * 4}"
+                m = "".join(k for k in "xyzw" if k == y or R.random() < 0.3)
+                put(f"MUL TEMP[{r}].{m}, {v()}, {v() if R.random() < 0.8 else src()}")
+                if R.random() < 0.2:
+                    put(f"MOV TEMP[{R.choice([q, r, e])}].{mask()}, {src()}")
+                put(f"RSQ TEMP[{R.choice([r, e])}].{c}, {R.choice(['', '-'])}TEMP[{r}].{y * 4}")
+                if R.random() < 0.2:
+                    put(f"MOV TEMP[{R.choice([q, r])}].{mask()}, {src()}")
+                put(f"RCP{R.choice(['', '_SAT'])} TEMP[{R.randrange(NT)}].{mask()}, TEMP[{R.choice([r, e])}].{c * 4}")
             if folds and R.random() < 0.08:  # a pixel discarded by a comparison, or by its "not", its sources changed after it now and then
                 r, c = R.randrange(NT), R.choice("xyzw")
                 put(f'{R.choice(["SLT", "SGE"])} TEMP[{r}].{c}, {src()}, {src()}')

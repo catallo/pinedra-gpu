@@ -996,6 +996,17 @@ copy_of(Ins *i, Src s)
    i->s[2] = none;
 }
 
+/* the last instruction before n, in the same part of the flow, that writes the
+   component: -1 if there is none */
+static int
+writer(const Ins *p, int n, int reg, int comp)
+{
+   while (--n >= 0 && !flow(&p[n]))
+      if (p[n].dst == reg && p[n].mask >> comp & 1)
+         return n;
+   return -1;
+}
+
 /* What gives component x of register r before instruction n, if it is 1 where
  * a < b (SLT) or a >= b (SGE) holds and 0 elsewhere: that comparison, made at
  * *at. A "not" of such a value, -|y| >= 0, turns it round, which is exact: f24
@@ -1025,6 +1036,55 @@ compare_of(const Ins *p, int n, int r, int x, int *at, int *op, Src *a, Src *b)
       return true;
    }
    return false;
+}
+
+/* ---- one register for each value ----
+   A temporary that is written again, with nothing of what it held read after
+   that, goes on as another register: the passes below give up where a source is
+   overwritten. Only inside a part of the flow that the new value does not leave */
+static void
+split(struct cc *c)
+{
+   Ins *const p = c->i;
+   bool loops = false;
+   for (int n = 0; n < c->n; n++)
+      loops |= p[n].kind == LOOP;
+   for (int n = 1; n < c->n && c->regs < MAXR / 2; n++) {
+      const int r = p[n].dst;
+      if (r < R_TEMP)
+         continue;
+      bool before = false, ok = true;
+      for (int j = 0; j < n; j++) {
+         before |= p[j].dst == r;
+         for (int k = 0; k < 3; k++)
+            ok &= !loops || !reads(&p[j], k) || p[j].s[k].reg != r;
+      }
+      if (!before)
+         continue;
+      unsigned have = p[n].mask;
+      int end = n + 1;
+      for (; end < c->n && !flow(&p[end]) && p[end].kind != BRK; end++) {
+         for (int k = 0; k < 3; k++)
+            if (reads(&p[end], k) && p[end].s[k].reg == r)
+               ok &= !(reads(&p[end], k) & ~have);
+         if (p[end].dst == r)
+            have |= p[end].mask;
+      }
+      for (int j = end; j < c->n; j++)
+         for (int k = 0; k < 3; k++)
+            ok &= !reads(&p[j], k) || p[j].s[k].reg != r;
+      if (!ok)
+         continue;
+      const int t = tmp(c);
+      p[n].dst = t;
+      for (int j = n + 1; j < end; j++) {
+         for (int k = 0; k < 3; k++)
+            if (p[j].s[k].on && !p[j].s[k].k && p[j].s[k].reg == r)
+               p[j].s[k].reg = t;
+         if (p[j].dst == r)
+            p[j].dst = t;
+      }
+   }
 }
 
 static bool
@@ -1261,6 +1321,58 @@ optimise(struct cc *c, uint8_t *live, uint8_t *any)
          }
          break;
       }
+   }
+   for (int n = 0; n < c->n; n++) { /* a square root, 1 / (1 / sqrt(x)) or
+                                       abs(x) / sqrt(x): the absolute value of y
+                                       if x is y * y (the length of a float) */
+      Ins *i = &p[n];
+      const bool whole = i->kind == ALU && i->op == MUL;
+      Src r = one(i->s[whole], __builtin_ctz(i->mask | 16));
+      if (!(whole || (i->kind == SCL && i->op == RCP)) || r.k || r.neg)
+         continue;
+      if (!whole)
+         r = one(i->s[0], 0);
+      const int j = writer(p, n, r.reg, r.sw[0]);
+      if (j < 0 || p[j].kind != SCL || p[j].op != RSQ || p[j].sat)
+         continue;
+      const Src x = one(p[j].s[0], 0);
+      bool ok = !x.k; /* x is still there */
+      for (int k = j; k < n && ok; k++)
+         ok = p[k].dst != x.reg;
+      if (whole) {
+         const Src *const t = &i->s[0];
+         ok &= !t->k && t->abs && !t->neg && t->reg == x.reg;
+         for (int k = 0; k < 4 && ok; k++)
+            ok = !(i->mask >> k & 1) ||
+                 (t->sw[k] == x.sw[0] && i->s[1].sw[k] == r.sw[0]);
+         if (!ok)
+            continue;
+      }
+      const int m = x.k ? -1 : writer(p, j, x.reg, x.sw[0]);
+      Src y = none;
+      if (m >= 0 && p[m].kind == ALU && p[m].op == MUL && !p[m].sat) {
+         const Src b = one(p[m].s[1], x.sw[0]);
+         y = one(p[m].s[0], x.sw[0]);
+         y.on = !y.k && !b.k && y.reg == b.reg && y.sw[0] == b.sw[0];
+         for (int k = m; k < n; k++)
+            y.on &= p[k].dst != y.reg;
+      }
+      if (y.on) {
+         i->op = MAX_;
+         i->dup = true;
+         y.neg = false;
+         y.abs = true;
+         i->s[0] = i->s[1] = y;
+      } else if (!whole && ok && c->key->narrow) {
+         i->op = MUL;
+         i->s[0] = x;
+         i->s[0].neg = false;
+         i->s[0].abs = true;
+         i->s[1] = r;
+      } else
+         continue;
+      i->kind = ALU;
+      changed = true;
    }
    bool floors = false; /* x - fract(x) must stay whole: no fraction of an x that
                            is not rounded, if the program has the floor of one */
@@ -2537,6 +2649,8 @@ mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,
       }
       tgsi_parse_free(&t);
    }
+   if (!c.fail)
+      split(&c);
    if (!c.fail) {
       uint8_t *live = malloc(c.regs), *any = malloc(c.regs);
       for (int k = 0; k < 12 && optimise(&c, live, any); k++)
