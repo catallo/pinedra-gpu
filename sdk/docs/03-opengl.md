@@ -3,7 +3,8 @@
 The driver is OpenGL 1.x with the fixed-function pipeline: `glGetString(GL_VERSION)` says
 `1.4 Pinedra <driver version>`. Programs written for desktop OpenGL 1.1 to 1.5 (or GL ES 1.1)
 mostly run unchanged. There are no shaders: anything with GLSL, ARB programs or GL 2.0+ needs
-its fixed-function path (many engines have one: the `gl1` renderers).
+its fixed-function path (many engines have one: the `gl1` renderers). For programs that have none
+there is a second core with shaders, not part of the SDK yet: `12-opengl-es2.md`.
 
 `gl-functions.md` (generated from the library) lists every function and extension the driver
 has, and what of OpenGL 1.0 to 1.5 is missing.
@@ -59,7 +60,7 @@ has, and what of OpenGL 1.0 to 1.5 is missing.
 
 ## What isn't
 
-- Shaders of any kind, GL 2.0 and later.
+- Shaders of any kind, GL 2.0 and later (`12-opengl-es2.md`: the ES2 core has them).
 - Colour index mode. Pixel rectangles of depth, stencil or colour indices.
 - Reading textures back (`glGetTexImage`) and `glGetTexParameter*` (stubs).
 - Secondary colour (`GL_EXT_secondary_color`): use a second texture unit or a second pass.

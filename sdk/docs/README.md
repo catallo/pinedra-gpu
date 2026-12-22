@@ -12,3 +12,5 @@
 10. [2D acceleration](10-2d.md): SDL2's render API on the GPU, streaming textures, what it costs
 11. [Translucent polygons in the hardware's order](11-ordered-translucency.md): the driver's ordered
     translucency for ports and emulators of hardware that sorted them itself (PowerVR2)
+12. [Shaders: OpenGL ES 2.0 on the ES2 core](12-opengl-es2.md): a second core with a driver of its own,
+    for programs that need shaders (not part of the SDK yet)

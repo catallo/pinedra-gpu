@@ -1,0 +1,212 @@
+# Shaders: OpenGL ES 2.0 on the ES2 core
+
+The other chapters are about the GPU's own core, the GL core, which has no shaders. Pinedra GPU can
+also be built as a second core, the **ES2 core**, that runs a program for every pixel, with a driver
+of its own: Mesa 21.3.9 with a Pinedra driver in it. This chapter is for programs that need shaders.
+
+**It is not part of the SDK yet.** The SDK's `core/` and `lib/` are the GL core and its driver. The
+ES2 core and its driver are built from the repository (below), so this is for trying a port out,
+not yet for shipping one.
+
+## Which core
+
+| | GL core | ES2 core |
+|---|---|---|
+| OpenGL | 1.x and ES 1.1, fixed function | ES 2.0, ES 1.1 and desktop 2.1 (GLSL ES 1.00, GLSL 1.20) |
+| Library | `libGL.so.1` | `libEGL.so.1`, `libGLESv2.so.2`, `libGLESv1_CM.so.1`, `swrast_dri.so` |
+| Without SDL | `pnd_gl_open` (`05-driver-calls.md`) | EGL |
+| Multisampling | two samples a pixel | none |
+| Largest texture | 2048 x 2048 | 4096 x 4096 |
+| Texture units | 2 | 8 |
+| In the SDK | yes | not yet |
+
+One core is loaded at a time, and each driver refuses the other's core. If your engine has a
+fixed-function renderer, use it on the GL core: that is the one the SDK ships and players have. The
+ES2 core is for programs that have none.
+
+## What the driver offers
+
+`glGetString(GL_RENDERER)` says `Pinedra GPU ES2`, `GL_VERSION` `OpenGL ES 2.0 Mesa 21.3.9` (or
+`OpenGL ES-CM 1.1`, `2.1`). There is no ES 3 and no OpenGL 3: asking for one gives no context.
+
+| Limit | |
+|---|---|
+| Varyings | 8 vectors |
+| Uniforms | 256 vectors in vertex shaders, 64 in fragment shaders |
+| Vertex attributes | 16 |
+| Textures | 8 in fragment shaders, none in vertex shaders |
+| Texture and render target size | 4096 |
+| Colour, depth, stencil | 8 bits a channel, 24, 8 |
+
+- **Fragment shaders** compute with 24-bit floats (16 bits of mantissa) whatever precision they ask
+  for: more than `mediump` asks for, less than a PC's `highp`. A hash or a noise function made of
+  large numbers can look different. `glGetShaderPrecisionFormat` says 23 bits all the same.
+- **A shader that doesn't fit fails to link**, and `glGetProgramInfoLog` says why: `pinedra cannot run
+  this fragment shader: needs 26 registers`. The core has 16 registers for varyings and temporaries
+  together. It has one level of loops whose count it doesn't know when it compiles: such a loop
+  inside another doesn't link, loops with constant counts mostly do, as Mesa writes them out. Check
+  the link status, and keep a simpler shader to fall back to.
+- **Textures:** any size, cube maps, RGBA8888, BGRA8888, RGB565, RGBA4444 and RGBA5551, depth
+  textures, S3TC (DXT1, 3 and 5), ETC1 and ASTC. No float textures. The compressed formats are
+  decoded on the ARM as they are loaded and save no memory in the core. ASTC is slow to load: 0.6 to
+  0.9 s for 1024 x 1024.
+- **Render targets:** framebuffer objects, one colour attachment. Their depth and stencil stay from
+  one use to the next.
+- **Extensions of use to ports:** `GL_OES_standard_derivatives`, `GL_EXT_blend_minmax`,
+  `GL_OES_element_index_uint`, `GL_OES_vertex_array_object`, `GL_OES_packed_depth_stencil`,
+  `GL_EXT_texture_format_BGRA8888`, `GL_OES_get_program_binary`.
+- **Two that Mesa lists and the core can't do:** `GL_EXT_frag_depth` and `GL_OES_texture_3D`. A shader
+  that uses them doesn't link.
+- **On desktop 2.1** occlusion queries are there, with 0 bits: they count nothing.
+
+## With SDL2
+
+The runtime's SDL2 sees which core is loaded and makes the context through EGL on this one. The
+program asks as on any other system:
+
+```c
+SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+SDL_Window *w = SDL_CreateWindow("game", 0, 0, 640, 480, SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN);
+SDL_GLContext c = SDL_GL_CreateContext(w);
+const char *(*get_string)(GLenum) = SDL_GL_GetProcAddress("glGetString");
+if (!c || !strstr(get_string(GL_VERSION), "OpenGL ES 2"))
+    return no_shaders_here();
+SDL_GL_SetSwapInterval(1);
+```
+
+- **Check `GL_VERSION`.** On the GL core SDL gives you that core's 1.x context whatever you asked for.
+- **Take the functions from `SDL_GL_GetProcAddress`**, or link with `-lGLESv2` (`-lGLESv1_CM` for
+  ES 1.1). Don't link with `-lGL`: that is the GL core's driver, and its functions don't reach this
+  core. A desktop 2.1 program has no library to link and always takes the first way.
+- Without a profile SDL asks for desktop OpenGL 2.1. ES 1.1 is `SDL_GL_CONTEXT_PROFILE_ES` with
+  version 1.1.
+- One context at a time. It is current on the thread that called `SDL_GL_MakeCurrent` last.
+- A request for multisampling is ignored.
+- SDL's 2D renderer works, by its "opengl" renderer. There is no "opengles2" one on this core either.
+- Input, sound and the vertical sync are as in `04-sdl2.md`.
+
+## Without SDL
+
+A pbuffer is the screen, and `eglSwapBuffers` shows it:
+
+```c
+EGLDisplay d = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, NULL);
+const EGLint want[] = { EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT,
+                        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_DEPTH_SIZE, 24, EGL_NONE };
+const EGLint size[] = { EGL_WIDTH, 640, EGL_HEIGHT, 480, EGL_NONE };
+const EGLint es2[] = { EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE };
+EGLConfig config;
+EGLint n;
+
+eglInitialize(d, NULL, NULL);
+eglChooseConfig(d, want, &config, 1, &n);
+EGLSurface screen = eglCreatePbufferSurface(d, config, size);
+EGLContext context = eglCreateContext(d, config, EGL_NO_CONTEXT, es2);
+eglMakeCurrent(d, screen, screen, context);
+while (running) {
+    draw();
+    eglSwapBuffers(d, screen);
+}
+```
+
+Every picture waits for one refresh of the screen. `eglSwapInterval` doesn't change that:
+`PND_ES2_VSYNC=0` in the start script does, or the driver's own call, found with
+`dlsym(RTLD_DEFAULT, "pnd_es2_swap_interval")` once `eglInitialize` has loaded the driver
+(`void pnd_es2_swap_interval(int refreshes)`).
+
+When the player loads another core, the program is asked to end just as on the GL core: SIGTERM, 3
+seconds, status 75 (`05-driver-calls.md`, "When the player leaves"). A sound thread of your own asks
+`int pnd_es2_core_gone(void)`, found the same way, in place of `pnd_gl_core_gone`.
+
+## Building the core and the driver
+
+In a clone of github.com/catallo/pinedra-gpu, with Docker:
+
+```sh
+docker build -t pinedra-arm driver/docker
+driver/es2/build.sh work          # the driver: work/es2/arm/lib/, a quarter of an hour the first time
+```
+
+The headers and the libraries to link with are in `work/es2/inst-arm/include` and
+`work/es2/inst-arm/lib`. SDL2 has to know this core and its driver: take the runtime of the same clone
+(`ports/runtime/build.sh work`), not another release's.
+
+The core is the usual Quartus build with one macro in the project file, `PND_ES2`
+(the repository's README, "Building the core").
+
+On the card the driver's libraries go into a folder of their own, first in the library path:
+
+```sh
+#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+export LD_LIBRARY_PATH="$PWD/es2:$PWD/lib" LIBGL_DRIVERS_PATH="$PWD/es2"
+export EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=pinedra
+exec ./mygame
+```
+
+`LIBGL_ALWAYS_SOFTWARE` is Mesa's way to this driver, it doesn't mean the CPU draws. If the ES2 core
+isn't loaded, though, the CPU does draw: `GL_RENDERER` then says `softpipe`.
+
+A daemon of your own that waits for the program before (`08-shipping.md`, "Rules for your own
+daemon") has to look for `swrast_dri.so` beside `libGL.so` in the processes' maps. The SDK's
+`launcher.sh` looks for `libGL.so` only.
+
+## What it costs
+
+**The CPU is usually the limit here too.** Vertex shaders run on the ARM:
+
+- Straight vertex shaders are compiled to NEON code, four vertices at a time. One with a loop or a
+  branch left in it after Mesa's compiler is interpreted, which is much slower: use `mix` and `step`.
+- Triangles, strips and fans have a fast path. Points, lines, flat shading, restarted strips and more
+  than two clip planes go the long way through Mesa. `PND_ES2_DIRECT=2` says once why a draw does.
+- Few large draws beat many small ones, as on the GL core. For games with many vertices
+  `PND_ES2_THREAD=1` puts the driver on a thread of its own on the second CPU.
+
+**In fragment shaders** the core works on quads of 2 x 2 pixels and starts an instruction for a quad
+every two clocks:
+
+- **Instructions count.** One is a multiply-add of four components, a texture read, or a three-component
+  `dot`. One texture times a colour takes 8 clocks a quad.
+- **Registers count.** A shader that needs at most 8, its varyings included, has twice as many quads
+  in the core at a time, so texture reads are waited for less. Fewer varyings help.
+- **Both sides of an `if` are computed**, and the condition chooses between the results. It saves nothing.
+- **`discard`** has depth and stencil written after the shader instead of before. Leave it out of
+  shaders for opaque surfaces.
+- **Textures whose sides aren't powers of two** repeat by extra instructions at every pixel, in draws
+  whose coordinates leave 0 to 1, and are drawn without mipmaps. Set `GL_CLAMP_TO_EDGE` where you
+  don't need the repeat.
+- **Cube maps** take about 50 clocks a quad.
+
+For a sense of scale, measured on a MiSTer with the core at level 4: Neverball at 640 x 480 takes
+15.6 ms a frame without vertical sync. Celeste runs at 60 fps at 640 x 360 in the three rooms tried
+(with `PND_ES2_SCALER=1`), and its title takes 26 ms at 320 x 240, of which the GPU needs 9.
+
+## Environment variables
+
+Of the driver's variables in `06-environment.md` the ES2 driver takes these: `PND_VSYNC`, `PND_HZ`,
+`PND_VRR`, `PND_TV_GAME`, `PND_HDR`, `PND_PORTRAIT`, `PND_GONE_NOTE`, and three with a difference:
+
+- `PND_SAFE`: a 640 x 480 window isn't drawn reduced. Open the window at the reduced size (90 %:
+  576 x 432), and the driver puts it into the middle of a 640 x 480 framebuffer.
+- `PND_240P=1`: every second line is shown, but all 480 are drawn.
+- `PND_HUD`: `1`, or `5` with more detail. There are no notices (`2`).
+
+SDL's own, for input and sound, work as on the GL core. The rest are the GL driver's.
+
+Its own begin with `PND_ES2_`. The ones a port may want:
+
+| Variable | What |
+|---|---|
+| `PND_ES2_THREAD=1` | The driver on a thread of its own on the second CPU |
+| `PND_ES2_VSYNC=N` | Refreshes a picture waits for, 0 to 4 (1 without it). For programs without SDL: SDL sets the program's own interval |
+| `PND_ES2_SCALER=1` | A frame that only enlarges one finished texture by a whole number, with the nearest filter, isn't drawn: the core's scaler shows the texture. Saves 3.4 ms at 640 x 360. The picture's size can change between such frames and drawn ones when MiSTer's video filter is on, or on the analog output |
+| `PND_ES2_ASTC=0` | Don't offer ASTC, so that a program takes another format |
+| `PND_ES2_DEBUG=1` | Print shaders, and formats that were refused |
+| `PND_ES2_STATS=1` | A line for each picture, with the core's time for its last frame |
+| `PND_ES2_DIRECT=2` | Say once why a draw goes the long way |
+
+[The driver's README](https://github.com/catallo/pinedra-gpu/blob/main/driver/es2/README.md) has all of
+them, and its [specification](https://github.com/catallo/pinedra-gpu/blob/main/doc/SPEC_ES2.md) what the
+core does. `pndreplay`, `PND_STATS` and `PND_FRAMELOG` (`07-debugging.md`) are for the GL driver.

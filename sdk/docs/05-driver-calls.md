@@ -1,7 +1,8 @@
 # The driver's own calls (`include/pinedra.h`)
 
 For programs that open the GPU themselves, without SDL: emulators with a video layer of their
-own, decompilations, tools. A program on SDL2 needs none of these.
+own, decompilations, tools. A program on SDL2 needs none of these. They are the GL core's driver's:
+on the ES2 core a program without SDL uses EGL (`12-opengl-es2.md`).
 
 ```c
 #include "pinedra.h"

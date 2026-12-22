@@ -21,7 +21,9 @@ better documentation are all welcome.
 
 - **Spec first.** `doc/SPEC.md` is normative and `model/pinedra/` is its executable form. A change of
   behaviour changes both in the same pull request, with an entry in the specification's decisions log
-  (its section 12). The RTL follows the model bit for bit, and a block's bench shows it.
+  (its section 12). The RTL follows the model bit for bit, and a block's bench shows it. For the ES2
+  profile the same holds with `doc/SPEC_ES2.md` and `model/pinedra/es2/`, and nothing in the profile
+  changes the GL core's pictures, speed or size.
 - **The packets stay the model's.** The driver is a C port of the driver model (`model/pinedra/gl/`),
   and for the same calls both write the same packets, to the bit. `driver/tools/canon_log.py` writes
   the model's packets as a canonical log to compare with `pndreplay --emulate --canon`. A change of

@@ -287,7 +287,7 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 
 ## 9. The driver (informative)
 
-The driver is a Gallium driver for Mesa 21.3.9 in a repository of its own. It computes vertices on the CPU,
+The driver is a Gallium driver for Mesa 21.3.9, in `driver/es2/`. It computes vertices on the CPU,
 compiles fragment shaders to §3.2, and writes the packets above. What it does not offer:
 
 - Integers in shaders, and more than 16 temporaries and inputs together. A shader that needs more does not link.

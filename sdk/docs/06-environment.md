@@ -3,7 +3,7 @@
 The driver and the runtime's SDL read these from the program's environment: set them in your
 start script (`run.sh`). Many of them are player settings that Pinedra Collection sets for Pinedra's
 own games: for your program, offer what makes sense in your own menu or config file, and
-otherwise leave them unset.
+otherwise leave them unset. `12-opengl-es2.md` says which of them the ES2 core's driver takes.
 
 ## Screen and frames
 

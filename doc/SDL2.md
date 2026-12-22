@@ -144,6 +144,7 @@ follow them reads the program's configuration (`ports/doom/run.sh`).
 
 - **OpenGL 1.x, fixed function.** No shaders: no "opengles2" renderer, no
   program that needs GLSL (`SDL_RenderGeometry` works; custom shaders do not).
+  The ES2 profile's core has them (below).
 - **One window**, one GL context at a time. A program may destroy and create
   renderers as often as it likes (until driver 0.5.3 each one lost 16 MB).
 - **`SDL_RenderReadPixels` returns the last finished frame**, not the one

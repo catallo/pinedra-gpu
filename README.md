@@ -35,6 +35,13 @@ There is also **[Pinedra Collection](https://github.com/pinedra-collection/colle
 project: a collection of games, apps and demos for players, with a launcher, that runs on Pinedra GPU.
 Each of its releases ships a tested core and driver, as a game ships its engine.
 
+A second build of the core, the **OpenGL ES 2.0 profile** ("ES2 core"), runs a program for every pixel in
+place of the texture environment, fog and alpha test. It has a driver of its own, Mesa with a Pinedra
+driver in it (`driver/es2/`), for programs that need shaders. The GL core stays the default, and the ES2
+core is not in a release yet. [`doc/SPEC_ES2.md`](doc/SPEC_ES2.md) specifies it,
+[`driver/es2/README.md`](driver/es2/README.md) describes the driver, and the guide has a
+[chapter for porters](sdk/docs/12-opengl-es2.md).
+
 ## Writing programs for Pinedra
 
 [`sdk/docs/`](sdk/docs/) is the guide for porters, and it begins with a
@@ -50,13 +57,15 @@ GPU core, the examples and the toolchain. The SDK comes with each driver release
 | Folder | What |
 |---|---|
 | `doc/SPEC.md` | The architecture specification: formats, algorithms, rounding and ordering, normative |
-| `model/pinedra/` | The specification's executable form, bit-exact, in pure Python without dependencies, and the host side of the driver as the model has it (`model/pinedra/gl/`), which the driver is a C port of |
+| `doc/SPEC_ES2.md` | What differs from it in the OpenGL ES 2.0 profile, normative for that |
+| `model/pinedra/` | The specification's executable form, bit-exact, in pure Python without dependencies, and the host side of the driver as the model has it (`model/pinedra/gl/`), which the driver is a C port of. `model/pinedra/es2/` is the ES2 profile's, `model/es2_c/` the same in C for its driver's checks |
 | `tests/` | The model's tests and the golden scenes (`tests/scenes/`) |
-| `rtl/` | The GPU in SystemVerilog: setup, binner, rasterizer, interpolation, texturing, shading, the tile renderer, scan-out |
+| `rtl/` | The GPU in SystemVerilog: setup, binner, rasterizer, interpolation, texturing, shading, the tile renderer, scan-out. `rtl/es2/` has the ES2 profile's own blocks, the shader core among them |
 | `fpga/own/` | Our own framework, the MiSTer core around the GPU: the top level, the link to MiSTer's main program, HDMI with scaling, the on-screen menu, sound, analog video, and the Quartus project |
-| `sim/` | Verilator benches, one per block and a few for the whole core |
+| `sim/` | Verilator benches, one per block and a few for the whole core (`sim/es2_*`: the ES2 profile's) |
 | `tools/` | Trace replay and comparison (`tools/replay_trace.py`, `tools/compare_png.py`), device tools (`tools/core/`), timing probes and seed sweeps (`tools/probe/`) |
 | `driver/` | The driver: the library (`driver/src/`, with the device and its command ring in `dev.c`, the driver thread on the second core, the fast path, the start animation and the overlay), its headers (`driver/include/`), `pndreplay` to replay a recorded call stream (`driver/replay/`), the host checks and the tools for the MiSTer (`driver/tools/`), the build container (`driver/docker/`) |
+| `driver/es2/` | The ES2 profile's driver: the Gallium driver for Mesa 21.3.9, its build and its checks ([README](driver/es2/README.md)) |
 | `sdk/` | The porters' guide ([`sdk/docs/`](sdk/docs/)), the SDK's header and examples, its CMake toolchain file and container script |
 | `ports/runtime/` | The runtime the ports share: the build of `libGL.so.1` and `libGLU.so.1` (`glu.c`), SDL2 2.30.9 with the Pinedra video, joystick and sound drivers (`sdl2-2.30.9-pinedra.patch`), SDL2_image, SDL2_mixer, sdl12-compat, OpenAL Soft, the MIDI instruments |
 | `doc/` | Besides the specification: the core's data formats and memory map (`CORE.md`), the timing rules (`TIMING.md`), the framework's description (`FRAMEWORK_INTERFACE.md`), the driver thread (`DRIVER_THREAD.md`) and the SDL2 drivers (`SDL2.md`) |
@@ -109,6 +118,10 @@ their slack. `doc/TIMING.md` has the design rules for 100 MHz and the way new bl
 sweep): its scanout and video meter keep the 25 MHz pixel timing, and it reports its clock to the driver
 (`doc/FRAMEWORK_INTERFACE.md` section 29, `doc/CORE.md`'s 0x58).
 
+The ES2 core is the same project compiled with the macro `PND_ES2` (`MACROS=PND_ES2` for the sweep, or
+the line `set_global_assignment -name VERILOG_MACRO "PND_ES2=1"` in `Pinedra.qsf`): `build.sh` then takes
+the profile's file list and makes its tables (`doc/SPEC_ES2.md` section 8).
+
 After a compile that met timing, `./build.sh cores` makes the core files a release carries
 (`output_files/cores/`, named in `fpga/confstr/cores.txt`). To try one on a MiSTer with games, install Pinedra
 Collection and put the new `Pinedra Collection.rbf` in place of its file in `/media/fat/pinedra/config/`.
@@ -140,6 +153,15 @@ ports/runtime/build.sh work                # the whole runtime: SDL2, its add-on
 To try a driver on a MiSTer with games that use it, install Pinedra Collection, which brings a core
 and a driver, and copy `work/runtime/lib/libGL.so.1` over the one in `/media/fat/pinedra/lib/`. Keep a
 copy of the file you replace: update_all or the offline installer's repair puts the released one back.
+
+**The ES2 core's driver** is a build of its own in the same container. It downloads Mesa 21.3.9 the first
+time:
+
+```sh
+driver/es2/build.sh work                   # the MiSTer's libraries: work/es2/arm/lib/
+driver/es2/build.sh work host              # the PC build, on the profile's model in C
+driver/es2/tests/run.sh work               # its checks, on the PC build
+```
 
 ## Contributing
 
