@@ -354,17 +354,11 @@ module tile_renderer #(
     logic [31:0] g_color [2], g_zs [2];      // each buffer's start value
     logic [9:0]  bcnt [2][2];                // per lane, buffer: pixels issued and not yet written
     logic [1:0]  buf_done;                   // no record and no pixel of the buffer left
-    // the resolve: reads of buffer rq between the lanes' pixels
+    // the resolve: reads of buffer rq, beside the lanes' pixels, which are in the other one
     logic        rq;                         // the buffer whose tile resolves next (tiles resolve in order)
     logic        rs_rd;                      // entries of the tile are still to be read
-    logic        rs_take;                    // a read of both lanes this clock (decided a clock before):
-                                             // when something waits for the resolve (rs_urg), when neither
-                                             // lane has a pixel, or else unless the lanes are behind (32
-                                             // pixels in a FIFO) or the sequencer waits for their last
-                                             // pixels of a state slot
-    logic        rs_urg;
+    logic        rs_take;                    // a read of both lanes this clock: rs_rd, a register of its own
     logic [5:0]  rs_row, rs_i;
-    logic        lane_front [2];
     wire  [9:0]  rs_addr = {rq, rs_row[4:0], rs_i[3:0]};
     // every entry of both buffers marked unwritten at a frame's start
     logic        inv_run;
@@ -395,7 +389,6 @@ module tile_renderer #(
                 .ret_v(ret_v), .ret_slot(ret_slot), .wb_v(wb_v), .wb_buf(wb_buf),
                 .g_cur(g_cur), .g_color(g_color), .g_zs(g_zs),
                 .rs_rd(rs_take), .rs_addr(rs_addr),
-                .front_v(lane_front[l]),
                 .direct(dir_mode || inv_run), .dir_we(dir_we[l] || inv_run), .dir_keep(dir_keep && !inv_run), .dir_inval(inv_run), .dir_addr(dir_raddr),
                 .dir_waddr(inv_run ? inv_a : dir_waddr),
                 .dir_color(dir_color[l]), .dir_zs(dir_zs[l]), .dir_color_q(dir_color_q[l]), .dir_zs_q(dir_zs_q[l]),
@@ -662,11 +655,8 @@ module tile_renderer #(
         end
 
         // ---- the resolve, beside the sequencer: once a finished tile's last pixel is written and
-        // the write engine is free, rows x pixel pairs of its buffer are read between pixels ----
+        // the write engine is free, rows x pixel pairs of its buffer are read, one a clock ----
         if (rs_age != 2'd0) rs_age <= rs_age - 2'd1;
-        // the resolve yields the lanes' read port to pixels where a lost lane clock costs: the
-        // lanes behind, or a state slot draining (TIMING.md §3.8)
-        rs_urg <= (state == S_LDEC) || (state == S_LDRAIN) || (state == S_CLEAR_DRAIN) || (state == S_FENCE);
         begin
             logic nrd;
             nrd = rs_rd;
@@ -688,8 +678,7 @@ module tile_renderer #(
                 end else rs_i <= rs_i + 6'd1;
             end
             rs_rd <= nrd;
-            rs_take <= nrd && (rs_urg || (!lane_front[0] && !fifo_dvalid[0] && !lane_front[1] && !fifo_dvalid[1]) ||
-                               (state != S_SNAP && state != S_SNAP_SLOT && fifo_count[0] < 32 && fifo_count[1] < 32));
+            rs_take <= nrd;
         end
         if (rs_run) begin
             if (!rs_rd && rs_p == 3'd0) begin

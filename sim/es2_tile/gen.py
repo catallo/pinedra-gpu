@@ -311,6 +311,25 @@ def early(on):
     return s
 
 
+def crate(mode):
+    """A plane that fills most of 320 x 240 with a texture of 512 x 512 at a texel a pixel, turned by 20 degrees, as a side of
+    the cube in glmark2's texture scene: one varying, the texel before the program. mode 5: with mipmaps; 0: nearest"""
+    import math
+
+    s = Scene(320, 240)
+    s.gpu = Capture(s.mem)
+    s.cw.set_reg(S.DEPTH, 0x1F)
+    s.clear((20, 24, 40, 255))
+    r = random.Random(4)
+    s.texture(0, 512, 512, [tuple(r.randrange(256) for _ in range(4)) for _ in range(1 << 18)], 0, min_filter=mode)
+    s.shader([ins(core.END, op=2, a=src(0), b=src(0), sat=True)], flags=HALF)
+    c, d = math.cos(math.radians(20)) / 512, math.sin(math.radians(20)) / 512
+    v = [(x, y, 0.5, 1.0, (0.2 + x * c - y * d, 0.1 + x * d + y * c)) for x, y in ((0, 0), (0, 240), (320, 240), (320, 0))]
+    s.draw(v, (2,), [0, 1, 2, 0, 2, 3], early=[(0, 0)])
+    s.end(DISCARD)
+    return s
+
+
 def plain(on, load=False, sigs=False, z=False):
     """600 x 450 cleared; with the clear map (`on`), its colour in memory where most bits are set. Small triangles in some
     tiles, a clear of another colour over a block of whole tiles, so tiles kept, written plain and drawn alternate.
@@ -357,6 +376,8 @@ if __name__ == "__main__":
         s = plain(a != "plain0", "load" in a, "sig" in a, a.endswith("z"))
     elif sys.argv[1] in ("picture", "textures"):
         s = picture() if sys.argv[1] == "picture" else textures()
+    elif sys.argv[1].startswith("crate"):
+        s = crate(int(sys.argv[1][5:] or 0))
     elif sys.argv[1].startswith("early"):
         s = early(sys.argv[1] == "early")
     else:
