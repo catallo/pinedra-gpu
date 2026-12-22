@@ -1,9 +1,10 @@
 // Texels fetched before the program (SPEC_ES2 §3.4). Between quad_inputs, the shader core and the texture unit.
 //
-// A register that the state names in EARLY gets the texel at its varying's coordinates, not the varying. quad_inputs puts
-// such a row into its queue like any other and says so here at the same time (`rq`). The request goes out while the row is
-// still in the queue; at the queue's end the row waits for its texels. So no quad holds a context of the core meanwhile,
-// and the program has no TEX for it.
+// The state names varyings in EARLY whose texel the program finds in a register: the varying's own, or one behind the
+// inputs, and then the varying stays. quad_inputs puts such a row into its queue like any other and says so here at the
+// same time (`rq`). The request goes out while the row is still in the queue; at the queue's end the row waits for its
+// texels. So no quad holds a context of the core meanwhile, and the program has no TEX for it. The core takes a row and its
+// texels together, and writes the texels a clock later (sh_core.sv).
 //
 // The core's own requests go first, whole quads at a time: its contexts wait for them. A bit for each quad in the unit says
 // whose it is, as texels come back in the order of the requests. Nothing here can overflow: quad_inputs has at most ROWS
@@ -19,7 +20,7 @@ module early_tex #(parameter int ROWS = 256) (
     input  logic        b_v,
     output logic        b_rdy,
     input  logic        b_tex, b_row, b_last,
-    input  logic [3:0]  b_reg, b_cov,
+    input  logic [3:0]  b_reg, b_treg, b_cov,
     input  logic [1:0]  b_slot,
     input  logic [1:0][95:0] b_d,
     // ---- the core's inputs ----
@@ -29,13 +30,17 @@ module early_tex #(parameter int ROWS = 256) (
     output logic [3:0]  in_reg, in_cov,
     output logic [1:0]  in_slot,
     output logic [1:0][95:0] in_d,
-    // ---- the core's requests; its texels are the unit's while cr_v ----
+    output logic        in_tex,                 // with the row come texels for its register in_treg
+    output logic [3:0]  in_treg,
+    output logic [1:0][95:0] in_td,
+    // ---- the core's requests; its texels are cr_d ----
     input  logic        cq_v, cq_row, cq_bias,
     output logic        cq_rdy,
     input  logic [1:0]  cq_slot,
     input  logic [2:0]  cq_samp,
     input  logic [1:0][95:0] cq_c,
     output logic        cr_v,
+    output logic [1:0][95:0] cr_d,
     // ---- the texture unit ----
     output logic        tq_v, tq_row, tq_bias,
     input  logic        tq_rdy,
@@ -66,26 +71,30 @@ module early_tex #(parameter int ROWS = 256) (
     logic mine, r_row;
     sync_fifo #(.W(1), .DEPTH(256)) u_who (.clk, .rst, .wr(go && !tq_row), .din(sel), .pop(tr_v && r_row), .dout(mine), .dvalid(), .count());
     always_ff @(posedge clk) r_row <= !rst && (r_row ^ tr_v);
-    assign cr_v = tr_v && !mine;
-    logic x_v; logic [1:0][31:0] x_c; logic [1:0][95:0] x_f;
-    logic x_pop;
-    sync_fifo #(.W(64), .DEPTH(ROWS)) u_tx (.clk, .rst, .wr(tr_v && mine), .din(tr_rgba), .pop(x_pop), .dout(x_c), .dvalid(x_v), .count());
+    // as registers of the core, for both
+    logic x_wr, x_v, x_pop; logic [1:0][95:0] x_f;
     genvar n, k;
     generate for (n = 0; n < 2; n = n + 1) begin : g_f
         for (k = 0; k < 4; k = k + 1) begin : c
-            u8_to_f24 u (.u(x_c[n][8*k +: 8]), .f(x_f[n][24*k +: 24]));
+            u8_to_f24 u (.u(tr_rgba[n][8*k +: 8]), .f(x_f[n][24*k +: 24]));
         end
     end endgenerate
-
-    // ---- rows on to the core ----
-    assign b_rdy = (!in_v || in_rdy) && (!b_tex || x_v);
-    assign x_pop = b_v && b_rdy && b_tex;
     always_ff @(posedge clk) begin
-        if (!in_v || in_rdy) begin
-            in_v <= b_v && b_rdy;
-            {in_row, in_last, in_reg, in_cov, in_slot} <= {b_row, b_last, b_reg, b_cov, b_slot};
-            in_d <= b_tex ? x_f : b_d;
+        x_wr <= tr_v && mine && !rst; cr_v <= tr_v && !mine && !rst; cr_d <= x_f;
+    end
+    sync_fifo #(.W(192), .DEPTH(ROWS)) u_tx (.clk, .rst, .wr(x_wr), .din(cr_d), .pop(x_pop), .dout(in_td), .dvalid(x_v), .count());
+
+    // ---- rows on to the core, those with texels when these are here ----
+    logic i_v;
+    assign in_v = i_v && (!in_tex || x_v);
+    assign x_pop = in_v && in_rdy && in_tex;
+    assign b_rdy = !i_v || (in_v && in_rdy);
+    always_ff @(posedge clk) begin
+        if (b_rdy) begin
+            i_v <= b_v;
+            {in_row, in_last, in_reg, in_cov, in_slot, in_tex, in_treg} <= {b_row, b_last, b_reg, b_cov, b_slot, b_tex, b_treg};
+            in_d <= b_d;
         end
-        if (rst) in_v <= 1'b0;
+        if (rst) i_v <= 1'b0;
     end
 endmodule

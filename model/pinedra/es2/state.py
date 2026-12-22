@@ -206,9 +206,10 @@ class StateSnapshot:
         )
 
     def early(self):
-        """The registers that get a texel for their varying before the program: (varying, unit) (ES2 §3.4)"""
+        """The texels before the program: (varying, unit, None for the varying's register or 0 or 1 for that one behind the
+        inputs) (ES2 §3.4)"""
         e = [self.regs[VARYING_SIZE] >> 16 + 8 * k & 255 for k in range(2)]
-        return [(b & 7, b >> 3 & 7) for b in e if b >> 6 & 1]
+        return [(b & 7, b >> 3 & 7, k if b >> 7 else None) for k, b in enumerate(e) if b >> 6 & 1]
 
 
 def blend_word(src=1, dst=0, eq=0):

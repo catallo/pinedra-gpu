@@ -136,9 +136,13 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
 ### 3.4 Texels before the program (level 7)
 
 - `VARYING_SIZE` names up to two registers in `[23:16]` and `[31:24]`: `[2:0]` a varying, `[5:3]` a texture unit, `[6]` on,
-  `[7]` 0. Before the program starts, that register gets the texel of the unit at the varying's x and y (for a cube map x, y
+  `[7]` the varying stays (level 9). Before the program starts, that register gets the texel of the unit at the varying's x and y (for a cube map x, y
   and z), all four components, instead of the varying. The two may not name the same varying. A varying that the draw does not
   have is ignored.
+- **A varying that stays (level 9):** with `[7]` it keeps its register, and the texel goes to a register behind the inputs
+  (varyings, then gl_FragCoord and gl_FrontFacing if they are read): the first one behind them for `[23:16]`, the second for
+  `[31:24]`. These count for `SHADER_SIZE` `[24]` and for the 16 there are. So z and w can carry something else, as a colour of
+  up to two different components, and a quad needs a register less from the planes, which takes two clocks.
 - The texel is the one that `TEX` with the varying as its coordinates and without bias gives, level of detail included.
 - The core asks for the texels while the quad waits for its context, so their latency costs nothing as long as other quads
   are ahead of it, and the program is an instruction shorter. The driver uses this for each read at a varying's own

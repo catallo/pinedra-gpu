@@ -36,6 +36,10 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
     input  logic          in_last,
     input  logic [3:0]    in_cov,
     input  logic [1:0]    in_slot,
+    // with a row, texels for another register of it, or for the same one: then they stay
+    input  logic          in_tex,
+    input  logic [3:0]    in_treg,
+    input  logic [1:0][95:0] in_td,
     // texture requests, a quad's two rows in consecutive entries: each pixel's result, x lowest (tex_request.sv)
     output logic          tq_v,
     input  logic          tq_rdy,
@@ -46,7 +50,7 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
     output logic [1:0][95:0] tq_c,
     // texels in the order of the requests; never refused
     input  logic          tr_v,
-    input  logic [1:0][31:0] tr_rgba,
+    input  logic [1:0][95:0] tr_d,      // as registers
     // finished rows, in the order the quads came; never refused
     output logic          out_v,
     output logic          out_row,
@@ -125,7 +129,8 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
     end
 
     // ---- ALU, and what goes with an instruction beside it ----
-    logic ext_ready; logic [1:0] ext_we; logic [8:0] ext_a; logic [3:0] ext_mask; logic [1:0][95:0] ext_d, res;
+    logic [1:0] ext_ready; logic [1:0][1:0] ext_we; logic [1:0][7:0] ext_a; logic [1:0][3:0] ext_mask; logic [1:0][1:0][95:0] ext_d;
+    logic [1:0][95:0] res;
     wire [1:0] is_run = {run[is_q][{is_row, 1'b1}], run[is_q][{is_row, 1'b0}]};
     sh_alu u_alu (.clk, .wr(is_v && (is.kind == K_ALU || is.kind == K_SCL)), .quad(is_q[QB-1:1]), .row(is_row),
         .nar(is_n), .insn(is), .mask(is_n ? run[is_q] : {is_run & {2{is_row}}, is_run & {2{!is_row}}}),
@@ -149,14 +154,15 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
     // ---- a quad becomes ready again ----
     // plain: so that the next issue is 16 clocks after this one, when the result is in the registers.
     // kill, break: when run[] and alive[] hold the result. Loop start and end: at once, the state is written.
-    logic [NQ-1:0] wake; logic tx_wake, in_wake; logic [QB-1:0] tx_wq;
+    logic [NQ-1:0] wake; logic tx_wake, in_wake, s_go, s_last; logic [QB-1:0] tx_wq, s_q;
     always_comb begin
         wake = '0;
         if (is_v && !is_row && (is.kind == K_LOOP || is.kind == K_ENDLOOP)) wake[is_q] = 1'b1;
         if (gv[10] && !g[10].row && (g[10].kind == K_ALU || g[10].kind == K_SCL)) wake[g[10].q] = 1'b1;
         if (gv[11] && !g[11].row && (g[11].kind == K_KILL || g[11].kind == K_BRK)) wake[g[11].q] = 1'b1;
         if (tx_wake) wake[tx_wq] = 1'b1;
-        if (in_wake) wake[tail] = 1'b1;
+        if (in_wake && !in_tex) wake[tail] = 1'b1;
+        if (s_go && s_last) wake[s_q] = 1'b1;   // its last row's texels are written too
     end
 
     // ---- results that are not register writes ----
@@ -186,34 +192,45 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
     sync_fifo #(.W(11+QB), .DEPTH(2*NQ)) u_tt (.clk, .rst(r), .wr(tq_wr), .din({gl.row, gl.q, gl.dst, gl.wmask, gl.run}),
         .pop(tx_pop),
         .dout({tt_row, tt_q, tt_dst, tt_mask, tt_run}), .dvalid(tt_v), .count());
-    logic [1:0][95:0] tf, tr_h, tx_d;       // converted before the FIFO: the block's output is slow
-    sync_fifo #(.W(192), .DEPTH(2*NQ)) u_tr (.clk, .rst(r), .wr(tr_v), .din(tf), .pop(tx_pop),
+    logic [1:0][95:0] tr_h, tx_d;
+    sync_fifo #(.W(192), .DEPTH(2*NQ)) u_tr (.clk, .rst(r), .wr(tr_v), .din(tr_d), .pop(tx_pop),
         .dout(tr_h), .dvalid(tr_hv), .count());
     logic tx_v, tx_row; logic [QB-1:0] tx_q; logic [3:0] tx_dst, tx_mask; logic [1:0] tx_run;
-    generate for (n = 0; n < 2; n = n + 1) begin : g_tf
-        for (k = 0; k < 4; k = k + 1) begin : c
-            u8_to_f24 u (.u(tr_rgba[n][8*k +: 8]), .f(tf[n][24*k +: 24]));
-        end
-    end endgenerate
-    assign tx_pop = tr_hv && tt_v && (!tx_v || ext_ready);
+    wire   tx_go = tx_v && ext_ready[tx_row];
+    assign tx_pop = tr_hv && tt_v && (!tx_v || tx_go);
     always_ff @(posedge clk) begin
-        if (!tx_v || ext_ready) begin
+        if (!tx_v || tx_go) begin
             tx_v <= tr_hv && tt_v; tx_d <= tr_h;
             {tx_row, tx_q, tx_dst, tx_mask, tx_run} <= {tt_row, tt_q, tt_dst, tt_mask, tt_run};
         end
-        tx_wake <= tx_v && ext_ready && tx_row; tx_wq <= tx_q;
+        tx_wake <= tx_go && tx_row; tx_wq <= tx_q;
         if (r) begin tx_v <= 1'b0; tx_wake <= 1'b0; end
     end
 
     // ---- register writes from outside: texels first, then inputs ----
+    // The texels that come with an input's row are written a clock after it, beside the next row, which is the quad's other
+    // one or the next quad's: each row has its own memory blocks. As rows alternate, no clock is lost
+    logic s_v, s_row; logic [3:0] s_reg; logic [1:0][95:0] s_d;
     wire   in_half = s_half[in_slot];
     wire   in_skip = in_v && !in_half && tail[0] && !used[QB];
-    assign in_rdy = !used[QB] && (in_half || (!tail[0] && !(&used[QB-1:0]))) && ext_ready && !tx_v && !r;
+    assign s_go = s_v && ext_ready[s_row] && !(tx_v && tx_row == s_row);
+    assign in_rdy = !used[QB] && (in_half || (!tail[0] && !(&used[QB-1:0]))) && ext_ready[in_row] && !tx_v && (!s_v || (s_go && s_row != in_row)) && !r;
     wire   in_go = in_v && in_rdy;
     assign in_wake = in_go && in_last;
-    always_comb begin
-        if (tx_v) begin ext_we = tx_run; ext_a = {tx_q[QB-1:1], tx_row, tx_dst}; ext_mask = tx_mask; ext_d = tx_d; end
-        else begin ext_we = {2{in_go}}; ext_a = {tail[QB-1:1], in_row, at8(in_reg, tail)}; ext_mask = 4'hF; ext_d = in_d; end
+    always_ff @(posedge clk) begin
+        if (s_go) s_v <= 1'b0;
+        if (in_go) begin
+            s_v <= in_tex; s_row <= in_row; s_last <= in_last; s_q <= tail; s_reg <= at8(in_treg, tail); s_d <= in_td;
+        end
+        if (r) s_v <= 1'b0;
+    end
+    always_comb for (int w = 0; w < 2; w++) begin
+        ext_we[w] = {2{s_go && s_row == w[0]}}; ext_a[w] = {s_q[QB-1:1], s_reg}; ext_mask[w] = 4'hF; ext_d[w] = s_d;
+        if (tx_v ? tx_row == w[0] : !(s_v && s_row == w[0]) && in_row == w[0]) begin
+            ext_we[w] = tx_v ? tx_run : {2{in_go}};
+            ext_a[w] = tx_v ? {tx_q[QB-1:1], tx_dst} : {tail[QB-1:1], at8(in_reg, tail)};
+            ext_mask[w] = tx_v ? tx_mask : 4'hF; ext_d[w] = tx_v ? tx_d : in_d;
+        end
     end
 
     // ---- colours: to 8 bits, kept until the quad's turn ----

@@ -272,12 +272,14 @@ module tile_renderer #(
         .st_wr(st_wr), .st_slot(nsl), .st_sizes(regs2[3][15:0]), .st_early(regs2[3][31:16]), .st_coord(regs2[1][22]), .st_face(regs2[1][23]), .st_window(regs2[4]),
         .room(room), .is_px(is_px), .is_slot(is_slot), .slot_use(step_slots), .idle(s_idle),
         .in_v(b_v), .in_rdy(b_rdy), .in_row(b_row), .in_last(b_last), .in_reg(b_reg), .in_cov(b_cov), .in_slot(b_slot), .in_d(b_d),
-        .in_tex(b_tex), .rq_v(rq_v), .rq_row(rq_row), .rq_slot(rq_slot), .rq_samp(rq_samp), .rq_c(rq_c),
+        .in_tex(b_tex), .in_treg(b_treg), .rq_v(rq_v), .rq_row(rq_row), .rq_slot(rq_slot), .rq_samp(rq_samp), .rq_c(rq_c),
         .m_pop(sh_v), .m_v(m_v), .m_slot(m_slot), .m_at(m_at), .m_cov(m_cov), .m_front(m_front), .m_z(m_z));
     logic        b_v, b_rdy, b_tex, b_row, b_last, rq_v, rq_row;
     logic [1:0]  b_slot, rq_slot;
     logic [2:0]  rq_samp;
-    logic [3:0]  b_reg, b_cov;
+    logic [3:0]  b_reg, b_treg, b_cov, in_treg;
+    logic        in_tex;
+    logic [1:0][95:0] in_td, cr_d;
     logic [1:0][95:0] b_d;
     logic [1:0][71:0] rq_c;
     logic        cq_v, cq_rdy, cq_row, cq_bias, cr_v;
@@ -286,8 +288,9 @@ module tile_renderer #(
     logic [1:0][95:0] cq_c;
     early_tex u_early (
         .clk(clk), .rst(rst), .rq_v(rq_v), .rq_row(rq_row), .rq_slot(rq_slot), .rq_samp(rq_samp), .rq_c(rq_c),
-        .b_v(b_v), .b_rdy(b_rdy), .b_tex(b_tex), .b_row(b_row), .b_last(b_last), .b_reg(b_reg), .b_cov(b_cov), .b_slot(b_slot), .b_d(b_d),
+        .b_v(b_v), .b_rdy(b_rdy), .b_tex(b_tex), .b_row(b_row), .b_last(b_last), .b_reg(b_reg), .b_treg(b_treg), .b_cov(b_cov), .b_slot(b_slot), .b_d(b_d),
         .in_v(in_v), .in_rdy(in_rdy), .in_row(in_row), .in_last(in_last), .in_reg(in_reg), .in_cov(in_cov), .in_slot(in_slot), .in_d(in_d),
+        .in_tex(in_tex), .in_treg(in_treg), .in_td(in_td), .cr_d(cr_d),
         .cq_v(cq_v), .cq_rdy(cq_rdy), .cq_row(cq_row), .cq_slot(cq_slot), .cq_samp(cq_samp), .cq_bias(cq_bias), .cq_c(cq_c), .cr_v(cr_v),
         .tq_v(tq_v), .tq_rdy(tq_rdy), .tq_row(tq_row), .tq_slot(tq_slot), .tq_samp(tq_samp), .tq_bias(tq_bias), .tq_c(tq_c),
         .tr_v(tr_v), .tr_rgba(tr_rgba));
@@ -295,8 +298,9 @@ module tile_renderer #(
         .clk(clk), .rst(rst), .prog_we(prog_we), .prog_a(ld_a), .prog_d(prog_d), .uni_we(uni_we), .uni_a(ld_a[7:0]), .uni_d(uni_d),
         .cfg_we(cfg_we), .cfg_slot(cur_slot), .cfg_pc({pb_bank, 8'd0}), .cfg_u({ub_bank, 6'd0}), .cfg_half(regs2[1][24]), .cfg_nar(regs2[1][25]),
         .in_v(in_v), .in_rdy(in_rdy), .in_row(in_row), .in_reg(in_reg), .in_d(in_d), .in_last(in_last), .in_cov(in_cov), .in_slot(in_slot),
+        .in_tex(in_tex), .in_treg(in_treg), .in_td(in_td),
         .tq_v(cq_v), .tq_rdy(cq_rdy), .tq_row(cq_row), .tq_slot(cq_slot), .tq_samp(cq_samp), .tq_bias(cq_bias), .tq_c(cq_c),
-        .tr_v(cr_v), .tr_rgba(tr_rgba),
+        .tr_v(cr_v), .tr_d(cr_d),
         .out_v(sh_v), .out_row(sh_row), .out_alive(sh_alive), .out_rgba(sh_rgba), .idle(sh_idle));
 
     logic        tq_v, tq_rdy, tq_row, tq_bias, tr_v;

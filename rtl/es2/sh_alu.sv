@@ -73,12 +73,12 @@ module sh_alu import sh_pkg::*; (
     input  logic        nar,            // both rows at once
     input  insn_t       insn,
     input  logic [3:0]  mask,           // pixels that write, row 1's above row 0's
-    // writes of a row from texture and interpolation; taken when ext_ready is high
-    input  logic [1:0]  ext_we,         // a bit a pixel
-    input  logic [8:0]  ext_a,          // quad, row, register
-    input  logic [3:0]  ext_mask,       // components
-    input  logic [1:0][95:0] ext_d,
-    output logic        ext_ready,
+    // writes from texture and interpolation, for each row; taken when its ext_ready is high
+    input  logic [1:0][1:0] ext_we,     // a bit a pixel
+    input  logic [1:0][7:0] ext_a,      // quad, register
+    input  logic [1:0][3:0] ext_mask,   // components
+    input  logic [1:0][1:0][95:0] ext_d,
+    output logic [1:0]  ext_ready,
     input  logic        uni_we,
     input  logic [7:0]  uni_a,
     input  logic [95:0] uni_d,
@@ -108,7 +108,7 @@ module sh_alu import sh_pkg::*; (
         dw <= {dw[LAT-1:1], {quad, row, insn.dst}}; dm <= {dm[LAT-1:1], insn.wmask}; dk <= {dk[LAT-1:1], mask};
     end
     initial v = '0;
-    assign ext_ready = !(v[LAT] && (dn[LAT] || dw[LAT][4] == ext_a[4]));
+    assign ext_ready = ~({2{v[LAT]}} & (dn[LAT] ? 2'b11 : dw[LAT][4] ? 2'b10 : 2'b01));
 
     logic [95:0] uq;
     sh_ram #(.AW(8)) uni (.clk, .we(uni_we), .be('1), .wa(uni_a), .ra(insn.u), .wd(uni_d), .rd(uq));
@@ -139,13 +139,13 @@ module sh_alu import sh_pkg::*; (
         logic [1:0][95:0] ra, rb, rc; logic [95:0] b3, vec, al, cl; logic [23:0] sc;
         for (w = 0; w < 2; w = w + 1) begin : rows
             logic we, own; logic [11:0] be; logic [7:0] wa; logic [95:0] wd;
-            assign own = v[LAT] && (dn[LAT] || dw[LAT][4] == w[0]);
+            assign own = !ext_ready[w];
             always_comb begin
                 logic [3:0] m; logic [95:0] t;
                 t = res[n];
                 if (dn[LAT]) t = {2{res[n][48*w +: 48]}};
                 if (own) begin we = dk[LAT][2*w + n]; wa = {dw[LAT][8:5], dw[LAT][3:0]}; wd = t; m = dm[LAT]; end
-                else begin we = ext_we[n] && ext_a[4] == w[0]; wa = {ext_a[8:5], ext_a[3:0]}; wd = ext_d[n]; m = ext_mask; end
+                else begin we = ext_we[w][n]; wa = ext_a[w]; wd = ext_d[w][n]; m = ext_mask[w]; end
                 for (int j = 0; j < 12; j++) be[j] = m[j/3];
             end
             sh_ram #(.AW(8)) ma (.clk, .we, .be, .wa, .ra({quad, insn.a.r}), .wd, .rd(ra[w]));

@@ -38,7 +38,7 @@ module quad_inputs #(parameter int NB = 2, BW = $clog2(NB)) (    // tile buffers
     input  logic        st_wr,
     input  logic [1:0]  st_slot,
     input  logic [15:0] st_sizes,               // VARYING_SIZE
-    input  logic [15:0] st_early,               // its upper half: two of {-, on, unit, varying}
+    input  logic [15:0] st_early,               // its upper half: two of {keep, on, unit, varying}
     input  logic        st_coord, st_face,
     input  logic [31:0] st_window,
     // ---- pixels begun: for the renderer's counts ----
@@ -54,7 +54,8 @@ module quad_inputs #(parameter int NB = 2, BW = $clog2(NB)) (    // tile buffers
     output logic [3:0]  in_reg, in_cov,
     output logic [1:0]  in_slot,
     output logic [1:0][95:0] in_d,
-    output logic        in_tex,                 // the row's texels come in its place (early_tex.sv)
+    output logic        in_tex,                 // the row's texels go to a register (early_tex.sv):
+    output logic [3:0]  in_treg,                // the same one, or one behind the inputs
     // ---- such a row on its way into the queue: its coordinates ----
     output logic        rq_v, rq_row,
     output logic [1:0]  rq_slot,
@@ -196,7 +197,7 @@ module quad_inputs #(parameter int NB = 2, BW = $clog2(NB)) (    // tile buffers
     // ------------------------------------------------------------------ what goes with a row of a register
     typedef struct packed {
         logic v, row, first, last, coord, front; logic [3:0] r, cov; logic [BW+1:0] slot; logic [3:0][1:0] fix; logic [10:0] x, y;
-        logic [31:0] win; logic [1:0] ctx; logic tex; logic [2:0] samp;
+        logic [31:0] win; logic [1:0] ctx; logic tex; logic [2:0] samp; logic [3:0] tr;
     } row_t;
     localparam int RL = 3 + PL;                 // issue to `val`, and the clock that makes the dividers' inputs
     localparam logic [1:0] F_DIV = 2'd0, F_0 = 2'd1, F_1 = 2'd2, F_M1 = 2'd3;
@@ -211,8 +212,10 @@ module quad_inputs #(parameter int NB = 2, BW = $clog2(NB)) (    // tile buffers
         for (int c = 0; c < 4; c++)
             r0.fix[c] = is_var && c[1:0] <= sz || r0.coord ? F_DIV : c == 3 ? F_1 : F_0;
         if (is_face) r0.fix[0] = wk.front ? F_1 : F_M1;
+        r0.tr = wr;
         for (int k = 0; k < 2; k++) if (is_var && wk.early[8*k + 6] && wk.early[8*k +: 3] == wr[2:0]) begin
             r0.tex = 1'b1; r0.samp = wk.early[8*k + 3 +: 3];
+            if (wk.early[8*k + 7]) r0.tr = wk.last + 4'd1 + 4'(k);
         end
     end
     always_ff @(posedge clk) begin
@@ -271,8 +274,8 @@ module quad_inputs #(parameter int NB = 2, BW = $clog2(NB)) (    // tile buffers
         zz[n] <= zsat(val[5][n]);
     end
 
-    typedef struct packed { logic row, last; logic [3:0] r, cov; logic [1:0] slot; logic [3:0][1:0] fix; logic tex; logic [2:0] samp; } side_t;
-    side_t si, so; assign si = {rd.row, rd.last, rd.r, rd.cov, rd.slot[1:0], rd.fix, rd.tex, rd.samp};
+    typedef struct packed { logic row, last; logic [3:0] r, cov; logic [1:0] slot; logic [3:0][1:0] fix; logic tex; logic [2:0] samp; logic [3:0] tr; } side_t;
+    side_t si, so; assign si = {rd.row, rd.last, rd.r, rd.cov, rd.slot[1:0], rd.fix, rd.tex, rd.samp, rd.tr};
     delay_ram #(.W($bits(side_t)), .D(DL)) u_side (.clk, .din(si), .dout(so));
     logic [1:0] ov; logic [1:0][3:0][23:0] vd, vf;
     generate for (l = 0; l < 2; l = l + 1) begin : dv_
@@ -282,16 +285,16 @@ module quad_inputs #(parameter int NB = 2, BW = $clog2(NB)) (    // tile buffers
         always_comb for (int c = 0; c < 4; c++)
             vf[l][c] = so.fix[c] == F_DIV ? vd[l][c] : so.fix[c] == F_0 ? 24'd0 : {so.fix[c] == F_M1, 23'h3F0000};
     end endgenerate
-    logic b_wr; logic [204:0] b_di; logic [2:0] b_samp;
+    logic b_wr; logic [208:0] b_di; logic [2:0] b_samp;
     always_ff @(posedge clk) begin
         b_wr <= ov[0] && !rst;
         b_samp <= so.samp;
-        b_di <= {so.tex, so.row, so.last, so.r, so.cov, so.slot, vf};
+        b_di <= {so.tr, so.tex, so.row, so.last, so.r, so.cov, so.slot, vf};
     end
     assign rq_v = b_wr && b_di[204]; assign rq_row = b_di[203]; assign rq_slot = b_di[193:192]; assign rq_samp = b_samp;
     assign rq_c = {b_di[167:96], b_di[71:0]};
-    sync_fifo #(.W(205), .DEPTH(BD)) u_b (.clk, .rst, .wr(b_wr), .din(b_di), .pop(in_v && in_rdy),
-        .dout({in_tex, in_row, in_last, in_reg, in_cov, in_slot, in_d}), .dvalid(in_v), .count());
+    sync_fifo #(.W(209), .DEPTH(BD)) u_b (.clk, .rst, .wr(b_wr), .din(b_di), .pop(in_v && in_rdy),
+        .dout({in_treg, in_tex, in_row, in_last, in_reg, in_cov, in_slot, in_d}), .dvalid(in_v), .count());
 
     // ------------------------------------------------------------------ rows for the pixels behind the core
     logic mw; logic [BW+61:0] md;

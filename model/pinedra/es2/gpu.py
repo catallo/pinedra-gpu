@@ -283,13 +283,15 @@ class Gpu:
                 self.banks[0].use(sh["prog"], sh["n"])
                 self.banks[1].use(sh["uni"], sh["slots"])
             self.stats["quads"] += 1
-            regs = [(varyings(rec, *p, sh["coord"], sh["face"], state.regs[WINDOW]) + [[0] * 4] * 16)[:16] for p in pix]
+            regs = [varyings(rec, *p, sh["coord"], sh["face"], state.regs[WINDOW]) for p in pix]
+            behind = len(regs[0])
+            regs = [(r + [[0] * 4] * 16)[:16] for r in regs]
             regs = [[list(v) for v in r] for r in regs]
-            for var, unit in state.early():
+            for var, unit, stays in state.early():
                 if var < len(rec.var):
                     texels = texture(unit, [regs[p][var][:3] + [0] for p in range(4)], False)
                     for p in range(4):
-                        regs[p][var] = [conv.u8_to_f24(x) for x in texels[p]]
+                        regs[p][var if stays is None else behind + stays] = [conv.u8_to_f24(x) for x in texels[p]]
             alive, color, steps = core.quad(prog, 0, uni, 0, regs, cov, texture, full=True)
             self.stats["instructions"] += steps
             for i, (px, py) in enumerate(pix):

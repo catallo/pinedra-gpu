@@ -175,13 +175,16 @@ def random_draws(r, s, w, h, shaders, textures, count):
             s.cw.clear(*(r.random() < 0.6 for _ in range(3)))
         coord, face = (r.random() < 0.4, r.random() < 0.4) if inputs else (r.random() < 0.1, False)
         coord, face = coord or inputs > 8, face or inputs > 9
-        low = max(0, inputs - coord - face)
+        # texels for registers behind the inputs, the program's last ones
+        stay = r.randrange(1, 3) if 2 < inputs <= 10 and r.random() < 0.4 else 0
+        low = max(stay, inputs - coord - face - stay)
         sizes = [r.randrange(1, 5) for _ in range(r.randrange(low, 9) if r.random() < 0.3 else min(8, low))]
-        half = max(sh.regs, len(sizes) + coord + face) <= 8 and r.random() < 0.7
+        half = max(sh.regs, len(sizes) + coord + face + stay) <= 8 and r.random() < 0.7
         s.cw.set_reg(S.SHADER_SIZE, sh.size | coord * COORD | face * FACE | half * HALF)
         early = []
-        if sizes and r.random() < 0.5:
-            early = [(v, r.randrange(8)) for v in r.sample(range(len(sizes)), min(len(sizes), r.choice([1, 1, 2])))]
+        if sizes and (stay or r.random() < 0.5):
+            early = [(v, r.randrange(8)) for v in r.sample(range(len(sizes)), min(len(sizes), max(stay, r.choice([1, 1, 2]))))]
+            early = [e + (True,) if k < stay else e for k, e in enumerate(early)]
         s.draw(vertices(r, w, h, r.choice([1, 2, 6]), sizes), sizes, early=early)
 
 
@@ -293,29 +296,35 @@ def textures():
     return s
 
 
-def early(on):
-    """Two planes with a texture times a colour, as glmark2's texture scene: the texel by TEX, or before the program"""
+def early(on, mode=5):
+    """Two planes with a texture times a colour, as glmark2's texture scene: the texel by TEX, or before the program. 2: with
+    the colour in the coordinates' varying, which stays"""
     s = Scene(320, 240)
     s.gpu = Capture(s.mem)
     s.cw.set_reg(S.DEPTH, 0x1F)
     s.clear((20, 24, 40, 255))
     r = random.Random(3)
-    s.texture(0, 256, 256, [tuple(r.randrange(256) for _ in range(4)) for _ in range(65536)], 0, min_filter=5)
+    s.texture(0, 256, 256, [tuple(r.randrange(256) for _ in range(4)) for _ in range(65536)], 0, min_filter=mode)
     prog = [ins(core.END, op=7, a=src(0), b=src(1), sat=True)]
     if not on:
         prog = [ins(core.TEX, op=2, dst=1, a=src(1), b=src(1), samp=0)] + prog
+    if on == 2:
+        prog = [ins(core.END, op=7, a=src(0, swz=(2, 2, 2, 3)), b=src(1), sat=True)]
     s.shader(prog, flags=HALF)
     for k in range(2):
         pts = [(4, 4 + 118 * k, 0.5, 1.0), (4, 116 + 118 * k, 0.5, 1.0), (312, 116 + 118 * k, 0.5, 1.0), (312, 4 + 118 * k, 0.5, 1.0)]
         v = [(*p, (0.9, 0.8, 0.7, 1.0), uv) for p, uv in zip(pts, [(0, 0), (0, 1), (2, 1), (2, 0)])]
-        s.draw(v, (4, 2), [0, 1, 2, 0, 2, 3], early=[(1, 0)] if on else [])
+        if on == 2:
+            v = [(*a[:4], (*a[5], 0.8, 1.0)) for a in v]
+        s.draw(v, (4,) if on == 2 else (4, 2), [0, 1, 2, 0, 2, 3], early=[(0, 0, True)] if on == 2 else [(1, 0)] if on else [])
     s.end(DISCARD)
     return s
 
 
-def crate(mode):
+def crate(mode, colour=0):
     """A plane that fills most of 320 x 240 with a texture of 512 x 512 at a texel a pixel, turned by 20 degrees, as a side of
-    the cube in glmark2's texture scene: one varying, the texel before the program. mode 5: with mipmaps; 0: nearest"""
+    the cube in glmark2's texture scene: one varying, the texel before the program. mode 5: with mipmaps; 0: nearest. colour 1: and a colour in a varying of its own;
+    2: in the coordinates' varying, which stays"""
     import math
 
     s = Scene(320, 240)
@@ -324,10 +333,15 @@ def crate(mode):
     s.clear((20, 24, 40, 255))
     r = random.Random(4)
     s.texture(0, 512, 512, [tuple(r.randrange(256) for _ in range(4)) for _ in range(1 << 18)], 0, min_filter=mode)
-    s.shader([ins(core.END, op=2, a=src(0), b=src(0), sat=True)], flags=HALF)
+    grey = src(1) if colour < 2 else src(0, swz=(2, 2, 2, 3))
+    s.shader([ins(core.END, op=7, a=src(colour - 1), b=grey, sat=True) if colour else ins(core.END, op=2, a=src(0), b=src(0), sat=True)], flags=HALF)
     c, d = math.cos(math.radians(20)) / 512, math.sin(math.radians(20)) / 512
     v = [(x, y, 0.5, 1.0, (0.2 + x * c - y * d, 0.1 + x * d + y * c)) for x, y in ((0, 0), (0, 240), (320, 240), (320, 0))]
-    s.draw(v, (2,), [0, 1, 2, 0, 2, 3], early=[(0, 0)])
+    if colour == 1:
+        v = [(*a, (0.8, 0.8, 0.8, 1.0)) for a in v]
+    if colour == 2:
+        v = [(*a[:4], (*a[4], 0.8, 1.0)) for a in v]
+    s.draw(v, [(2,), (2, 4), (4,)][colour], [0, 1, 2, 0, 2, 3], early=[(0, 0, True) if colour == 2 else (0, 0)])
     s.end(DISCARD)
     return s
 
@@ -379,9 +393,9 @@ if __name__ == "__main__":
     elif sys.argv[1] in ("picture", "textures"):
         s = picture() if sys.argv[1] == "picture" else textures()
     elif sys.argv[1].startswith("crate"):
-        s = crate(int(sys.argv[1][5:] or 0))
+        s = crate(int(sys.argv[1][5:6] or 0), int(sys.argv[1][6:] or 0))
     elif sys.argv[1].startswith("early"):
-        s = early(sys.argv[1] == "early")
+        s = early({"early": 1, "early0": 0, "early2": 2}[sys.argv[1].rstrip("n")], 0 if sys.argv[1][-1] == "n" else 5)
     else:
         s = random_frame(int(sys.argv[1]))
     before, after, g = s.gpu.before, s.mem.data, s.gpu
