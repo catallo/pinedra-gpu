@@ -276,7 +276,7 @@ for it, and never for the other.
   core's levels, so the list at 0x10 is its list (that list's clauses on
   drawing are the GL core's alone). The GL core's interface level is its
   own level. A variant's is the GL level of the shared files it was built
-  with: 21 in the ES2 profile's core at its levels 1 to 4.
+  with: 21 in the ES2 profile's core at its levels 1 to 10.
 
 Why two numbers: Pinedra Collection's daemon offered the OSD's "Quit to
 Pinedra Collection" from level 17 of the word at 0x14. The ES2 profile's

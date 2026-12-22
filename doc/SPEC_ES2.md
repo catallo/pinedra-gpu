@@ -293,7 +293,7 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
   1 / x and 1 / sqrt(abs(x)). Level 3 added the dot product of §3.2; on level 2 it gives a derivative. Level 4 added MIN and MAX blending (§6); before it, equation 3 gives `D·fd − S·fs`. Level 5 added the clear map of §7; before it, `SET_CLEAR_MAP` is a bad packet. Level 6 added its signatures; before it, `SIGS` is not looked at. Level 7 added the texels of §3.4. Level 8 added the fraction of §3.2 and the narrow instructions of §3.3; before it, `SCL` 7 gives a dot product, and `nn` and `SHADER_SIZE` `[25]` are not looked at. Level 9 let the varying of such a texel stay (§3.4). Level 10 added the narrow `END` of §3.3; before it, an `END` that is marked as narrow gives wrong colours. The version at 0x58 is as in the GL core.
   The level is the profile's driver's alone. What the core shares with the GL core has the GL core's level of the
   shared files it was built with, its interface level, and that is what every other program asks for (`CORE.md` §6,
-  "Levels"): 21 at levels 1 to 4. A build with newer shared files raises the profile's level too, and writes the
+  "Levels"): 21 at levels 1 to 10. A build with newer shared files raises the profile's level too, and writes the
   interface level at 0xC0.
 - **Macro:** **`PND_ES2`**, in the way of `PND_CLK125`. The project's file list chooses the modules, and the
   macro only the instances that differ in name or ports. That is one: `core_top` in `fpga/own/pinedra_top.sv`, with
@@ -356,6 +356,9 @@ warning. The model used there is the C version in `model/es2_c/`.
 - The shader core alone, in a harness like `rtl/probe/fmax`: 6,641 ALMs, 79 memory blocks, 133 to 137 MHz.
 - The whole core in Pinedra's own framework, Quartus 17.0.2: 35,354 to 35,436 ALMs (84 %), 98 DSP blocks, 482 memory
   blocks. Seeds 4, 5 and 6 meet 100 MHz in all corners, the closest by 0.030 ns. (Level 1: 34,908 to 35,106 ALMs.)
+- Level 10 (2026-12-22), at 125 MHz (`PND_CLK125`): 41,119 ALMs (98 %), 100 DSP blocks, 536 memory blocks (97 %). Of five
+  seeds two meet 125 MHz in all corners: 9 (setup 0.223 ns, hold 0.046 ns) and 6 (0.097 and 0.018 ns). Seeds 4, 3 and 11
+  miss setup by 0.037, 0.123 and 0.587 ns.
 - The core starts one instruction for a quad every two clocks, or a narrow one (§3.3) every clock. A program of one texture read and one
   multiplication takes 8 clocks a quad in simulation, with texels 60 clocks after their request.
 - Setup is a pipeline over the triangles' components: a triangle takes 11 clocks for each component of its varyings and 22
@@ -370,7 +373,7 @@ warning. The model used there is the C version in `model/es2_c/`.
 
 Sections 1 to 8 are in RTL. On a MiSTer the core has run random scenes (`tools/core/run_es2.py`), with the memory equal
 to the model's in every word. The Mesa driver of §9 runs on it too, with
-results equal to the model's in every byte of its 49 test scenes.
+results equal to the model's in every byte of its 62 test scenes.
 
 ## 12. Decisions log
 
@@ -393,3 +396,8 @@ results equal to the model's in every byte of its 49 test scenes.
 | E15 | Larger targets in pieces | The binner's list keeps its length |
 | E16 | A derivative is a multiply-add with operands of two pixels | The arithmetic is there. `dFdy` is another row in two read addresses, `dFdx` a multiplexer in front of two operands |
 | E17 | MIN and MAX blending are equation code 3, the source factor's lowest bit chooses | `BLEND` and `BLEND_ALPHA` keep their layout; GL's MIN and MAX do not use the factors |
+| E18 | A map of clear tiles in memory, which the driver gives and answers for (level 5) | The core cannot see who else writes a target. `FORGET` is one bit where the driver does not know |
+| E19 | A CRC-32C for each tile, not a comparison with memory (level 6) | A comparison reads what it is to save. A wrong match is a chance of 2^-32 for each tile that changes, and `PND_ES2_SIGS=0` turns it off |
+| E20 | Texels at a varying's own coordinates come before the program (level 7) | Most programs read so. The latency falls into the time in which a quad waits for its context |
+| E21 | The program marks its narrow instructions in advance (levels 8 and 10) | The core picks an instruction before it has read it |
+| E22 | The varying of such a texel may stay, and the texel goes behind the inputs (level 9) | z and w then carry a second varying, and a register less from the planes is two clocks a quad |
