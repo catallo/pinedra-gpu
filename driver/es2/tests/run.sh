@@ -13,7 +13,8 @@
 # 2. The scenes: scenes.c draws each scene with the driver on the C model of the core (PND_ES2_GPU=model); each
 #    picture must have its recorded SHA-256 (check_scenes.py, goldens.json; without NEON, goldens_nodirect.json over
 #    it). The same scenes drawn by softpipe are compared with them for information (compare.py).
-# 3. The pictures left to the scaler, depth and stencil loaded and kept, the alpha of RGB textures, and Pinedra's
+# 3. The pictures left to the scaler, depth and stencil loaded and kept, the alpha of RGB textures, the names that the
+#    extension string must not have (extensions.c), and Pinedra's
 #    performance overlay at the swap (overlay.c, check_overlay.py): the program's next frame as without it, the panel
 #    at the top right and nothing else changed, its draws in the program's frame.
 # 4. Clear maps (cmap.c): frames of a clear and a square, with what the CPU writes into the target between them, read
@@ -81,6 +82,10 @@ while read -r w c a; do
     n=$((n + 1)); [ "$a" = 255 ] || { echo "$c: alpha $a, expected 255"; bad=1; }
 done < <(GALLIUM_DRIVER=pinedra PND_ES2_GPU=model $H/alpha 2> /dev/null | grep "^case ")
 [ $n = 7 ] || { echo "the alpha cases gave $n results, not 7"; bad=1; }
+echo "== What the core cannot do is not in the extension string"
+GALLIUM_DRIVER=pinedra PND_ES2_GPU=model $H/extensions > /tmp/ext.log 2>&1 || bad=1
+n=$(grep -cE "^case .* (absent|ok)$" /tmp/ext.log || true)
+[ "$n" = 18 ] || { grep -vE " (absent|ok)$" /tmp/ext.log; echo "the extension cases: $n of 18 ok"; bad=1; }
 echo "== Clear maps: tiles that hold the colour of the clear are not written again (PND_ES2_STATS=1)"
 GALLIUM_DRIVER=pinedra PND_ES2_GPU=model PND_ES2_STATS=1 $H/cmap > /tmp/cmap.log 2>&1 || bad=1
 n=$(grep -c "^case .* ok$" /tmp/cmap.log || true)

@@ -55,9 +55,11 @@ ES2 core is for programs that have none.
 - **Extensions of use to ports:** `GL_OES_standard_derivatives`, `GL_EXT_blend_minmax`,
   `GL_OES_element_index_uint`, `GL_OES_vertex_array_object`, `GL_OES_packed_depth_stencil`,
   `GL_EXT_texture_format_BGRA8888`, `GL_OES_get_program_binary`.
-- **Two that Mesa lists and the core can't do:** `GL_EXT_frag_depth` and `GL_OES_texture_3D`. A shader
-  that uses them doesn't link.
-- **On desktop 2.1** occlusion queries are there, with 0 bits: they count nothing.
+- **Not there:** 3D textures, depth written by a fragment shader (`GL_EXT_frag_depth`) and border
+  colours (`GL_CLAMP_TO_BORDER`). The extension string doesn't name them.
+- **On desktop 2.1** these three belong to OpenGL itself, so a program may use them without asking: a
+  shader with a 3D texture or `gl_FragDepth` doesn't link, and a border clamps to the texture's edge.
+  Occlusion queries are there with 0 bits: they count nothing.
 
 ## With SDL2
 

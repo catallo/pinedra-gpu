@@ -194,6 +194,30 @@ change(
     "      { { o(EXT_texture_sRGB) },\n",
 )
 
+# Extensions that Mesa names whatever the driver can do, or that it takes for granted: the core writes no depth of a
+# program's own, has no 3D textures, and clamps to a texture's edge where a border colour is asked for. Without their
+# names a program takes its other way, instead of a shader that does not link or a wrong picture; in a shader the
+# name's macro is gone too. The capabilities behind them stay: OpenGL 2.1 is not offered without the border.
+F = "src/mesa/main/extensions_table.h"
+s = s0 = open(R + F).read()
+for name in (
+    "ARB_texture_border_clamp",
+    "EXT_frag_depth",
+    "EXT_texture3D",
+    "EXT_texture_border_clamp",
+    "KHR_texture_compression_astc_sliced_3d",
+    "OES_texture_3D",
+    "OES_texture_border_clamp",
+    "SGIS_texture_border_clamp",
+):
+    i = s.index("EXT(" + name + " ")
+    j = s.index("\n", i)
+    part = s[i:j].split(",")  # name, capability, the version of GLL, GLC, ES1 and ES2 it needs (x: never), year
+    assert len(part) == 7, (F, name)
+    s = s[:i] + ",".join(part[:2] + ["  x "] * 4 + part[6:]) + s[j:]
+if s != s0:
+    open(R + F, "w").write(s)
+
 # The draw module's guard band, which leaves triangles that cross the viewport's sides to the GPU's scissor, works with
 # GL's depth from -1 to 1 too; Mesa switches it off there as "not currently tested". The scenes test it.
 change(

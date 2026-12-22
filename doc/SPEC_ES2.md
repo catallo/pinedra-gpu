@@ -345,6 +345,7 @@ compiles fragment shaders to §3.2, and writes the packets above. What it does n
 - Integers in shaders, and more than 16 temporaries and inputs together. A shader that needs more does not link.
 - Loops with an unknown count inside another loop. GLES2 makes such loops optional (GLSL ES 1.00, appendix A).
 - `GL_MIN_EXT` and `GL_MAX_EXT` blending on a core below level 4.
+- Depth written by a fragment shader, 3D textures, textures in vertex shaders, and border colours.
 - `OES_standard_derivatives` on a core of level 1.
 
 With the profile's model in place of the GPU, that driver passes 13,953 cases of dEQP-GLES2 and fails 2; both
