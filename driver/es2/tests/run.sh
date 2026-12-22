@@ -38,7 +38,7 @@ echo "== The same for a core of level 8 (one clock for one or two components, th
 python3 -B $T/test_compiler.py $H/mf_compile_test $T/branches.tgsi --random=$N --folds=$N --dot --early --narrow || bad=1
 echo "== The same with varyings that have equal and constant components, for a core of level 10 (a grey END takes one clock)"
 python3 -B $T/test_compiler.py $H/mf_compile_test --random=$N --folds=$N --dot --early --grey --link || bad=1
-echo "== The same for a core of level 9 (varyings share registers, one with a texel's coordinates too)"
+echo "== The same for a core of level 9 (varyings share registers, one also with the coordinates of a texel)"
 python3 -B $T/test_compiler.py $H/mf_compile_test --random=$N --folds=$N --dot --early --grey --pack --link || bad=1
 echo "== The scenes: the driver on the C model against their goldens"
 export LD_LIBRARY_PATH=$H/lib LIBGL_DRIVERS_PATH=$H/lib/dri EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1
@@ -48,7 +48,7 @@ for d in pinedra softpipe; do
     head -1 $O.log | grep -qi "^$d" || { echo "the scenes were not drawn by $d:"; head -3 $O.log; bad=1; }
 done
 python3 -B $T/check_scenes.py /w/es2/scenes/pinedra || bad=1
-echo "== The same with the vertices' work in pieces, the last first (PND_ES2_HELP=2)"
+echo "== The same with the work on the vertices in pieces, the last first (PND_ES2_HELP=2)"
 O=/w/es2/scenes/pieces; rm -rf $O; mkdir -p $O
 GALLIUM_DRIVER=pinedra PND_ES2_GPU=model PND_ES2_HELP=2 $H/scenes $O > $O.log 2>&1 || { tail $O.log; bad=1; }
 python3 -B $T/check_scenes.py $O || bad=1
