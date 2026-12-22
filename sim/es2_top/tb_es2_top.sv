@@ -21,7 +21,7 @@ module tb_es2_top;
     function automatic logic [63:0] rd(input logic [28:0] a);
         return a[25:MW] == 0 ? low[a[MW-1:0]] : a[25] ? high[a[24:0]] : 64'd0;
     endfunction
-    int BUSY = 25, seed = 1, bad = 0; longint t = 0, tf = 0; bit frame = 0; initial frame = $test$plusargs("frame");
+    int BUSY = 25, LAT = 14, TLAT = 14, seed = 1, bad = 0; longint t = 0, tf = 0; bit frame = 0; initial frame = $test$plusargs("frame");
     logic [28:0] ra [$]; longint rt [$]; int wl = 0; logic [28:0] wa;
     always @(posedge clk) begin
         t <= t + 1; ddr_busy <= $urandom_range(99) < BUSY; ddr_dout_ready <= 0;
@@ -33,7 +33,7 @@ module tb_es2_top;
             if (frame && {a, 3'd0} == CTRL + 32'h1000) begin $display("frame %0d: %0d clocks", w[31:0], t - tf); tf = t; end
             wl <= wl == 0 ? int'(ddr_burstcnt) - 1 : wl - 1; wa <= a + 29'd1;
         end
-        if (!rst && !ddr_busy && ddr_rd) for (int i = 0; i < int'(ddr_burstcnt); i++) begin ra.push_back(ddr_addr + 29'(i)); rt.push_back(t + 14); end
+        if (!rst && !ddr_busy && ddr_rd) for (int i = 0; i < int'(ddr_burstcnt); i++) begin ra.push_back(ddr_addr + 29'(i)); rt.push_back(t + longint'(LAT)); end
         if (ra.size() != 0 && rt[0] <= t && $urandom_range(99) >= BUSY / 4) begin
             ddr_dout_ready <= 1; ddr_dout <= rd(ra[0]); void'(ra.pop_front()); void'(rt.pop_front());
         end
@@ -42,7 +42,7 @@ module tb_es2_top;
     logic [28:0] xa [$]; longint xt [$];
     always @(posedge clk) begin
         tx_busy <= $urandom_range(99) < BUSY; tx_dout_ready <= 0;
-        if (!rst && !tx_busy && tx_rd) for (int i = 0; i < int'(tx_burstcnt); i++) begin xa.push_back(tx_addr + 29'(i)); xt.push_back(t + 14); end
+        if (!rst && !tx_busy && tx_rd) for (int i = 0; i < int'(tx_burstcnt); i++) begin xa.push_back(tx_addr + 29'(i)); xt.push_back(t + longint'(TLAT)); end
         if (xa.size() != 0 && xt[0] <= t && $urandom_range(99) >= BUSY / 4) begin
             tx_dout_ready <= 1; tx_dout <= rd(xa[0]); void'(xa.pop_front()); void'(xt.pop_front());
         end
@@ -76,7 +76,7 @@ module tb_es2_top;
 
     initial begin
         int fd, n, words, frames;
-        void'($value$plusargs("busy=%d", BUSY)); void'($value$plusargs("seed=%d", seed)); void'($urandom(seed));
+        void'($value$plusargs("busy=%d", BUSY)); void'($value$plusargs("lat=%d", LAT)); void'($value$plusargs("tlat=%d", TLAT)); void'($value$plusargs("seed=%d", seed)); void'($urandom(seed));
         fd = $fopen("info.txt", "r"); void'($fscanf(fd, "%d %d", words, frames)); $fclose(fd); last = frames;
         for (int i = 0; i < 1 << 25; i++) high[i] = 0;
         for (int i = 0; i < 1 << MW; i++) begin low[i] = 0; img[i] = '1; end
