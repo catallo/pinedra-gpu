@@ -242,8 +242,10 @@ struct mf_dedup {
    uint8_t *copy[MF_DEDUP_ATTR]; /* an attribute without a generation: its
                                     bytes when the table was made */
    uint32_t span[MF_DEDUP_ATTR];
+   float *flat; /* the vertices in the shader's layout, see dedup_flat() */
 };
 struct mf_batch {
+   const float *flat; /* this draw's, or NULL */
    float *soa;
    uint8_t *mask;
    uint16_t *elts;

@@ -280,6 +280,15 @@ room(struct mf_batch *b, unsigned floats, unsigned n, unsigned count)
 
 /* four vertices from the program's buffers through the shader, its outputs
  * straight into their place in the batch */
+/* components that an attribute has in dedup()'s copy; varying() puts the others
+ * in place */
+static unsigned
+flat_comps(enum pipe_format f)
+{
+   return f == PIPE_FORMAT_R32G32B32_FLOAT ? 3
+          : f == PIPE_FORMAT_R32G32_FLOAT  ? 2
+                                           : 4;
+}
 /* The attributes the shader reads that differ from vertex to vertex, sorted
  * once a draw by their format: four() then takes each kind in a loop of its own,
  * its loads inline, where a switch in one loop over them all jumped to a
@@ -404,6 +413,54 @@ four(struct mf_context *c, unsigned v, bool lean, const struct kinds *g,
 #undef AT
    mf_vs_four(c->vs, lean, c->cb[0].data, c->cb[0].size, out);
 }
+/* The same for a draw whose vertices dedup() keeps in the shader's own layout,
+ * one after another: no indices, no lanes, and a stream the A9 foresees */
+struct flat {
+   unsigned n;
+   struct {
+      const float *p;
+      float *d;
+      unsigned comps;
+   } a[MF_DEDUP_ATTR];
+};
+static bool
+flat(const struct mf_batch *b, uint32_t inputs, float *in, struct flat *f)
+{
+   const float *p = b->flat;
+   f->n = 0;
+   if (!p)
+      return false;
+   for (unsigned i = 0; i < b->nin; i++)
+      if (b->at[i].stride) {
+         const unsigned comps = flat_comps(b->at[i].f);
+         if (inputs >> i & 1) {
+            f->a[f->n].p = p;
+            f->a[f->n].d = in + 16 * i;
+            f->a[f->n++].comps = comps;
+         }
+         p += align(b->n, 4) * comps;
+      }
+   return true;
+}
+static inline void
+four_flat(struct mf_context *c, unsigned v, bool lean, const struct flat *f,
+          float *out)
+{
+   for (unsigned k = 0; k < f->n; k++) {
+      const unsigned comps = f->a[k].comps;
+      const float *const p = f->a[k].p + v * comps;
+      float *const d = f->a[k].d;
+      __builtin_prefetch(p + 48);
+      const float32x4_t x = vld1q_f32(p), y = vld1q_f32(p + 4);
+      vst1q_f32(d, x);
+      vst1q_f32(d + 4, y);
+      if (comps > 2)
+         vst1q_f32(d + 8, vld1q_f32(p + 8));
+      if (comps > 3)
+         vst1q_f32(d + 12, vld1q_f32(p + 12));
+   }
+   mf_vs_four(c->vs, lean, c->cb[0].data, c->cb[0].size, out);
+}
 static void
 same(const struct mf_batch *b, float *in)
 {
@@ -434,9 +491,15 @@ mf_direct_light(struct mf_context *c, const uint16_t *t, unsigned tris)
    same(b, in);
    struct kinds g;
    varying(b, ~0u, &g, in);
+   struct flat f;
+   const bool kept = flat(b, ~0u, in, &f);
    for (unsigned v = 0; v < b->n; v += 4)
       if (b->need[v / 4] == 1) {
-         four(c, v, false, &g, in, b->soa + v / 4 * b->step + 16);
+         float *const o = b->soa + v / 4 * b->step + 16;
+         if (kept)
+            four_flat(c, v, false, &f, o);
+         else
+            four(c, v, false, &g, in, o);
          b->need[v / 4] = 2;
          b->lit += 4;
       }
@@ -466,7 +529,8 @@ guard(const struct mf_context *c, int axis)
  * copy of them. Finding the same vertices costs about as much as the shader
  * that it saves (glmark2's horse, 0.5 us a vertex on the A9), so a draw whose
  * vertices change from frame to frame is left as it is, as one where less than
- * a fifth would be saved. PND_ES2_DEDUP=0: never */
+ * a fifth would be saved. The table also has the vertices in the shader's
+ * layout (flat). PND_ES2_DEDUP=0: never, 1: without that */
 enum { DEDUP_MIN = 96 };
 
 static inline uint32_t
@@ -539,9 +603,40 @@ dedup_drop(struct mf_dedup *d)
 {
    FREE(d->elts);
    FREE(d->list);
+   align_free(d->flat);
    for (unsigned a = 0; a < MF_DEDUP_ATTR; a++)
       FREE(d->copy[a]);
    memset(d, 0, sizeof *d);
+}
+
+/* the n vertices of a table in the shader's layout: attribute after attribute,
+ * four vertices' x, then their y ... NULL: no memory, four() reads them where
+ * they are */
+static float *
+dedup_flat(const struct mf_batch *b, const uint32_t *list, unsigned n)
+{
+   unsigned floats = 0;
+   for (unsigned i = 0; i < b->nin; i++)
+      if (b->at[i].stride)
+         floats += align(n, 4) * flat_comps(b->at[i].f);
+   float *const all = align_malloc(floats * 4, 64), *o = all;
+   if (!all)
+      return NULL;
+   for (unsigned i = 0; i < b->nin; i++) {
+      const struct mf_attr *a = &b->at[i];
+      if (!a->stride)
+         continue;
+      const unsigned comps = flat_comps(a->f);
+      for (unsigned v = 0; v < n; v += 4, o += 4 * comps) {
+         const uint8_t *p[4];
+         float t[16];
+         for (unsigned l = 0; l < 4; l++)
+            p[l] = a->p + (size_t)list[MIN2(v + l, n - 1)] * a->stride;
+         fetch(t, a, p[0], p[1], p[2], p[3]);
+         memcpy(o, t, 16 * comps);
+      }
+   }
+   return all;
 }
 
 /* the draw's vertices each once into b->elts and b->list: their number, or 0
@@ -600,6 +695,7 @@ dedup(struct mf_context *c, const uint32_t *gen, unsigned first, unsigned count)
          memcpy(b->elts, d->elts, count * 2);
          memcpy(b->list, d->list, d->n * 4);
          b->deduped++;
+         b->flat = d->flat;
          return d->n;
       }
       if (++d->changes >= 2) {
@@ -628,6 +724,7 @@ dedup(struct mf_context *c, const uint32_t *gen, unsigned first, unsigned count)
       n = 0;
    FREE(d->elts);
    FREE(d->list);
+   align_free(d->flat);
    for (unsigned a = 0; a < MF_DEDUP_ATTR; a++)
       FREE(d->copy[a]);
    *d = key;
@@ -648,6 +745,8 @@ dedup(struct mf_context *c, const uint32_t *gen, unsigned first, unsigned count)
    if (kept) {
       memcpy(d->elts, b->elts, count * 2);
       memcpy(d->list, b->list, n * 4);
+      if (c->screen->dedup > 1)
+         b->flat = d->flat = dedup_flat(b, d->list, n);
    } else { /* no memory: this draw's table only */
       dedup_drop(d);
    }
@@ -741,6 +840,7 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
    /* the vertices: a range of them, or a list if few of a range are used */
    unsigned first = d->start, n = count;
    bool listed = false;
+   b->flat = NULL;
    if (size) {
       elts = info->has_user_indices ? info->index.user
                                     : mf_resource(info->index.resource)->data;
@@ -857,6 +957,8 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
    same(b, in);
    struct kinds g;
    varying(b, reads, &g, in);
+   struct flat f;
+   const bool kept = flat(b, reads, in, &f);
    if (late)
       memset(b->need, 0, DIV_ROUND_UP(n, 4));
    const float32x4_t zero = vdupq_n_f32(0), sx = vdupq_n_f32(sc[0]),
@@ -882,7 +984,10 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
          __builtin_prefetch(o + 2 * b->step + 16 + 16 * pos, 1);
          __builtin_prefetch(o + 2 * b->step + 16 + 16 * pos + 8, 1);
       }
-      four(c, v, late, &g, in, o + 16);
+      if (kept)
+         four_flat(c, v, late, &f, o + 16);
+      else
+         four(c, v, late, &g, in, o + 16);
       const float *p = o + 16 + 16 * pos;
       const float32x4_t x = vld1q_f32(p), y = vld1q_f32(p + 4),
                         z = vld1q_f32(p + 8), w = vld1q_f32(p + 12);
