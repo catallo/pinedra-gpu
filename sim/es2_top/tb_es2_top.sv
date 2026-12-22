@@ -100,6 +100,12 @@ module tb_es2_top;
         high[idx(CTRL + 32'h20)] = {32'd262144, RING};
         high[idx(CTRL + 32'h28)] = {32'h0200_0000, HEAP};
         repeat (1000) @(posedge clk); #1;       // a poll in between must not find the epoch with an older ring
+        if (frame && $test$plusargs("serial"))      // +serial: a frame's commands once the one before has ended
+            for (int k = 1; k < frames; k++) begin
+                high[idx(CTRL + 32'h30)] = {32'd0, 12'd1, 20'(k * ((words - 3) / frames))};
+                while (rd(at(CTRL + 32'h1000)) != 64'(k)) @(posedge clk);
+                repeat (20000) @(posedge clk); #1; tf = t;
+            end
         high[idx(CTRL + 32'h30)] = {32'd0, 12'd1, 20'(words)};
         for (n = 0; n < 100000000 && rd(at(CTRL + 32'h1000)) != 64'h600D && !(bad != 0); n++) @(posedge clk);
         if (n == 100000000) begin $display("no end: command processor in state %0d at word %0d of %0d, renderer in state %0d", dut.u_cp.st, dut.u_cp.head, words, dut.u_render.state); bad++; end

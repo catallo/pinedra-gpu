@@ -246,14 +246,23 @@ FIFO tells the sequencer tile, record, tile end and frame end. A record
 then costs the sequencer its words, one a clock, not two memory latencies
 (the first line, then the rest once the header gave the length). Two reads
 out are enough to hide the latency; more only lengthen the queue that a
-state snapshot or a texture fill waits behind. (The ES2 profile has four: its
-short records of small triangles take fewer clocks than the memory needs to
-answer, and its textures have a port of their own.) The snapshot of a record
+state snapshot or a texture fill waits behind. The snapshot of a record
 with a new state is read as soon as its header is in, behind the record's
 other words (the sequencer's own port is free then, and nothing reads its
 copy of the registers before the record ends). Alone: 849 ALMs, 2 M10K,
 150.6 MHz once the chunk entry is registered before the room check (108.9
 with the 16:1 entry select in front of the reserved-words adder).
+
+The ES2 profile's reader (`rtl/es2/tile_fetch.sv`, 2026-12-22) reads ahead of
+the tile too. With one table entry and one chunk at a time each of the 2,040
+tiles of a 1080p picture waited twice for the memory, 23 % of a frame of 3,500
+small triangles. The table now comes in bursts of eight beats into a FIFO, and
+the lists' first chunks into four places, each for a tile; the records' walk
+finds the oldest place full. Records may follow while fewer than four reads are
+out (small triangles take fewer clocks than the memory needs to answer, and the
+textures have a port of their own), the table's and the lists' reads while fewer
+than eight are. The beats of an entry's record are registered before the room
+check.
 
 Groups and snapshots ahead (2026-11-03, `BUDGET.md`): the stepper waited
 on the sequencer for 21 to 26 % of a game frame, and almost never for the

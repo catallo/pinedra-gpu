@@ -308,10 +308,10 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 | `model/pinedra/es2/` | the model; what is the same as in the GL core is imported from `model/pinedra/` |
 | `tests/test_es2_*.py`, `tests/es2_helpers.py` | the model's tests; `test_es2_gl_core.py` compares it with the GL core's model |
 | `model/es2_c/` | the model in C, for the driver's PC build and its checks; host only. `test_es2_c.py` compares it with the Python model, and `MODEL=c` runs the other ES2 tests on it |
-| `rtl/es2/` | the shader core: `sh_core` (scheduler), `sh_alu` (registers and arithmetic), `f24_lane`, `sh_scalar`, `sh_conv`; `varying_div`, the quotient of §4; `tex_request`, from a `TEX` to coordinates, with the faces of cube maps; `texel_coord`, `texel_lod`, `texel_level`, `texel_addr`, the coordinates, levels and addresses of §5; `texel_unit`, all of §5 with these, two pixels a clock; `setup_unit`, `setup_prog`, the planes of §4; `quad_inputs` with `plane_prep` and `plane_eval`, from planes to the shader core's input registers; `quad_walk`, the quads of a triangle in a tile; `early_tex`, the texels of §3.4; `sh_banks`, what the banks of §3.3 hold; `pixel_lane`, §6; `tile_renderer`, one frame from the bin heap to the framebuffer |
+| `rtl/es2/` | the shader core: `sh_core` (scheduler), `sh_alu` (registers and arithmetic), `f24_lane`, `sh_scalar`, `sh_conv`; `varying_div`, the quotient of §4; `tex_request`, from a `TEX` to coordinates, with the faces of cube maps; `texel_coord`, `texel_lod`, `texel_level`, `texel_addr`, the coordinates, levels and addresses of §5; `texel_unit`, all of §5 with these, two pixels a clock; `setup_unit`, `setup_prog`, the planes of §4; `quad_inputs` with `plane_prep` and `plane_eval`, from planes to the shader core's input registers; `quad_walk`, the quads of a triangle in a tile; `early_tex`, the texels of §3.4; `sh_banks`, what the banks of §3.3 hold; `pixel_lane`, §6; `tile_fetch`, the record reader; `tile_renderer`, one frame from the bin heap to the framebuffer |
 | `sim/es2_*` | benches of the above, and `sim/es2_cmd` and `sim/es2_setup` for shared modules as the profile sets them; `sim/es2_top`, the whole core from the command ring to the framebuffer |
 
-- The profile's modules use these shared files so far: `sync_fifo`, `delay_ram`, `rec_fetch` (`rtl/core/`), `recip27`,
+- The profile's modules use these shared files so far: `sync_fifo`, `delay_ram` (`rtl/core/`), `recip27`,
   `recip_table` (`rtl/interp/`), `f32_mul`, `f32_add` (`rtl/setup/`),
   `depth_copy` (`rtl/tile/`), `tex_cache`, `tex_decode`, `bilinear` and `lerp8x2` (`rtl/texture/`).
 - `rtl/core/core_top.sv` is shared, with `ES2` = 1. It sets the parameters below.
@@ -323,16 +323,17 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
     number from 0x20 has no effect. A snapshot has 64 words here: texture units 2 to 7 are words 32 to 55, the rest
     is 0. The space for snapshots is the same, so a frame has at most 2,048. For a `DRAW` it adds up the components
     (`x_comps`).
-  - `rtl/core/rec_fetch.sv` reads `SNAP_GROUPS` groups of three words of a snapshot, 8 in the GL core and 19 here, and
-    finds one every `SNAP_BYTES`, 256 or 512.
   - `COMPS`, the most components a vertex has, is 0 in the GL core and 32 here. With it `rtl/core/vtx_fetch.sv` fetches
-    the vertices of §4, `rtl/setup/setup_int.sv` takes them, and `rtl/core/binner.sv` and `rec_fetch.sv` take a
+    the vertices of §4, `rtl/setup/setup_int.sv` takes them, and `rtl/core/binner.sv` takes a
     record's length from its header.
 - **Chosen by the file list:** `rtl/es2/setup_unit.sv` in place of `rtl/setup/setup_unit.sv`; the module has the same
   name. Its planes come from `setup_prog`, with a program for any number of components, in place of `setup_fp`.
   `rtl/es2/tile_renderer.sv` in place of `rtl/core/tile_renderer.sv`, likewise. Its sequencer, tile buffers, clears,
   early depth rejection, resolve and write engine have the text of the GL core's as far as possible, so that the two can
   be compared. `pixel_lane` stands where the GL core has `tile_pixel_lane`.
+- `rtl/es2/tile_fetch.sv` in place of `rtl/core/rec_fetch.sv`: it gives the sequencer the same commands and words, but
+  reads the tile table in bursts and up to four tiles' lists ahead of the records (`TIMING.md`). A snapshot here is 19
+  groups of three words, one every 512 bytes.
 - `sh_scalar` reads its table from `sh_scalar.hex`, which the model writes, and `setup_prog` its program from
   `setup_prog.hex`, which `rtl/es2/setup_prog.py` writes. Neither is in Git.
 
@@ -358,8 +359,9 @@ warning. The model used there is the C version in `model/es2_c/`.
 - The core starts one instruction for a quad every two clocks, or a narrow one (§3.3) every clock. A program of one texture read and one
   multiplication takes 8 clocks a quad in simulation, with texels 60 clocks after their request.
 - Setup is a pipeline over the triangles' components: a triangle takes 11 clocks for each component of its varyings and 22
-  more, for Z and 1/w, and 54 clocks and one for each component at least, for its integer part. In simulation, small
-  triangles one after the other: 61 clocks with 2 components, 64 with 3, 67 with 4, 155 with 12. With polygon offset a
+  more, for Z and 1/w. Its integer part is a vertex word a clock and 20 clocks, with the division beside the next triangle's
+  words. The planes' unit holds three triangles, each for about 130 clocks. In simulation, small
+  triangles one after the other, binning included: 50 clocks with 1 component, 53 with 2, 55 with 3, 66 with 4, 111 with 8. With polygon offset a
   triangle waits until the unit is empty and takes 182 clocks and 11 for each component. (Before: 109 clocks and 11 for
   each component, one triangle at a time.)
 - A `TEX` on a cube map takes about 50 clocks a quad in `tex_request`, which works on one such quad at a time.
