@@ -1,4 +1,4 @@
-// The profile's whole core: commands in the ring, memory with random waits behind the one DDR port, the scanout reading
+// The profile's whole core: commands in the ring, memory with random waits behind the DDR port and the texture cache's, the scanout reading
 // beside the rendering. After the last fence the memory must be the model's, in every word.
 module tb_es2_top;
     logic clk = 0, clk_2x = 1, rst = 1; always #5 clk = ~clk; always #2.5 clk_2x = ~clk_2x;
@@ -7,8 +7,10 @@ module tb_es2_top;
     logic [63:0] low [1 << MW], want [1 << MW], high [logic [28:0]]; logic [87:0] img [1 << MW]; logic [31:0] ring [1 << 18];
 
     logic ddr_rd, ddr_we, ddr_busy = 1, ddr_dout_ready = 0; logic [28:0] ddr_addr; logic [7:0] ddr_burstcnt, ddr_be; logic [63:0] ddr_din, ddr_dout;
-    core_top #(.CTRL(CTRL), .VERSION(32'd4), .POLL(64), .ES2(1'b1), .UCODE("setup_prog.hex")) dut (.clk, .clk_2x, .rst,
+    logic tx_rd, tx_busy = 1, tx_dout_ready = 0; logic [28:0] tx_addr; logic [7:0] tx_burstcnt; logic [63:0] tx_dout;
+    core_top #(.CTRL(CTRL), .VERSION(32'd4), .POLL(64), .ES2(1'b1), .TEXPORT(1'b1), .UCODE("setup_prog.hex")) dut (.clk, .clk_2x, .rst,
         .ddr_rd, .ddr_we, .ddr_addr, .ddr_burstcnt, .ddr_din, .ddr_be, .ddr_busy, .ddr_dout, .ddr_dout_ready,
+        .tx_rd, .tx_addr, .tx_burstcnt, .tx_busy, .tx_dout, .tx_dout_ready,
         .fb_base(), .fb_w(), .fb_h(), .fb_stride(), .rendering(), .hdmi_vbl(1'b0), .hdmi_wait(), .hdmi_waits(1'b0), .vid_31k(1'b1), .vid_50hz(1'b0),
         .vid_lines(2'd0), .vsync_analog(1'b0), .vid_r(), .vid_g(), .vid_b(), .vid_hs(), .vid_vs(), .vid_de(), .vid_f1(), .vid_15k(), .vid_pe(),
         .vid_retimed(), .ps2_key('0), .ps2_mouse('0), .ps2_mouse_ext('0), .joy('0), .joy_l('0), .joy_r('0), .pad_ev('0), .status('0),
@@ -32,6 +34,15 @@ module tb_es2_top;
         if (!rst && !ddr_busy && ddr_rd) for (int i = 0; i < int'(ddr_burstcnt); i++) begin ra.push_back(ddr_addr + 29'(i)); rt.push_back(t + 14); end
         if (ra.size() != 0 && rt[0] <= t && $urandom_range(99) >= BUSY / 4) begin
             ddr_dout_ready <= 1; ddr_dout <= rd(ra[0]); void'(ra.pop_front()); void'(rt.pop_front());
+        end
+    end
+    // the texture cache's port
+    logic [28:0] xa [$]; longint xt [$];
+    always @(posedge clk) begin
+        tx_busy <= $urandom_range(99) < BUSY; tx_dout_ready <= 0;
+        if (!rst && !tx_busy && tx_rd) for (int i = 0; i < int'(tx_burstcnt); i++) begin xa.push_back(tx_addr + 29'(i)); xt.push_back(t + 14); end
+        if (xa.size() != 0 && xt[0] <= t && $urandom_range(99) >= BUSY / 4) begin
+            tx_dout_ready <= 1; tx_dout <= rd(xa[0]); void'(xa.pop_front()); void'(xt.pop_front());
         end
     end
     function automatic logic [28:0] at(input logic [31:0] a);

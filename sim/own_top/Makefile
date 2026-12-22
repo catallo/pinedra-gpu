@@ -2,7 +2,7 @@ VERILATOR ?= verilator
 OWN   = ../../fpga/own
 ROOT  = ../..
 FW    = $(OWN)/pinedra_top.sv $(OWN)/hps_ports.sv $(OWN)/main_link.sv $(OWN)/ctl_system.sv $(OWN)/ctl_core.sv \
-        $(OWN)/conf_rom.sv $(OWN)/osd_layer.sv $(OWN)/dc_ram.sv $(OWN)/mem_guard.sv $(OWN)/snd_ring.sv \
+        $(OWN)/conf_rom.sv $(OWN)/osd_layer.sv $(OWN)/dc_ram.sv $(OWN)/mem_guard.sv $(OWN)/port_share.sv $(OWN)/snd_ring.sv \
         $(OWN)/snd_out.sv $(OWN)/vid_mode.sv $(OWN)/vid_geom.sv $(OWN)/vid_fetch.sv $(OWN)/vid_scale.sv $(OWN)/vid_mask.sv \
         $(OWN)/vid_meter.sv $(OWN)/sync_comp.sv $(OWN)/yc_enc.sv $(OWN)/dv_out.sv $(OWN)/analog_out.sv \
         $(OWN)/board_io.sv
