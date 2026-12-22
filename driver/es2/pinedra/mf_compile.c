@@ -1247,10 +1247,52 @@ split(struct cc *c)
    }
 }
 
+/* Does the instruction give the components x and y of its register one value? */
+static bool
+twins(const Ins *i, int x, int y)
+{
+   if (splat(i))
+      return true;
+   if (i->kind != ALU)
+      return false;
+   for (int k = 0; k < 3; k++) {
+      const Src *const s = &i->s[k];
+      if (s->on && (s->k ? s->c[x] != s->c[y] : s->sw[x] != s->sw[y]))
+         return false;
+   }
+   return true;
+}
+
+/* Of components that are one value the first is read: the others need not be
+ * written, and a colour is seen to be grey. (Not by a derivative, which also
+ * reads pixels that have left the loop) */
+static bool
+firsts(struct cc *c)
+{
+   bool changed = false;
+   Ins *const p = c->i;
+   for (int n = 0; n < c->n; n++)
+      for (int k = 0; k < 3 && !(p[n].kind == SCL && !splat(&p[n])); k++) {
+         Src *const s = &p[n].s[k];
+         for (int x = 0; x < 4 && s->on && !s->k; x++) {
+            const int y = s->sw[x],
+                      w = need(&p[n], k) >> x & 1 ? writer(p, n, s->reg, y) : -1;
+            for (int z = 0; z < y && w >= 0; z++)
+               if (p[w].mask >> z & 1 && twins(&p[w], z, y) &&
+                   writer(p, n, s->reg, z) == w) {
+                  s->sw[x] = z;
+                  changed = true;
+                  break;
+               }
+         }
+      }
+   return changed;
+}
+
 static bool
 optimise(struct cc *c, uint8_t *live, uint8_t *any)
 {
-   bool changed = false;
+   bool changed = firsts(c);
    Ins *p = c->i;
    K tmpk[12];
    for (int n = 0; n < c->n;
@@ -2984,6 +3026,7 @@ mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,
             c.n--;
          }
       }
+      firsts(&c); /* two_parts() made another reader */
       Ins *old = c.i;
       int n = c.n;
       c.i = malloc(MAXI * sizeof *c.i);
