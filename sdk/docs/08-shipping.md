@@ -140,8 +140,9 @@ core and start your program. Pick one:
   `blank_screen` to copy.
 - **One program on the GPU at a time.** When a core is loaded again, the program before it gets
   told to leave and ends within about 3 s with status 75. Wait for it (processes that have a
-  `libGL.so` mapped) before starting yours. If you don't, the driver hands the GPU to the program
-  that opened it last and the old one leaves anyway, but both run for a moment.
+  `libGL.so` mapped, or `swrast_dri.so` on the ES2 core) before starting yours. If you don't, the
+  driver hands the GPU to the program that opened it last and the old one leaves anyway, but both run
+  for a moment.
 - **Start your program with `PND_GONE_NOTE=FILE`** (a file name of your choice): the driver writes
   that file when the core goes away, also for programs that end with their own status.
 - **When it ends:** status 75 or the note there means the player loaded another core: do

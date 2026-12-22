@@ -60,10 +60,11 @@ lookup() {
     return 1
 }
 
-# programs drawing with a Pinedra driver (the only OpenGL on a MiSTer): a process with a libGL mapped
+# programs drawing with a Pinedra driver (the only OpenGL on a MiSTer): a process with a libGL mapped,
+# or with swrast_dri.so, the ES2 core's driver (docs/12-opengl-es2.md)
 programs() {
     local m
-    for m in $(grep -l "libGL.so" /proc/[0-9]*/maps 2> /dev/null); do
+    for m in $(grep -l -e "libGL\.so" -e "swrast_dri\.so" /proc/[0-9]*/maps 2> /dev/null); do
         m=${m#/proc/}
         echo "${m%/maps}"
     done

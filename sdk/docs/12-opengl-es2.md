@@ -153,8 +153,9 @@ exec ./mygame
 isn't loaded, though, the CPU does draw: `GL_RENDERER` then says `softpipe`.
 
 A daemon of your own that waits for the program before (`08-shipping.md`, "Rules for your own
-daemon") has to look for `swrast_dri.so` beside `libGL.so` in the processes' maps. The SDK's
-`launcher.sh` looks for `libGL.so` only.
+daemon") has to look for `swrast_dri.so` beside `libGL.so` in the processes' maps, as the
+`sdk/standalone/launcher.sh` of the same clone does. The one of SDK 0.5.83 and before looks for
+`libGL.so` only.
 
 ## What it costs
 
