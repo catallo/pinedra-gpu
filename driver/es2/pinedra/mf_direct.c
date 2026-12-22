@@ -547,7 +547,7 @@ guard(const struct mf_context *c, int axis)
  * while its vertices are the same: the same places, and no change to their
  * bytes since, by the buffer's generation (mf_resource.gen) or, for the
  * program's own arrays and buffers written while mapped (persistent), by a
- * copy of them. Finding the same vertices costs about as much as the shader
+ * copy of the different ones. Finding the same vertices costs about as much as the shader
  * that it saves (glmark2's horse, 0.5 us a vertex on the A9), so a draw whose
  * vertices change from frame to frame is left as it is, as one where less than
  * a fifth would be saved. The table also has the vertices in the shader's
@@ -660,38 +660,62 @@ dedup_flat(const struct mf_batch *b, const uint32_t *list, unsigned n)
    return all;
 }
 
-/* memcmp() of client arrays with their copy: both are out of the caches as a
- * rule, and the C library's version for the Cortex-A9 does not ask ahead */
-static bool
-same_bytes(const uint8_t *a, const uint8_t *b, size_t n)
+/* Are the vertices of a client array what they were? Each is compared with the
+ * copy of the one it is the same as (dedup_build()). So only the array comes
+ * from the memory; the copies are few enough for the second cache */
+struct same {
+   const uint8_t *p, *copy;
+   const uint16_t *elts;
+   unsigned stride, bytes;
+   bool differ;
+};
+typedef uint32_t __attribute__((aligned(1), may_alias)) any32; /* not memcpy():
+                                      GCC then goes by way of the stack */
+static ALWAYS_INLINE bool
+differ(const struct same *j, unsigned from, unsigned to, unsigned words)
 {
-   for (; n >= 128; n -= 128, a += 128, b += 128) {
-      uint8x16_t x = vdupq_n_u8(0);
-      __builtin_prefetch(a + 320);
-      __builtin_prefetch(b + 320);
-      __builtin_prefetch(a + 352);
-      __builtin_prefetch(b + 352);
-      __builtin_prefetch(a + 384);
-      __builtin_prefetch(b + 384);
-      __builtin_prefetch(a + 416);
-      __builtin_prefetch(b + 416);
-      for (unsigned k = 0; k < 128; k += 32) {
-         const uint8x16x2_t p = {{vld1q_u8(a + k), vld1q_u8(a + k + 16)}},
-                            q = {{vld1q_u8(b + k), vld1q_u8(b + k + 16)}};
-         x = vorrq_u8(x, vorrq_u8(veorq_u8(p.val[0], q.val[0]),
-                                  veorq_u8(p.val[1], q.val[1])));
-      }
-      const uint64x2_t y = vreinterpretq_u64_u8(x);
-      if (vgetq_lane_u64(y, 0) | vgetq_lane_u64(y, 1))
-         return false;
+   const uint8_t *p = j->p + (size_t)from * j->stride;
+   uint32_t x = 0;
+   for (unsigned k = from; k < to; k++, p += j->stride) {
+      const any32 *const a = (const any32 *)p,
+                  *const b = (const any32 *)(j->copy + j->elts[k] * words * 4);
+      __builtin_prefetch(p + 256);
+      x |= a[0] ^ b[0];
+      if (words > 1)
+         x |= a[1] ^ b[1];
+      if (words > 2)
+         x |= a[2] ^ b[2];
+      if (words > 3)
+         x |= a[3] ^ b[3];
    }
-   return !memcmp(a, b, n);
+   return x;
+}
+static void
+same_part(void *data, unsigned from, unsigned to, unsigned who)
+{
+   struct same *const j = data;
+   bool d = __atomic_load_n(&j->differ, __ATOMIC_RELAXED);
+   for (unsigned end; from < to && !d; from = end) {
+      end = MIN2(from + 256, to);
+      switch (j->bytes) {
+      case 4: d = differ(j, from, end, 1); break;
+      case 8: d = differ(j, from, end, 2); break;
+      case 12: d = differ(j, from, end, 3); break;
+      case 16: d = differ(j, from, end, 4); break;
+      default:
+         for (unsigned k = from; k < end && !d; k++)
+            d = memcmp(j->p + (size_t)k * j->stride,
+                       j->copy + j->elts[k] * j->bytes, j->bytes);
+      }
+   }
+   if (d)
+      __atomic_store_n(&j->differ, true, __ATOMIC_RELAXED);
 }
 
 /* the draw's vertices each once, in b->from and b->use: their number, or 0
    (the draw as it is). An entry a draw: its table, kept while every attribute
-   is as it was, by its buffer's generation or, without one, by a copy of its
-   bytes. A draw whose vertices changed twice since its first table (a buffer
+   is as it was, by its buffer's generation or, without one, by a copy of the
+   different vertices. A draw whose vertices changed twice since its first table (a buffer
    written every frame) is not looked at again, nor one where less than a fifth
    would be saved */
 static unsigned
@@ -709,7 +733,6 @@ dedup(struct mf_context *c, const uint32_t *gen, unsigned first, unsigned count)
       key.fmt[a] = b->at[i].f;
       key.gen[a] = gen[i];
       bytes[a] = util_format_get_blocksize(b->at[i].f);
-      key.span[a] = (count - 1) * b->at[i].stride + bytes[a];
       if (bytes[a] > 16)
          return 0;
    }
@@ -731,13 +754,17 @@ dedup(struct mf_context *c, const uint32_t *gen, unsigned first, unsigned count)
       if (!d->n)
          return 0;
       bool same = true;
-      for (unsigned a = 0; a < key.na && same; a++)
-         same = key.gen[a] ? d->gen[a] == key.gen[a]
-                           : d->copy[a] &&
-                                same_bytes(d->copy[a],
-                                           key.p[a] +
-                                              (size_t)first * key.stride[a],
-                                           key.span[a]);
+      for (unsigned a = 0; a < key.na && same; a++) {
+         if (key.gen[a]) {
+            same = d->gen[a] == key.gen[a];
+            continue;
+         }
+         struct same j = {key.p[a] + (size_t)first * key.stride[a],
+                          d->copy[a], d->elts, key.stride[a], bytes[a],
+                          !d->copy[a]};
+         mf_share(c, count, 2048, same_part, &j);
+         same = !j.differ;
+      }
       room(b, 0, 0, count);
       if (!b->elts || !b->list)
          return 0;
@@ -787,11 +814,11 @@ dedup(struct mf_context *c, const uint32_t *gen, unsigned first, unsigned count)
    bool kept = (d->elts = MALLOC(count * 2)) && (d->list = MALLOC(n * 4));
    for (unsigned a = 0; a < key.na && kept; a++)
       if (!key.gen[a]) {
-         d->copy[a] = MALLOC(key.span[a]);
+         d->copy[a] = MALLOC(n * bytes[a]);
          kept = d->copy[a] != NULL;
-         if (kept)
-            memcpy(d->copy[a], key.p[a] + (size_t)first * key.stride[a],
-                   key.span[a]);
+         for (unsigned v = 0; v < n && kept; v++)
+            memcpy(d->copy[a] + v * bytes[a],
+                   key.p[a] + (size_t)b->list[v] * key.stride[a], bytes[a]);
       }
    if (kept) {
       memcpy(d->elts, b->elts, count * 2);

@@ -245,9 +245,9 @@ struct mf_dedup {
    uint64_t age;
    uint16_t *elts;
    uint32_t *list;
-   uint8_t *copy[MF_DEDUP_ATTR]; /* an attribute without a generation: its
-                                    bytes when the table was made */
-   uint32_t span[MF_DEDUP_ATTR];
+   uint8_t *copy[MF_DEDUP_ATTR]; /* an attribute without a generation: the
+                                    different vertices' bytes, one after the
+                                    other */
    float *flat; /* the vertices in the shader's layout, see dedup_flat() */
 };
 struct mf_batch {
