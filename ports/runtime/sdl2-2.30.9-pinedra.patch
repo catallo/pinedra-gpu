@@ -42,10 +42,10 @@ index 3ed66f2..514f934 100644
      if (status < 0) {
 diff --git a/src/audio/disk/SDL_mraudio.c b/src/audio/disk/SDL_mraudio.c
 new file mode 100644
-index 0000000..e8780e7
+index 0000000..21eec4c
 --- /dev/null
 +++ b/src/audio/disk/SDL_mraudio.c
-@@ -0,0 +1,317 @@
+@@ -0,0 +1,328 @@
 +/*
 +  Simple DirectMedia Layer
 +  Copyright (C) 1997-2024 Sam Lantinga <slouken@libsdl.org>
@@ -124,32 +124,43 @@ index 0000000..e8780e7
 +     * second, the half seconds in a row with four periods and more of it, the line said */
 +    int wptr, wrote, foreign, foreign_windows, foreign_said;
 +    Uint32 win_start;
-+    /* the Pinedra driver's pnd_gl_core_gone (MRAUDIO_CoreGone) and the calls until it is looked
-+     * for again */
-+    int (*gone_fn)(void);
++    /* the Pinedra drivers' pnd_es2_core_gone and pnd_gl_core_gone (MRAUDIO_CoreGone) and the calls
++     * until one that is not there yet is looked for again */
++    int (*gone_es2)(void);
++    int (*gone_gl)(void);
 +    int gone_look;
 +};
 +
 +/* The Pinedra driver's word that the core this program drew on is gone (libGL.so.1's
-+ * pnd_gl_core_gone, driver 0.5.19 on): MiSTer's main program loaded another core, or this one
-+ * again, and the program has been asked to end. The kernel's ring is everybody's and the core
-+ * loaded next plays whatever is written into it, while a program can take seconds to end: the
-+ * game just left was heard again for a moment after the silence of the core's loading. From
-+ * that word on nothing is written; the periods pass at the pace they had. The function is
-+ * looked for among the program's own symbols and in a libGL.so.1 that is loaded already (the
-+ * video driver loads it), about once a second until it is there; a library without it, or a
-+ * program that draws with none, is never told and writes as before. */
++ * pnd_gl_core_gone, driver 0.5.19 on; pnd_es2_core_gone of the ES2 profile's driver, which Mesa
++ * loads): MiSTer's main program loaded another core, or this one again, and the program has been
++ * asked to end. The kernel's ring is everybody's and the core loaded next plays whatever is
++ * written into it, while a program can take seconds to end: the game just left was heard again
++ * for a moment after the silence of the core's loading. From that word on nothing is written; the
++ * periods pass at the pace they had. The functions are looked for among the program's own symbols
++ * and, the GL driver's, in a libGL.so.1 that is loaded already (the video driver loads it), about
++ * once a second until they are there. A program can have both libraries, loaded in either order,
++ * and only the one that opened the device ever says so: both are asked. A library without its
++ * function, or a program that draws with none, is never told and writes as before. */
 +static SDL_bool MRAUDIO_CoreGone(struct SDL_PrivateAudioData *h)
 +{
-+    if (!h->gone_fn && h->gone_look-- <= 0) {
++    if ((!h->gone_es2 || !h->gone_gl) && h->gone_look-- <= 0) {
 +        void *lib;
 +        h->gone_look = 100;
-+        h->gone_fn = (int (*)(void))dlsym(RTLD_DEFAULT, "pnd_gl_core_gone");
-+        if (!h->gone_fn && (lib = dlopen("libGL.so.1", RTLD_LAZY | RTLD_NOLOAD)) != NULL) {
-+            h->gone_fn = (int (*)(void))dlsym(lib, "pnd_gl_core_gone"); /* the handle stays: the library does too */
++        if (!h->gone_es2) {
++            h->gone_es2 = (int (*)(void))dlsym(RTLD_DEFAULT, "pnd_es2_core_gone");
++        }
++        if (!h->gone_gl) {
++            h->gone_gl = (int (*)(void))dlsym(RTLD_DEFAULT, "pnd_gl_core_gone");
++        }
++        if (!h->gone_gl && (lib = dlopen("libGL.so.1", RTLD_LAZY | RTLD_NOLOAD)) != NULL) {
++            h->gone_gl = (int (*)(void))dlsym(lib, "pnd_gl_core_gone"); /* the handle stays: the library does too */
++            if (!h->gone_gl) {
++                dlclose(lib);
++            }
 +        }
 +    }
-+    return h->gone_fn && h->gone_fn() ? SDL_TRUE : SDL_FALSE;
++    return ((h->gone_es2 && h->gone_es2()) || (h->gone_gl && h->gone_gl())) ? SDL_TRUE : SDL_FALSE;
 +}
 +
 +/* bytes the core still has to play, or -1; the kernel's write pointer into *wptr, -1 without */

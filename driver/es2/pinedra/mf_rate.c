@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: LGPL-3.0-only. Copyright (C) 2026 Grant McNaught.
  * Part of the Pinedra ES2 profile's Mesa driver, see COPYING.LESSER */
-/* The screen's rate as the GL core's driver sets it (driver/src/glue.c), for the
+/* The screen's rate as the GL core's driver sets it (taken from driver/src/glue.c
+   of driver 0.5.83: hz_send, hz_tick, vrr_tick, game_mode, hdr_start; a later
+   change there to which TV takes which rate belongs here too), for the
    same settings of Pinedra Collection, on the ES2 profile's core:
      PND_HZ=N   a fixed frame rate (25 to 100, decimals too): the screen's mode
                 at that rate (twice it under 45) through main's video_mode
