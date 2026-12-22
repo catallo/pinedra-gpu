@@ -540,8 +540,13 @@ screen(struct mf_screen *s, struct mf_resource *t, uint32_t sent)
    const uint32_t w[5] = {7u << 24, a, width | height << 16, stride, 4u << 24};
    const uint32_t before = s->picture;
    s->picture = sent ? sent : mf_run(s, w, 5);
-   mf_wait(s, before);
    const int n = s->interval;
+   /* The GPU is one picture behind the program, and without vertical sync two:
+      it sets up a picture's triangles while it draws the one before, so with
+      only one behind it has nothing to set up while the program prepares the
+      next (PND_ES2_AHEAD) */
+   mf_wait(s, n == 0 && s->ahead > 1 ? s->earlier : before);
+   s->earlier = before;
    mf_hw_in_order(s->hw, n > 0);
    if (n > 0) {
       const uint64_t t = os_time_get_nano();
@@ -552,7 +557,7 @@ screen(struct mf_screen *s, struct mf_resource *t, uint32_t sent)
    }
    mf_rate_tick();
    mf_hw_shown(s->hw, width, height,
-               stride); /* the GPU is at most one picture behind */
+               stride);
    if (!s->overflow && mf_hw_overflow(s->hw)) {
       s->overflow = true;
       fprintf(stderr,
@@ -870,6 +875,7 @@ mf_create_screen(struct sw_winsys *w)
    s->stats = debug_get_bool_option("PND_ES2_STATS", false);
    s->interval = interval(debug_get_num_option("PND_ES2_VSYNC", 1));
    s->sync = debug_get_bool_option("PND_ES2_SYNC", false);
+   s->ahead = debug_get_num_option("PND_ES2_AHEAD", 2);
    s->trace = debug_get_num_option("PND_ES2_TRACE", 0);
    s->dump = debug_get_num_option("PND_ES2_DUMP", -1);
    s->grab = debug_get_num_option("PND_ES2_GRAB", 0);

@@ -84,6 +84,8 @@ struct mf_screen {
    struct mf_hw *hw;
    bool debug, stats, sync, overflow, dot, astc, minmax;
    int parts, trace, less, direct, plain, dump, scaler, dedup;
+   int ahead;      /* PND_ES2_AHEAD: pictures the program may be ahead of the GPU by
+                      without vertical sync, 1 or 2: screen() */
    int grab;       /* PND_ES2_GRAB=n: every nth picture to PND_ES2_GRAB_DIR */
    unsigned grabs; /* pictures counted for it */
    uint32_t gens; /* the last of the buffers' generations (mf_resource.gen) */
@@ -103,7 +105,7 @@ struct mf_screen {
    struct slab_parent_pool transfers;
    struct util_idalloc_mt
       buffer_ids; /* PND_ES2_THREAD: Mesa's threaded context in front of ours */
-   uint32_t last, picture;
+   uint32_t last, picture, earlier;
    struct mf_freed {
       uint32_t addr, bytes, number;
    } *freed;
