@@ -27,6 +27,17 @@ for m in "" "--fast" "--thread" "--thread --fast"; do
             || { echo "FAILED: C ($tag): not the model's binds"; diff <(grep '^06' "$T/tex.py.txt") <(grep '^06' "$T/tex.$tag.txt") | head -6; bad=1; }
     fi
 done
+# The fixed-function override changes the descriptor on both direct and ordinary
+# uploads. Check the actual C packets and make sure the switch had an effect.
+python3 tools/canon_log.py "$T/tex.pickle" "$T/tri.py.txt" --three-point --width 160 --height 120 --trace-size 160x120 \
+    > "$T/tri.py.log" 2>&1 || { cat "$T/tri.py.log"; exit 1; }
+PND_COPY_CORE=0 PND_THREE_POINT=1 $R --emulate --canon "$T/tri.c.txt" --size 160x120 --trace-size 160x120 "$T/tex.pndc" \
+    > "$T/tri.c.log" 2>&1 || { cat "$T/tri.c.log"; exit 1; }
+cmp "$T/tri.py.txt" "$T/tri.c.txt" || bad=1
+if cmp -s "$T/tex.py.txt" "$T/tri.py.txt"; then
+    echo "FAILED: PND_THREE_POINT did not change any texture bind"
+    bad=1
+fi
 grep -q "unsupported" "$T/tex.x.log" && { echo "FAILED: calls the driver did not know:"; grep unsupported "$T/tex.x.log"; bad=1; }
 r=$(grep "straight from" "$T/tex.x.log")
 [ -z "$r" ] && { echo "FAILED: no texture uploaded straight"; bad=1; }

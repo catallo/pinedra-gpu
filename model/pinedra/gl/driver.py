@@ -14,6 +14,7 @@ Unsupported calls are counted in `self.unsupported`, never fatal.
 import copy
 import math
 import struct
+from dataclasses import replace
 
 from .. import f32 as F
 from .. import state as S
@@ -296,10 +297,11 @@ TYPE_NORM = {GL_UNSIGNED_BYTE: 255.0, GL_BYTE: 127.0, GL_UNSIGNED_SHORT: 65535.0
 
 class Driver:
     def __init__(self, gpu, width, height, fb_base, vertex_ring, tex_heap, fence_addr, msaa=True,
-                 discard_on_swap=True, tex16=0, alpha_bits=8):
+                 discard_on_swap=True, tex16=0, alpha_bits=8, three_point=False):
         # tex16: mipmapped textures the application left at 32 bits stored in 16 (_tex16_format;
         # the C driver's PND_TEX16): 1 where the alpha stays as it is, 2 every one
         self.tex16 = tex16
+        self.three_point = three_point  # PND_THREE_POINT, fixed for this context
         # alpha_bits 0: the window without alpha (the C driver's PND_ALPHA_BITS=0, SPEC D51): its
         # destination alpha reads 1 in blending (_blend_factor); the model has no render targets
         self.alpha_bits = alpha_bits
@@ -2432,7 +2434,7 @@ class Driver:
             self.theap_later.append(t.mem)
         t.mem = (block, size)
         self.theap_ptr = max(self.theap_ptr, block + size)
-        t.desc = desc
+        t.desc = replace(desc, three_point=True) if self.three_point else desc
         t.dirty = False
         t.bytes = used
         self.fstats["tex_uploads"] += 1
@@ -2465,7 +2467,7 @@ class Driver:
             self.theap_later.append(t.mem)
         t.mem = (block, size)
         self.theap_ptr = max(self.theap_ptr, block + size)
-        t.desc = desc
+        t.desc = replace(desc, three_point=True) if self.three_point else desc
         t.dirty = False
         t.bytes = w * 4 * h
         self.fstats["tex_uploads"] += 1

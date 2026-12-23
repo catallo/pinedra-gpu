@@ -1,5 +1,7 @@
 """Texture unit (SPEC §8, §9.8): layout, decode, wrap, filtering, LOD."""
 
+from dataclasses import replace
+
 from helpers import Scene, rgb, TEX_BASE
 from pinedra import Memory
 from pinedra import state as S
@@ -124,6 +126,34 @@ def test_bilinear_at_texel_centers_is_exact_and_midpoints_average():
     u = int(4.0 * 65536)
     assert sample(mem, desc, u, v, 0) == (96 + ((32 * 128 + 128) >> 8), 160, 0, 255)
     assert lerp8_bin(96, 128, 128) == 112
+
+
+def test_three_point_filter():
+    # One hot corner per channel. The diagonal is a mixture of T10 and
+    # T01 only. Lower three fraction bits do not affect the answer.
+    mem = Memory(1 << 20)
+    tex = [(255, 0, 0, 0), (0, 255, 0, 0), (0, 0, 255, 0), (0, 0, 0, 255)]
+    old = upload_texture(mem, TEX_BASE, 2, 2, tex, min_filter=S.MIN_LML)[0]
+    desc = replace(old, three_point=True)
+    words = desc.to_words()
+    assert words[1] ^ old.to_words()[1] == 1 << 27
+    assert TextureDescriptor.from_words(words) == desc
+    assert not TextureDescriptor.from_words(old.to_words()).three_point
+
+    def at(u, v, d=desc, lam=0):
+        return sample(mem, d, 0x8000 + (u << 8), 0x8000 + (v << 8), lam)
+
+    assert at(0, 0) == tex[0]
+    assert at(7, 7) == tex[0]
+    assert at(64, 64) == (128, 64, 64, 0)
+    assert at(128, 128) == (0, 128, 128, 0)
+    assert at(135, 135) == at(128, 128)
+    assert at(192, 192) == (0, 64, 64, 128)
+    assert at(128, 128, old) == (64, 64, 64, 64)
+    assert at(128, 128, replace(desc, mag_filter=0)) == tex[3]
+    assert at(128, 128, replace(desc, min_filter=S.MIN_NEAREST), 1) == tex[3]
+    # Halfway between the triangular level-0 midpoint and a 1x1 mip.
+    assert at(128, 128, desc, 128) == (32, 96, 96, 32)
 
 
 def test_lod_lambda_and_mip_selection():

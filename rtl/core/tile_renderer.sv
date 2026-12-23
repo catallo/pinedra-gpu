@@ -284,7 +284,7 @@ module tile_renderer #(
     logic [3:0]  ts_fmt [8];
     logic [2:0]  ts_minf [8];
     logic [1:0]  ts_wraps [8], ts_wrapt [8];
-    logic        ts_magf [8];
+    logic        ts_magf [8], ts_three [8];
     logic signed [15:0] ts_bias [8];
     logic [21:0] ts_env_rgb [8], ts_env_a [8];
     logic [31:0] ts_envc [8];
@@ -490,7 +490,7 @@ module tile_renderer #(
     tex_unit #(.QD(256), .MW(MW)) u_tex (
         .clk(clk), .clk_2x(clk_2x), .rst(rst),
         .c_log2w(ts_log2w), .c_log2h(ts_log2h), .c_maxlvl(ts_maxlvl), .c_fmt(ts_fmt), .c_wraps(ts_wraps),
-        .c_wrapt(ts_wrapt), .c_minf(ts_minf), .c_magf(ts_magf), .c_bias(ts_bias),
+        .c_wrapt(ts_wrapt), .c_minf(ts_minf), .c_magf(ts_magf), .c_three(ts_three), .c_bias(ts_bias),
         .c_env_rgb(ts_env_rgb), .c_env_a(ts_env_a), .c_envc(ts_envc),
         .lb_we(lb_we), .lb_slot(nsl), .lb_level(lb_level), .lb_data(lb_data), .inval(tex_inval),
         .in_v(rvd[PL - 1][3]), .in_row(rvd[PL - 1][2]), .in_ten(rvd[PL - 1][1:0]),
@@ -915,6 +915,7 @@ module tile_renderer #(
                     ts_maxlvl[{nsl, st[0]}] <= tc_maxlvl[st]; ts_fmt[{nsl, st[0]}] <= tc_fmt[st];
                     ts_wraps[{nsl, st[0]}] <= tc_wraps[st]; ts_wrapt[{nsl, st[0]}] <= tc_wrapt[st];
                     ts_minf[{nsl, st[0]}] <= tc_minf[st]; ts_magf[{nsl, st[0]}] <= tc_magf[st];
+                    ts_three[{nsl, st[0]}] <= tdesc[st][1][27];
                     ts_bias[{nsl, st[0]}] <= tc_bias[st];
                     ts_env_rgb[{nsl, st[0]}] <= tc_env_rgb[st]; ts_env_a[{nsl, st[0]}] <= tc_env_a[st];
                     ts_envc[{nsl, st[0]}] <= tc_envc[st];

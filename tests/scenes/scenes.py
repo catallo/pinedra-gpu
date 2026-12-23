@@ -1,6 +1,7 @@
 """Demo scenes for the reference model.  Each returns (name, rows) at 256x192.
 `python3 tests/scenes/render.py` renders them to PNG and checks the goldens."""
 
+from dataclasses import replace
 import math
 import os
 import struct
@@ -134,6 +135,26 @@ def scene_floor_fog():
                 pv.append(vtx(project(clip, VP, H), (255, 255, 255, 255), uv, fog=int(round(f * 255))))
             verts += [pv[0], pv[1], pv[2], pv[0], pv[2], pv[3]]
     sc.triangles(verts, flags=DRAW_TEX0)
+    return sc.run()
+
+
+def scene_three_point():
+    """Both texture stages, opposite filter choices, a mode change within
+    a tile and trilinear passes on stage 0. The first two bands magnify."""
+    sc = Scene(W, H, msaa=False)
+    sc.clear(0xFF181818)
+    sc.set_reg(S.TEXENV0, 0)
+    sc.set_reg(S.TEXENV1, 1)
+    a = upload_texture(sc.mem, TEX_BASE, 32, 32, checker(32, 3), min_filter=5)[0]
+    b = upload_texture(sc.mem, TEX_BASE + 0x10000, 16, 16, checker(16, 1), min_filter=1)[0]
+    for i in range(8):
+        sc.cw.bind_texture(0, replace(a, three_point=bool(i & 1)))
+        sc.cw.bind_texture(1, replace(b, three_point=not (i & 1)))
+        x = 7 + i * 29
+        scale = 0.75 if i < 2 else 1.25
+        pv = [vtx((x + 29 * s, 8 + 176 * t, 0.5, 1.0), (255, 255, 255, 255),
+                  (scale * s, 3.5 * t), (s, 2.5 * t)) for s, t in [(0, 0), (1, 0), (1, 1), (0, 1)]]
+        sc.triangles([pv[0], pv[1], pv[2], pv[0], pv[2], pv[3]], flags=DRAW_TEX0 | DRAW_TEX1, fmt=1)
     return sc.run()
 
 
@@ -465,6 +486,7 @@ SCENES = [
     ("textured_cube", scene_textured_cube),
     ("floor_fog", scene_floor_fog),
     ("blend_alpha_multitex", scene_blend_alpha_multitex),
+    ("three_point", scene_three_point),
     ("mesh_seams", scene_mesh_seams),
     ("partial_clears", scene_partial_clears),
     ("discard_depth_clear", scene_discard_depth_clear),

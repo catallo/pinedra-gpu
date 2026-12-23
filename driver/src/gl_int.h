@@ -327,6 +327,7 @@ typedef struct {
 typedef struct {
     pnd_dev *dev;
     pnd_gl_config cfg;
+    uint32_t filter_bit;                /* texture descriptor word 1, bit 27 */
     int width, height;
     uint32_t fb_base, fb_stride;
     unsigned fb_n;                      /* fb_base is pnd_fb(fb_n) */

@@ -6,7 +6,7 @@ RTL = $(R)/setup/setup_ucode_pkg.sv $(R)/setup/f32_mul.sv $(R)/setup/f32_add.sv 
       $(R)/raster/record_prep.sv $(R)/raster/quad_coverage.sv $(R)/raster/quad_planes.sv \
       $(R)/interp/recip_table.sv $(R)/interp/recip27.sv $(R)/interp/persp_divide.sv \
       $(R)/shade/fog_alpha.sv $(R)/tile/tile_pixel_lane.sv $(R)/tile/depth_copy.sv $(R)/core/tile_renderer.sv $(R)/core/rec_fetch.sv $(R)/core/core_top.sv \
-      $(R)/texture/lerp8.sv $(R)/texture/lerp8x2.sv $(R)/texture/bilinear.sv $(R)/texture/tex_lod.sv $(R)/texture/tex_tap.sv \
+      $(R)/texture/lerp8.sv $(R)/texture/lerp8x2.sv $(R)/texture/tex_filter.sv $(R)/texture/tex_lod.sv $(R)/texture/tex_tap.sv \
       $(R)/texture/tex_decode.sv $(R)/texture/tex_cache.sv $(R)/shade/texenv.sv $(R)/texture/tex_unit.sv
 TB  = tb_core_ring.sv
 OBJ = obj_dir
