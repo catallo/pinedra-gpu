@@ -9,9 +9,9 @@ set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) clk_sel
 set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) pll_cfg.v]
 set_global_assignment -name SDC_FILE [file join $::quartus(qip_path) intel.sdc]
 
-# the PLL Reconfig block itself, from the Quartus installation
+# the PLL Reconfig block itself, from the Quartus installation; its core as pll_one.sh makes it from there (build.sh)
 set_global_assignment -name VERILOG_FILE [file join $::quartus(quartus_rootpath) .. ip altera altera_pll_reconfig altera_pll_reconfig_top.v]
-set_global_assignment -name VERILOG_FILE [file join $::quartus(quartus_rootpath) .. ip altera altera_pll_reconfig altera_pll_reconfig_core.v]
+set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) pll_core_one.v]
 
 # as the generator's own .qip files have them
 set_instance_assignment -name PLL_COMPENSATION_MODE DIRECT -to "*core_pll_u*|altera_pll:altera_pll_i*|*"

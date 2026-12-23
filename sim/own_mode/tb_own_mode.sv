@@ -39,6 +39,7 @@ module tb_own_mode;
 
     // ---- the block and the PLL ----
     logic [37:0] sent [$];                           // what main has sent and the block has not had yet
+    int n_dropped = 0;                               // writes sent that the block must not get
     int pushed = 0, popped = 0, due = 0;             // writes sent, writes the block has had, those a start waits for
     int          busy = 0;                           // clocks of reconfiguration left
     int          unlock = 0;                         // clocks the PLL stays out of lock
@@ -134,9 +135,14 @@ module tb_own_mode;
         pulse(vm_done);
         for (int i = 0; i < nwr; i++) begin
             repeat ($urandom_range(3, 60)) @(negedge clk);
-            pll_addr = 6'($urandom_range(3, 31)); pll_data = $urandom;
-            sent.push_back({pll_addr, pll_data});
-            pushed++;
+            pll_addr = 6'($urandom_range(3, 12)); pll_data = $urandom;
+            if (pll_addr > 6'd10) pll_addr = 6'($urandom_range(11, 63));
+            // N, M, C, K, bandwidth and charge pump reach the block, K with all its bits and the others with 18; an
+            // address main has no use for does not
+            if (pll_addr inside {6'd3, 6'd4, 6'd5, 6'd7, 6'd8, 6'd9}) begin
+                sent.push_back({pll_addr, pll_addr == 6'd7 ? pll_data : {14'd0, pll_data[17:0]}});
+                pushed++;
+            end else n_dropped++;
             pulse(pll_wr);
         end
     endtask

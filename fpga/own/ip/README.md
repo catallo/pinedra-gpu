@@ -1,7 +1,7 @@
 # fpga/own/ip: Intel's blocks
 
-Made by Intel's own generator from our settings; nothing of them is written
-by hand, and nothing comes from `fpga/sys/`.
+Made by Intel's own generator from our settings; but for `pll_one.sh` nothing
+of them is written by hand, and nothing comes from `fpga/sys/`.
 
 | File | What | Made by |
 |---|---|---|
@@ -9,6 +9,7 @@ by hand, and nothing comes from `fpga/sys/`.
 | `core_pll_u.v` | the core's clocks: an integer PLL from 50 MHz, 100 MHz for the core, 25 MHz for its analog video and 200 MHz for the core's `clk_2x` (since 2026-11-17, section 22 of the description), all three without a phase shift (a quarter and twice, edge on edge) | `ip_gen.tcl` |
 | `hdmi_pll_u.v` | the HDMI pixel clock's PLL: fractional, from 50 MHz, 148.5 MHz to begin with, reconfigurable | `ip_gen.tcl` |
 | `pll_cfg.v` | Intel's PLL Reconfig block, as set here (its two source files are taken from the Quartus installation, `intel.qip`) | `ip_gen.tcl` |
+| `pll_one.sh` | makes `pll_core_one.v`, that block's core for one C counter a reconfiguration, from the installation's file at each build | by hand |
 | `audio_pll_u.v` | the audio clock: 24.576 MHz from 50 MHz | `ip_gen.tcl` |
 | `clk_sel_u.v` | a clock multiplexer that changes over without a glitch (inputs 2 and 3 take PLL clocks) | `ip_gen.tcl` |
 | `intel.qip` | the files for Quartus, the PLLs' assignments, and where the HPS's interface blocks sit in the chip | from the generator's `.qip` files |
