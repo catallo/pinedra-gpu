@@ -26,6 +26,10 @@ driver/es2/tests/run.sh work             # the checks, on the PC build
 Beside the libraries, `work/es2/arm/licenses/` has the licence texts of Mesa and libdrm: ship them too. `pack.sh` makes a
 release of the core and the driver, one zip with both clocks of the core, the libraries and the licences.
 
+`work/es2/arm/splash` is Pinedra's start animation for this core (`splash.c`): the GL driver's animation
+(`driver/src/splash.c`) as a program that draws it with OpenGL ES 1.1, since Mesa plays none. A game's start script
+runs it before the game, with the environment below. It is in the release too.
+
 The first build takes a quarter of an hour; afterwards only what changed is built again. On the MiSTer the libraries
 go into one folder, which the program's start script puts first in its library path:
 

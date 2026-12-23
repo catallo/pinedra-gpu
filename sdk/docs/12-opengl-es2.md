@@ -124,6 +124,22 @@ When the player loads another core, the program is asked to end just as on the G
 seconds, status 75 (`05-driver-calls.md`, "When the player leaves"). A sound thread of your own asks
 `int pnd_es2_core_gone(void)`, found the same way, in place of `pnd_gl_core_gone`.
 
+## The start animation
+
+On the GL core the driver plays Pinedra's start animation before a program's first picture. The ES2 core's
+driver doesn't, so the ES2 release has the same animation as a program, `splash`. Put it beside the driver's
+libraries and run it in your start script before your program, with the driver's environment already set:
+
+```sh
+./es2/splash
+exec ./mygame
+```
+
+It takes about 7 seconds and a gamepad's button ends it early. Its corner says `core es2` with the core's
+version, the core's clock and the driver's version. `PND_SPLASH` and `PND_SPLASH_TURN` work as on the GL core
+(`06-environment.md`): with `PND_SPLASH=0` it returns at once, and without the variable it plays once after
+each core load. It also returns at once, with status 1, when the ES2 core isn't loaded.
+
 ## Building the core and the driver
 
 In a clone of github.com/catallo/pinedra-gpu, with Docker:

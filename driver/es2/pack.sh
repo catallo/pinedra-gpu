@@ -7,9 +7,9 @@
 # CORE125, CORE100: each the output_files folder of a compile with the macro PND_ES2 (fpga/own/build.sh asm; the first
 # with PND_CLK125 too), or a copy of its Pinedra.rbf, Pinedra.sta.summary, Pinedra.fit.summary and Pinedra.fit.rpt or
 # a file "seed" with the fitter's seed. A compile that misses timing is not packed.
-# DRIVER: driver/es2/build.sh's WORKDIR/es2/arm, or CI's artifact es2-armhf: lib/ and licenses/.
+# DRIVER: driver/es2/build.sh's WORKDIR/es2/arm, or CI's artifact es2-armhf: lib/, licenses/ and splash.
 #
-# The zip: "Pinedra ES2.rbf", "Pinedra ES2 100 MHz.rbf", lib/, licenses/, COPYING, COPYING.LESSER, NOTICE.md, and
+# The zip: "Pinedra ES2.rbf", "Pinedra ES2 100 MHz.rbf", lib/, splash, licenses/, COPYING, COPYING.LESSER, NOTICE.md, and
 # SOURCE.txt, which says what they were built from: the commit checked out here, so fpga/, rtl/ and driver/ must have
 # no change that is not in it (PACK_DIRTY=1: a trial, and SOURCE.txt says so). The zip's files have the commit's
 # time, so the same files give the same zip.
@@ -50,6 +50,7 @@ cp "$C125/Pinedra.rbf" "$T/Pinedra ES2.rbf"
 cp "$C100/Pinedra.rbf" "$T/Pinedra ES2 100 MHz.rbf"
 for f in libEGL.so.1 libGLESv1_CM.so.1 libGLESv2.so.2 libdrm.so.2 libglapi.so.0 swrast_dri.so; do cp "$DRV/lib/$f" "$T/lib/"; done
 for f in LICENSE-Mesa.txt LICENSE-libdrm.txt; do cp "$DRV/licenses/$f" "$T/licenses/"; done
+cp "$DRV/splash" "$T/splash"
 cp "$REPO/COPYING" "$REPO/COPYING.LESSER" "$REPO/NOTICE.md" "$T/"
 cat > "$T/SOURCE.txt" << X
 Pinedra GPU's core with the OpenGL ES 2.0 profile, and its driver
@@ -63,8 +64,11 @@ The core, version $VER, level $LEVEL (Quartus Prime Lite 17.0.2, macro PND_ES2).
 The driver (driver/es2/build.sh), lib/: Mesa 21.3.9 with the profile's Gallium driver in swrast_dri.so.
   The driver: LGPL 3 (COPYING.LESSER). Mesa: mostly MIT (licenses/LICENSE-Mesa.txt).
   libdrm.so.2 is Debian bullseye's (licenses/LICENSE-libdrm.txt). What else is in them: NOTICE.md.
+
+The start animation, splash (driver/es2/splash.c): a game's start script runs it before the game. LGPL 3.
 X
 chmod 644 "$T"/*.* "$T"/COPYING "$T"/lib/* "$T"/licenses/*
+chmod 755 "$T/splash"
 AT=$(TZ=UTC git -C "$REPO" log -1 --date=format-local:%Y%m%d%H%M.%S --format=%cd)
 (cd "$T" && find . -exec env TZ=UTC touch -t "$AT" {} + && find . -type f | sed 's|^\./||' | LC_ALL=C sort | TZ=UTC zip -qX "$OUT" -@)
 cat "$T/SOURCE.txt"

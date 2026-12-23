@@ -19,6 +19,8 @@
 #    at the top right and nothing else changed, its draws in the program's frame.
 # 4. Clear maps (cmap.c): frames of a clear and a square, with what the CPU writes into the target between them, read
 #    back exactly; the window's frames must keep tiles, and find tiles by their signatures.
+# 5. The start animation as a program (splash.c --check): the picture of its second 5, drawn with OpenGL ES 1.1 by the
+#    driver on the C model, is not black.
 # SHADERS=N sets the number of random programs of each kind (default 300). PND_IMAGE names another image.
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -108,6 +110,10 @@ python3 -B $T/check_overlay.py $O/off $O/thr || bad=1
 a=$(PND_ES2_TRACE=1 $H/overlay - 6 2>&1 | grep -c "^pinedra pass" || true)
 b=$(PND_HUD=1 PND_ES2_TRACE=1 $H/overlay - 6 2>&1 | grep -c "^pinedra pass" || true)
 [ "$a" = 6 ] && [ "$b" = 6 ] || { echo "frames for the core: $a without the overlay, $b with it, expected 6"; bad=1; }
+echo "== The start animation as a program: its picture of second 5 on the C model"
+$H/splash --check > /tmp/splash.log 2>&1 || { echo "the start animation was not drawn:"; cat /tmp/splash.log; bad=1; }
+grep -q "drawn by \"Pinedra" /tmp/splash.log || { echo "not drawn by the driver:"; cat /tmp/splash.log; bad=1; }
+cat /tmp/splash.log
 unset GALLIUM_DRIVER PND_ES2_GPU
 echo "== For information: the same scenes against softpipe, whose rules differ in places (lines, 16-bit targets)"
 python3 -B $T/compare.py /w/es2/scenes/pinedra /w/es2/scenes/softpipe 99 || true

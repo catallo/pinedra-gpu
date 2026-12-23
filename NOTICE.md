@@ -9,7 +9,8 @@ Pinedra GPU's own files in this repository are under the GNU General Public Lice
 
 In `driver/es2/`, the ES2 profile's driver, the build scripts (`build.sh`, `build_in_image.sh`) and the
 tests (`tests/`) are under the GNU General Public License, version 3, as their headers say. The driver
-itself (`pinedra/`, `hook.py`) is under the GNU Lesser General Public License like the rest of `driver/`.
+itself (`pinedra/`, `hook.py`) and the start animation's program (`splash.c`) are under the GNU Lesser General
+Public License like the rest of `driver/`.
 
 `doc/SPEC.md`, `doc/CORE.md` and `doc/architecture.svg`, the interface the driver writes to, are under
 both. This file lists what comes from elsewhere or has other terms.

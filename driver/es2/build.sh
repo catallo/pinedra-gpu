@@ -8,7 +8,8 @@
 # arm, the default: the MiSTer's libraries in WORKDIR/es2/arm/lib/: libEGL.so.1, libGLESv2.so.2, libGLESv1_CM.so.1,
 # libglapi.so.0 and swrast_dri.so (Gallium's softpipe and pinedra; GALLIUM_DRIVER=pinedra chooses this driver), with
 # the image's libdrm.so.2, which the MiSTer lacks. The driver finds the core through driver/src/dev.c. Beside them in
-# WORKDIR/es2/arm/licenses/: Mesa's and libdrm's licence texts, to ship with the libraries.
+# WORKDIR/es2/arm/licenses/: Mesa's and libdrm's licence texts, to ship with the libraries. And WORKDIR/es2/arm/splash,
+# the start animation as a program (splash.c), which a game's start script runs before the game.
 #
 # host: the PC build, in which the ES2 profile's model in C (model/es2_c, GPL 3) takes the core's place
 # (PND_ES2_GPU=model), and the checks' programs: WORKDIR/es2/host/ (lib/, mf_compile_test, scenes). tests/run.sh runs

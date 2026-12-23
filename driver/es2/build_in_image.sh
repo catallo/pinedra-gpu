@@ -74,7 +74,13 @@ if [ $WHAT != host ]; then
     N=$E/arm/licenses; mkdir -p $N
     cp $S/docs/license.rst $N/LICENSE-Mesa.txt
     cp /usr/share/doc/libdrm2/copyright $N/LICENSE-libdrm.txt
-    ls -l $O $N
+    # the start animation as a program (splash.c: the GL driver's animation, drawn with OpenGL ES 1.1), beside lib/
+    arm-linux-gnueabihf-gcc -O2 -std=gnu11 -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard -Wall -Wextra -Werror \
+        -DDRIVER_VERSION="\"$(cat /repo/driver/VERSION)\"" -I$E/inst-arm/include /repo/driver/es2/splash.c \
+        -o $E/arm/splash -L$E/inst-arm/lib -Wl,-rpath-link,$E/inst-arm/lib \
+        -Wl,-rpath-link,/usr/lib/arm-linux-gnueabihf -lEGL -lGLESv1_CM -ldl -lm
+    arm-linux-gnueabihf-strip $E/arm/splash
+    ls -l $O $N $E/arm/splash
 fi
 
 if [ $WHAT != arm ]; then
@@ -94,6 +100,8 @@ if [ $WHAT != arm ]; then
         -L$O/lib -lEGL -lGLESv2 -lm
     gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/extensions.c -o $O/extensions \
         -L$O/lib -lEGL -lGLESv2 -lm
+    gcc -O2 -std=gnu11 -Wall -Wextra -Werror -DDRIVER_VERSION="\"$(cat /repo/driver/VERSION)\"" \
+        -I$E/inst-host/include /repo/driver/es2/splash.c -o $O/splash -L$O/lib -lEGL -lGLESv1_CM -ldl -lm
     gcc -O2 -DHAVE_PTHREAD -DHAVE_STRUCT_TIMESPEC -D_GNU_SOURCE -DHAVE_ENDIAN_H -DUTIL_ARCH_LITTLE_ENDIAN=1 \
         -DUTIL_ARCH_BIG_ENDIAN=0 -I$D -I$S/include -I$S/src -I$S/src/gallium/include -I$S/src/gallium/auxiliary \
         -I$B/src /repo/driver/es2/tests/mf_compile_test.c $D/mf_compile.c -o $O/mf_compile_test \

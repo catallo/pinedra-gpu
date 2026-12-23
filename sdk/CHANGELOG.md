@@ -40,6 +40,11 @@ SDL and the driver for the ES2 profile's core belong together from here on. The 
   (`docs/07-debugging.md`).
 - `standalone/launcher.sh` also sees a program on the ES2 core as one that has to end first.
 - New chapter: `docs/12-opengl-es2.md`, shaders on the ES2 core. That core and its driver are not in the SDK yet.
+- **The start animation names the core.** The first line in its corner now reads `core ogl 1.6.3` on the GL
+  core (it was `core 1.6.3`) and `core es2 1.0.0` on the ES2 core.
+- **A start animation on the ES2 core:** that core's driver plays none, so its release has the animation as
+  a program, `splash`, for your start script to run before your program (`docs/12-opengl-es2.md`, "The start
+  animation").
 - On the GL core nothing changes for a program: SDL's 2D renderer, vertical sync and sound work as in 0.5.83.
 
 ## 0.5.83 (2026-12-19)
