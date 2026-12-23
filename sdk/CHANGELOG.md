@@ -25,6 +25,23 @@ documentation or examples too, so a number always names one SDK. The core has it
 listed in each release's `VERSIONS` (a new core comes with a new driver version). The driver is
 still at 0.5: version 1.0.0 is the one that freezes `pinedra.h`.
 
+## 0.5.84 (not released yet)
+
+SDL and the driver for the ES2 profile's core belong together from here on. The core is 1.6.3, as in 0.5.83.
+
+- **SDL2 on the ES2 core** hands the program's swap interval to that core's driver. The SDL of 0.5.83 and before
+  switches the driver's own vertical sync off and waits itself: with the ES2 driver of today every frame is then
+  drawn into the framebuffer on the screen, and the picture tears. Take the driver and SDL of one release.
+- **Sound after a core change on the ES2 core:** SDL asks the ES2 driver too whether its core is gone, and stops.
+  Before, it went on writing sound that the next core played, for as long as the program took to end.
+- The driver no longer reads one byte past the end of a released `GL_LUMINANCE` or `GL_ALPHA` texture when it reads it
+  back. The value was never used, so no picture changes.
+- `PND_STATS=N` has the texture heap in its line and a summary at the program's end for any N
+  (`docs/07-debugging.md`).
+- `standalone/launcher.sh` also sees a program on the ES2 core as one that has to end first.
+- New chapter: `docs/12-opengl-es2.md`, shaders on the ES2 core. That core and its driver are not in the SDK yet.
+- On the GL core nothing changes for a program: SDL's 2D renderer, vertical sync and sound work as in 0.5.83.
+
 ## 0.5.83 (2026-12-19)
 
 The start animation can be turned. The core is 1.6.3, as in 0.5.82.
