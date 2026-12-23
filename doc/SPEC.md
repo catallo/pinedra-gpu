@@ -855,7 +855,7 @@ platform-specific (`core/`).
 | Word | Field |
 |---|---|
 | 0 | base address of level 0 (64-aligned) |
-| 1 | `[3:0]` log2 width, `[7:4]` log2 height (0…11), `[11:8]` number of levels − 1, `[15:12]` format (§8.3), `[17:16]` wrap s, `[19:18]` wrap t (0 REPEAT, 1 CLAMP_TO_EDGE, 2 MIRRORED_REPEAT), `[22:20]` min filter (0 NEAREST, 1 LINEAR, 2 NEAREST_MIPMAP_NEAREST, 3 LINEAR_MIPMAP_NEAREST, 4 NEAREST_MIPMAP_LINEAR, 5 LINEAR_MIPMAP_LINEAR), `[23]` mag filter (0 NEAREST, 1 LINEAR), `[26:24]` base class (0 RGBA, 1 RGB, 2 LUMINANCE, 3 LUMINANCE_ALPHA, 4 ALPHA; §9.9.1) |
+| 1 | `[3:0]` log2 width, `[7:4]` log2 height (0…11), `[11:8]` number of levels − 1, `[15:12]` format (§8.3), `[17:16]` wrap s, `[19:18]` wrap t (0 REPEAT, 1 CLAMP_TO_EDGE, 2 MIRRORED_REPEAT), `[22:20]` min filter (0 NEAREST, 1 LINEAR, 2 NEAREST_MIPMAP_NEAREST, 3 LINEAR_MIPMAP_NEAREST, 4 NEAREST_MIPMAP_LINEAR, 5 LINEAR_MIPMAP_LINEAR), `[23]` mag filter (0 NEAREST, 1 LINEAR), `[26:24]` base class (0 RGBA, 1 RGB, 2 LUMINANCE, 3 LUMINANCE_ALPHA, 4 ALPHA; §9.9.1), `[27]` three-point interpolation for LINEAR within a level (default 0, §9.8.3) |
 | 2 | palette address (P8 only; 256 × RGBA8888 words), else 0 |
 | 3 | LOD bias, `S8.8` in `[15:0]` (0 = GL default) |
 | 4–7 | reserved, 0 |
@@ -1334,7 +1334,22 @@ bottom = T01 + (((T11 − T01) · fu + 128) >> 8)
 result = top + (((bottom − top) · fv + 128) >> 8)
 ```
 
-(All intermediates signed; results stay in `[0, 255]`.) Mipmap LINEAR between
+All intermediates are signed and the results stay in `[0, 255]`.
+
+With descriptor word 1 bit 27 set, LINEAR within a level uses three points.
+Take the same wrapped texels and U0.8 fractions as above. Set `x = fu >> 3`
+and `y = fv >> 3`. The triangle changes at `x + y = 32`. Per channel:
+
+```
+if x + y < 32:
+    n = (32 - x - y) * T00 + x * T10 + y * T01
+else:
+    n = (x + y - 32) * T11 + (32 - x) * T01 + (32 - y) * T10
+result = (n + 16) >> 5
+```
+
+Round only once. NEAREST, LOD selection and wrapping are unchanged.
+Mipmap LINEAR between
 levels `l0, l1` with fraction `f`: `result = r0 + (((r1 − r0) · f + 128) >> 8)`
 per channel, where `r0, r1` are the per-level results.
 
@@ -1662,6 +1677,7 @@ two clocks) would have held both games near 10 fps at 1024 × 768 and 25 to
 | D53 | Points wholly outside the viewport are not drawn (2026-11-28) | Both drivers packed and binned every point in front of the eye, also those far off the window's sides: Super Geometry Dust's 3,840 stars a frame, most of them off the sides, came to 15,482 triangles a frame through the driver's sprites (D52) against 5,573 through its shim's quads, which culled them. Driver 0.5.63 dropped a point whose vertex lay outside the view volume, GL's rule (ES 1.1 §2.12); but then a large point whose centre crossed the window's edge vanished at once where it had slid off (demo programs draw stars and explosions as points of several pixels), as most PC drivers do not. 0.5.64 drops only a point whose square lies wholly outside the viewport, which the viewport's cut (D26) would leave nothing of: the pictures are 0.5.62's, the off-window stars cost nothing. In the model (`_draw_points`) and both C paths (`draw_points`; `points`, with a pixel to spare); window-space points (§4.7) stay untested. The C driver's fast path lights, fogs and textures no vertex of a points draw whose centre lies further outside than the largest size there can be, and points with distance attenuation take its direct path and fast lighting with their eye distance in binary32 (0.5.63). The GPU is unchanged. Checked: `driver/tools/spritetest.sh` (points around and beyond the window's edges, lit attenuated points, full lighting past the sides: the model's packets on the exact path, the fast path the same pictures), its eight frames the same pixels as 0.5.62's on both paths, `tests/test_gl.py` (a point reaching in from outside drawn, one wholly outside not packed), the ten recorded game streams' packets unchanged but Quake II's (points wholly off the window not packed in 34 of 300 frames: the same pixels as 0.5.62); on the device the stream live on the fast path (NEON) the model's pictures to the pixel. |
 | D54 | A second core at 125 MHz, the design still closed at 100 (2026-12-09) | The GL core at a faster clock, as a second core file a player chooses beside today's 100 MHz one, which stays the default. Trial compiles with the core PLL's first output raised, analysed as 100 MHz, ran the GPU-only bench frames on the device: 133.33 MHz drew all six with wrong pixels (2,600 to 44,000 words, small errors over every tile: the pixel colour arithmetic), 125 and 120 MHz all six bit-exact, the games 12 to 23 % faster at 1024 x 768 (CPU-bound ones 1 to 2 %). 125 MHz is five periods of the 25 MHz video clock, so the scanout keeps the analog timing exactly by counting 5 clocks a period (doc/FRAMEWORK_INTERFACE.md section 29); the core says its clock at 0x58 and the driver converts its clock counts with it. The design clock stays 100 MHz (D16): the 125 MHz core is the same design, closed at 100 by its seed sweep, run 25 % above its timing analysis; its margin is the device's bit-exact frames, not the analysis, which is why it is the player's choice and not the default. |
 | D55 | A core's interface level beside its own level (2026-12-20) | The level at control word 0x10 was read for two things: by a driver, for what its core draws with, and by programs that draw nothing (Pinedra Collection's daemon, the tools), for the parts every core shares, the control block's words, the OSD and the framework. In the GL core both count in one number. The OpenGL ES 2 profile's core counts its own levels from 1 (SPEC_ES2 §8) and has the GL core's shared files of level 21: the daemon, which offers the OSD's "Quit to Pinedra Collection" from level 17, found 1 to 4 and did not arm the line the core's OSD shows. A table of variants in every such program repairs that once and breaks again with the next variant or the next level. So a core has two numbers. Its tag and level are its driver's alone. Its interface level, in the GL core's levels, is what every other program asks for, and the driver too for the shared parts. A core writes it into a control word of its own, 0xC0, with a copy of its tag and level beside it, since an older core does not write the word and the memory outlives a core: the copy must match the word at 0x10. Without the word the tag decides ("PNDR": its level, "PES2": 21), and an unknown tag without the word has interface level 0. A variant raises its own level whenever its interface level rises, so that a tag and a level name one interface level. Considered and dropped: the interface level in the upper half of the level at 0x14 (every program that compares the whole word would misread it), in spare bits of the version at 0x58 (it has none), and a magic number in place of the copy (it does not tell this core's word from the one a newer core of the same variant left). `doc/CORE.md` §6, "Levels". The word is planned, with the GL core's level 22: until then the table by tag is all there is |
+| D56 | Optional three-point texture filtering (2026-12-23) | A launcher can select three-point interpolation within a level in the fixed-function core. Descriptor word 1 bit 27 travels with each stage's texture. Existing descriptors select bilinear. The tap footprint, texel decode, filter latency and mip blend stay the same. Older cores ignore the bit. |
 
 ## Appendix A — Register index summary
 

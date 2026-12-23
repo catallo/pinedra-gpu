@@ -671,6 +671,8 @@ void pnd_gl_create(pnd_dev *dev, const pnd_gl_config *cfg)
     g = calloc(1, sizeof *g);
     g->dev = dev;
     g->cfg = *cfg;
+    const char *three = getenv("PND_THREE_POINT");
+    g->filter_bit = three && !strcmp(three, "1") ? 1u << 27 : 0;
     if (g->cfg.vp_scale[0] == 0.0)
         g->cfg.vp_scale[0] = g->cfg.vp_scale[1] = 1.0;
     if (g->cfg.framebuffers < 1)

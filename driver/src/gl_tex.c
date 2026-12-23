@@ -2543,7 +2543,7 @@ static void target_desc(gltex *t)
     t->desc[0] = t->mem_base;
     t->desc[1] = (uint32_t)log2i(t->twp) | (uint32_t)log2i(t->thp) << 4 | 8u << 12 | (uint32_t)t->wrap_s << 16
                | (uint32_t)t->wrap_t << 18 | (uint32_t)minf << 20 | (uint32_t)t->mag_filter << 23
-               | (uint32_t)t->base_class << 24;
+               | (uint32_t)t->base_class << 24 | g->filter_bit;
     t->desc[2] = 0;
     t->desc[3] = (uint32_t)t->lod_bias & 0xFFFF;
     t->desc[4] = t->desc[5] = t->desc[6] = t->desc[7] = 0;
@@ -2713,7 +2713,7 @@ static void desc_set(gltex *t, uint32_t tbase, uint32_t pal, int w, int h, int n
     t->desc[0] = tbase;
     t->desc[1] = (uint32_t)log2i(w) | (uint32_t)log2i(h) << 4 | (uint32_t)(n - 1) << 8 | (uint32_t)fmt << 12
                | (uint32_t)t->wrap_s << 16 | (uint32_t)t->wrap_t << 18 | (uint32_t)mf << 20
-               | (uint32_t)t->mag_filter << 23 | (uint32_t)t->base_class << 24;
+               | (uint32_t)t->mag_filter << 23 | (uint32_t)t->base_class << 24 | g->filter_bit;
     t->desc[2] = pal;
     t->desc[3] = (uint32_t)t->lod_bias & 0xFFFF;
     t->desc[4] = t->desc[5] = t->desc[6] = t->desc[7] = 0;

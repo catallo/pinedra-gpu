@@ -32,6 +32,7 @@ otherwise leave them unset. `12-opengl-es2.md` says which of them the ES2 core's
 
 | Variable | What |
 |---|---|
+| `PND_THREE_POINT=1` | Fixed-function GL. Use three-point interpolation with five bits per axis for LINEAR inside each mip level. Set before opening the context. Bilinear is the default. Nearest and the blend between levels stay as before. Requires a supporting core and driver. Older cores ignore this choice. |
 | `PND_TEX16=1` / `2` | Mipmapped textures stored in 16 bits (1: alpha kept exact, 2: all). Faster on busy scenes, coarser colours |
 | `PND_MIPMAPS=1` / `2` | Mipmaps for textures the program draws without (1 fast, 2 smooth) |
 | `PND_KEEP_TEXTURES=1` | Keep every texture's levels on the CPU too (they're freed after upload otherwise) |

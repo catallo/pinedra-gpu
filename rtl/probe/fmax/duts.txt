@@ -26,6 +26,7 @@ dut_lerp8          24    8   3
 dut_quad_coverage 891   44   7
 dut_recip27        28   34   6
 dut_bilinear2     288   64   8
+dut_tex_filter2   289   64   8
 dut_f32_mul        64   32   5
 dut_f32_add        64   32   5
 dut_persp2       1426  336   9

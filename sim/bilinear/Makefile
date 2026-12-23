@@ -1,5 +1,5 @@
 VERILATOR ?= verilator
-RTL  = ../../rtl/texture/lerp8.sv ../../rtl/texture/lerp8x2.sv ../../rtl/texture/bilinear.sv
+RTL  = ../../rtl/texture/lerp8.sv ../../rtl/texture/lerp8x2.sv ../../rtl/texture/bilinear.sv ../../rtl/texture/tex_filter.sv
 TB   = tb_bilinear.sv
 OBJ  = obj_dir
 run: $(OBJ)/Vtb_bilinear vectors.txt

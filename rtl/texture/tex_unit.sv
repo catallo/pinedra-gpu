@@ -17,7 +17,7 @@
 //            level (two for trilinear), through two tap units (one per lane)
 //            into the cache; a row without texturing takes one empty pass,
 //            so the order of all pixels is kept
-//   texels   the cache's words are decoded, filtered bilinearly (nearest has
+//   texels   the cache's words are decoded, filtered within each level (nearest has
 //            zero weights), and a second level is blended by the trilinear
 //            fraction (every pass goes through that lerp, weight 0 if none)
 //   combine  stage 0 then stage 1 texture environment per lane (texenv)
@@ -44,7 +44,7 @@ module tex_unit #(
     input  logic [3:0]  c_fmt [8],              // SPEC §8.3: 0 to 7, 8 RGBA8888 in rows
     input  logic [1:0]  c_wraps [8], c_wrapt [8],
     input  logic [2:0]  c_minf [8],
-    input  logic        c_magf [8],
+    input  logic        c_magf [8], c_three [8],
     input  logic signed [15:0] c_bias [8],
     input  logic [21:0] c_env_rgb [8], c_env_a [8],   // texenv_cfg outputs
     input  logic [31:0] c_envc [8],         // TEXENVn_COLOR
@@ -563,7 +563,7 @@ module tex_unit #(
 `endif
 
     // ------------------------------------------------------------------ per path: decode, filters, join
-    // texel: decode (3 clocks) -> bilinear (6) -> lerp with the held level (3) -> result (3 more)
+    // texel: decode (3 clocks) -> filter (6) -> lerp with the held level (3) -> result (3 more)
     localparam int DL = 9;
     logic        j_v [2], j_pop [2];
     logic [63:0] j_dout [2];                // a row's stage texels, {lane 1, lane 0}
@@ -579,14 +579,19 @@ module tex_unit #(
         // decode (the pass's {slot, stage}: the path's stage)
         logic [31:0] dec [2][4];
         logic [3:0]  pass_fmt;
-        always_comb pass_fmt = c_fmt[{b_pay[32 + 16 -: 2], 1'(pa)}];
+        wire [2:0] pass_index = {b_pay[32 + 16 -: 2], 1'(pa)};
+        always_comb pass_fmt = c_fmt[pass_index];
+        // Pick the mode from the same slot and stage as the format. Delay
+        // it alongside decode, including bubbles and the second mip pass.
+        logic [2:0] three;
+        always_ff @(posedge clk) three <= {three[1:0], c_three[pass_index]};
         for (ln = 0; ln < 2; ln++) begin : g_dec
             for (t = 0; t < 4; t++) begin : g_t
                 tex_decode u_dec (.clk, .fmt(pass_fmt), .word(b_word[4*ln + t]), .byte_ofs(b_byte[4*ln + t]),
                     .pal_we(1'b0), .pal_waddr(8'd0), .pal_wdata(32'd0), .rgba(dec[ln][t]));
             end
         end
-        // payload beside decode (3) and bilinear (6): flip-flops to 3 (the weights are used there), RAM to 9
+        // payload beside decode (3) and filter (6): flip-flops to 3 (the weights are used there), RAM to 9
         logic [63:0] dp [1:DL];
         logic        dv [1:DL];
         always_ff @(posedge clk) begin
@@ -597,7 +602,8 @@ module tex_unit #(
         delay_ram #(.W(64), .D(DL - 3)) u_dp (.clk, .din(dp[3]), .dout(dp[DL]));
         logic [31:0] bil [2];
         for (ln = 0; ln < 2; ln++) begin : g_bil
-            bilinear #(.MULTSTYLE("dsp")) u_bil (.clk, .t00(dec[ln][0]), .t10(dec[ln][1]), .t01(dec[ln][2]), .t11(dec[ln][3]),
+            tex_filter u_filter (.clk, .three_point(three[2]),
+                .t00(dec[ln][0]), .t10(dec[ln][1]), .t01(dec[ln][2]), .t11(dec[ln][3]),
                 .fu(dp[3][16*ln +: 8]), .fv(dp[3][16*ln + 8 +: 8]), .result(bil[ln]));
         end
         // trilinear: a level-1 pass blends with the held level-0 result; every pass takes the lerp

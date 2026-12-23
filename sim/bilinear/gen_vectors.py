@@ -6,7 +6,7 @@ import random
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "model"))
-from pinedra.texture import lerp8_bin   # noqa: E402
+from pinedra.texture import lerp8_bin, three_point   # noqa: E402
 
 count = int(sys.argv[1]) if len(sys.argv) > 1 else 20000
 seed = int(sys.argv[2]) if len(sys.argv) > 2 else 1
@@ -37,5 +37,10 @@ with open(out, "w") as f:
             top = lerp8_bin(t[0][c], t[1][c], fu)
             bot = lerp8_bin(t[2][c], t[3][c], fu)
             res.append(lerp8_bin(top, bot, fv))
-        f.write("%08x %08x %08x %08x %02x %02x %08x\n" % (pack(t[0]), pack(t[1]), pack(t[2]), pack(t[3]), fu, fv, pack(res)))
+        # Switch every clock as well as in runs. Keep testing the original
+        # bilinear result on all vectors (also the ES2 sampler).
+        mode = (n & 1) if n < count // 2 else ((n // 13) & 1)
+        tri = three_point(*t, fu, fv)
+        f.write("%08x %08x %08x %08x %02x %02x %08x %d %08x\n" %
+                (*map(pack, t), fu, fv, pack(res), mode, pack(tri if mode else res)))
 print("%d vectors -> %s" % (count, out))

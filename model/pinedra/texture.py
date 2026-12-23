@@ -150,6 +150,16 @@ def fetch(mem, desc, level, i, j):
     return decode_texel(mem, desc.fmt, addr, desc.palette)
 
 
+def three_point(t00, t10, t01, t11, fu, fv):
+    """Three-point LINEAR (SPEC §9.8.3). Weights sum to 32 on both triangles."""
+    x, y = fu >> 3, fv >> 3
+    if x + y < 32:
+        a, b, c, wa, wb, wc = t00, t10, t01, 32 - x - y, x, y
+    else:
+        a, b, c, wa, wb, wc = t11, t01, t10, x + y - 32, 32 - x, 32 - y
+    return tuple((wa * i + wb * j + wc * k + 16) >> 5 for i, j, k in zip(a, b, c))
+
+
 def sample_level(mem, desc, level, u, v, linear):
     ul = u >> level
     vl = v >> level
@@ -163,6 +173,8 @@ def sample_level(mem, desc, level, u, v, linear):
     t10 = fetch(mem, desc, level, i0 + 1, j0)
     t01 = fetch(mem, desc, level, i0, j0 + 1)
     t11 = fetch(mem, desc, level, i0 + 1, j0 + 1)
+    if desc.three_point:
+        return three_point(t00, t10, t01, t11, fu, fv)
     out = []
     for c in range(4):
         top = lerp8_bin(t00[c], t10[c], fu)
@@ -174,7 +186,7 @@ def sample_level(mem, desc, level, u, v, linear):
 def select_levels(desc, lam):
     """Level selection of §9.8.1 for S8.8 lambda: (l0, l1, f, linear).
     f is the U0.8 fraction between l0 and l1 (0: only l0 is sampled);
-    linear says whether the levels are filtered bilinearly."""
+    linear selects the descriptor's within-level interpolation."""
     max_level = desc.levels - 1
     if lam <= 0:
         return 0, 0, 0, desc.mag_filter == 1

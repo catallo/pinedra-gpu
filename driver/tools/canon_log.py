@@ -68,6 +68,7 @@ def main():
     ap.add_argument("--height", type=int, default=768)
     ap.add_argument("--trace-size", default=None)
     ap.add_argument("--apitrace", default="apitrace")
+    ap.add_argument("--three-point", action="store_true", help="three-point LINEAR (PND_THREE_POINT=1)")
     ap.add_argument("--tex16", type=int, default=0, help="mipmapped 32-bit textures stored in 16 bits: 1 where the alpha stays exact, 2 all (the C driver's PND_TEX16)")
     ap.add_argument("--no-msaa", action="store_true", help="no multisampling (pndreplay's --no-msaa)")
     ap.add_argument("--no-alpha", action="store_true", help="the window without alpha (pndreplay's --no-alpha, PND_ALPHA_BITS=0)")
@@ -76,7 +77,7 @@ def main():
     mem = Memory(T.THEAP[0] + T.THEAP[1])
     gpu = Gpu(mem)
     drv = Driver(gpu, a.width, a.height, T.FB_BASE, T.VRING, T.THEAP, T.FENCE, msaa=not a.no_msaa, tex16=a.tex16,
-                 alpha_bits=0 if a.no_alpha else 8)
+                 alpha_bits=0 if a.no_alpha else 8, three_point=a.three_point)
     if a.trace_size:
         tw, th = (int(v) for v in a.trace_size.lower().split("x"))
         drv.vp_scale = (a.width / tw, a.height / th)
