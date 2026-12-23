@@ -32,7 +32,7 @@ LEVEL=$(sed -n "s/.*\.ES2(1'b1).*\.VERSION(32'd\([0-9]*\)).*/\1/p" "$REPO/fpga/o
 
 # the worst slack of KIND (Setup, Hold) over all corners and clocks, from a compile's Pinedra.sta.summary
 worst() { awk -v k="$2" '/^Type/ { t = $0 } /^Slack/ && t ~ k { if (w == "" || $3 + 0 < w + 0) w = $3 } END { print w }' "$1/Pinedra.sta.summary"; }
-seed() { if [ -f "$1/seed" ]; then cat "$1/seed"; else sed -n 's/^; Fitter Initial Placement Seed *; *\([0-9]*\).*/\1/p' "$1/Pinedra.fit.rpt" | head -1; fi; }
+seed() { if [ -f "$1/seed" ]; then cat "$1/seed"; else LC_ALL=C sed -n 's/^; Fitter Initial Placement Seed *; *\([0-9]*\).*/\1/p' "$1/Pinedra.fit.rpt" | head -1; fi; }
 core() {                                # core DIR MHZ: the line of SOURCE.txt, or an end where it is not fit to ship
     local s h n
     grep -q '^Slack' "$1/Pinedra.sta.summary" || { echo "pack.sh: $1 has no timing report" >&2; exit 1; }
