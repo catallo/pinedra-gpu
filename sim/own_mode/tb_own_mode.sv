@@ -71,7 +71,7 @@ module tb_own_mode;
             end else begin
                 if (sent.size() == 0) err($sformatf("a write nobody sent: %0d %08x", m_addr, m_data));
                 else begin
-                    logic [37:0] e = sent.pop_front();
+                    automatic logic [37:0] e = sent.pop_front();
                     popped++;
                     if ({m_addr, m_data} !== e) err($sformatf("write %0d %08x, sent was %0d %08x", m_addr, m_data, e[37:32], e[31:0]));
                 end
@@ -232,7 +232,7 @@ module tb_own_mode;
         start_ok = 1;
         due = pushed; pulse(cfg_set);
         begin
-            int r0 = n_resets;
+            automatic int r0 = n_resets;
             wait (n_resets == r0 + 1);
             wait (run);
             check_mode("behind a reset");
