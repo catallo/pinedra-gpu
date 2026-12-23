@@ -120,8 +120,8 @@ sweep): its scanout and video meter keep the 25 MHz pixel timing, and it reports
 
 The ES2 core is the same project compiled with the macro `PND_ES2` (`MACROS=PND_ES2` for the sweep, or
 the line `set_global_assignment -name VERILOG_MACRO "PND_ES2=1"` in `Pinedra.qsf`): `build.sh` then takes
-the profile's file list and makes its tables (`doc/SPEC_ES2.md` section 8). With `PND_CLK125` as well it is
-the 125 MHz build.
+the profile's file list, makes its tables and gives the core its own name and version
+(`doc/SPEC_ES2.md` section 8). With `PND_CLK125` as well it is the 125 MHz build.
 
 After a compile that met timing, `./build.sh cores` makes the core files a release carries
 (`output_files/cores/`, named in `fpga/confstr/cores.txt`). To try one on a MiSTer with games, install Pinedra

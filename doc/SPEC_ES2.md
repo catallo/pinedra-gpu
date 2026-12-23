@@ -290,16 +290,18 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 
 - **Identity:** control word 0x10 `[31:0]` is **"PES2"** in place of "PNDR". Each driver so refuses the other
   core. `[63:32]`, the level, starts at 1 for the profile. Level 2 added the derivatives of §3.2; on level 1 they give
-  1 / x and 1 / sqrt(abs(x)). Level 3 added the dot product of §3.2; on level 2 it gives a derivative. Level 4 added MIN and MAX blending (§6); before it, equation 3 gives `D·fd − S·fs`. Level 5 added the clear map of §7; before it, `SET_CLEAR_MAP` is a bad packet. Level 6 added its signatures; before it, `SIGS` is not looked at. Level 7 added the texels of §3.4. Level 8 added the fraction of §3.2 and the narrow instructions of §3.3; before it, `SCL` 7 gives a dot product, and `nn` and `SHADER_SIZE` `[25]` are not looked at. Level 9 let the varying of such a texel stay (§3.4). Level 10 added the narrow `END` of §3.3; before it, an `END` that is marked as narrow gives wrong colours. The version at 0x58 is as in the GL core.
+  1 / x and 1 / sqrt(abs(x)). Level 3 added the dot product of §3.2; on level 2 it gives a derivative. Level 4 added MIN and MAX blending (§6); before it, equation 3 gives `D·fd − S·fs`. Level 5 added the clear map of §7; before it, `SET_CLEAR_MAP` is a bad packet. Level 6 added its signatures; before it, `SIGS` is not looked at. Level 7 added the texels of §3.4. Level 8 added the fraction of §3.2 and the narrow instructions of §3.3; before it, `SCL` 7 gives a dot product, and `nn` and `SHADER_SIZE` `[25]` are not looked at. Level 9 let the varying of such a texel stay (§3.4). Level 10 added the narrow `END` of §3.3; before it, an `END` that is marked as narrow gives wrong colours. The version at 0x58 is written as in the GL core, but the number is the profile's own, from 1.0.0 (level 10): `ES2_VER_*` in `fpga/own/pinedra_top.sv`, the same as its OSD's V line. A core of the profile built before says the GL core's, 1.6.3.
   The level is the profile's driver's alone. What the core shares with the GL core has the GL core's level of the
   shared files it was built with, its interface level, and that is what every other program asks for (`CORE.md` §6,
   "Levels"): 21 at levels 1 to 10. A build with newer shared files raises the profile's level too, and writes the
   interface level at 0xC0.
 - **Macro:** **`PND_ES2`**, in the way of `PND_CLK125`. The project's file list chooses the modules, and the
   macro only the instances that differ in name or ports. That is one: `core_top` in `fpga/own/pinedra_top.sv`, with
-  `ES2` = 1, `VERSION` = 2 and the name of the setup program. With the macro in `Pinedra.qsf`, as
+  `ES2` = 1, `VERSION` = the profile's level, the profile's version (`ES2_VER_*`) and the name of the setup program. With the macro in `Pinedra.qsf`, as
   `MACROS="PND_ES2"` of `tools/probe/own_sweep.sh` puts it there, `fpga/own/build.sh` takes the file list
-  `files_es2.qip` and makes the two tables below.
+  `files_es2.qip` and makes the two tables below. The core's name in its OSD is then "Pinedra ES2", with the profile's
+  version (`fpga/mkconfstr.py --es2`); the lines are those of `fpga/confstr/pinedra.txt`.
+- **Releases:** `driver/es2/pack.sh` puts the core at 125 and at 100 MHz, the driver and their licences into one zip.
 - **Files:**
 
 | Path | Contents |

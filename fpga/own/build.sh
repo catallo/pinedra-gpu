@@ -16,6 +16,9 @@
 #                      once every one is made, compile-db.tgz
 #   ./build.sh keep    that archive alone, from a finished compile
 #
+# With the macro PND_ES2 in Pinedra.qsf (the OpenGL ES 2.0 profile, doc/SPEC_ES2.md section 8) every string has the
+# profile's version, its plain name is "Pinedra ES2", and cores makes the cores of ../confstr/cores_es2.txt.
+#
 # syn, fit and asm make cfgstr.mif from ../confstr/pinedra.txt first (conf_rom.sv's content)
 # and yc_sin.mif with mk_yc_sin.py (the colour encoder's sine, yc_enc.sv).
 #
@@ -39,6 +42,9 @@ PROJECT="Pinedra"
 IMAGE="ryanfb/quartus-mister:latest"
 QUARTUS_BIN="/opt/intelFPGA_lite/17.0/quartus/bin"
 WORKDIR="/work"
+# with the macro PND_ES2 in Pinedra.qsf, the OpenGL ES 2.0 profile's core: its name and its version in the string
+ES2=
+grep -q '^set_global.*VERILOG_MACRO "PND_ES2=1"' ${PROJECT}.qsf && ES2=--es2
 
 # the repository's root is mounted (the core's RTL is in ../../rtl)
 run_quartus() {
@@ -87,7 +93,7 @@ put_back() {
     (
         set +e
         trap '' INT TERM HUP PIPE
-        python3 ../mkconfstr.py ../confstr/pinedra.txt cfgstr.mif > /dev/null && \
+        python3 ../mkconfstr.py $ES2 ../confstr/pinedra.txt cfgstr.mif > /dev/null && \
         run_quartus "cp -p output_files/${PROJECT}.rbf.keep output_files/${PROJECT}.rbf && \
                      quartus_cdb ${PROJECT} -c ${PROJECT} --update_mif > output_files/confstr.back.log 2>&1 && \
                      grep -q 'Processed Memory Initialization File .*cfgstr.mif' output_files/confstr.back.log && \
@@ -110,7 +116,7 @@ check_compile() {
     check_sine || exit 1
     check_timing || { echo "=== the compile did not pass timing: nothing is made from it ==="; exit 2; }
     [ -f yc_sin.mif ] || { echo "=== no yc_sin.mif: the compile's own is needed (asm makes it) ==="; exit 1; }
-    python3 ../mkconfstr.py ../confstr/pinedra.txt /dev/null > /dev/null \
+    python3 ../mkconfstr.py $ES2 ../confstr/pinedra.txt /dev/null > /dev/null \
         || { echo "=== ../confstr/pinedra.txt gives no string ==="; exit 1; }
     if [ -f output_files/${PROJECT}.rbf.keep ]; then
         echo "=== an earlier run was cut off before it put the compile back: that first ==="
@@ -124,7 +130,7 @@ check_compile() {
 swap() {
     local out=$1; shift
     local name to
-    name=$(python3 ../mkconfstr.py "$@" cfgstr.mif) \
+    name=$(python3 ../mkconfstr.py $ES2 "$@" cfgstr.mif) \
         || { echo "=== ${out:-$1}: mkconfstr.py made no string ==="; exit 1; }
     # the file's name as the container's shell takes it, whatever a name holds (a space, an apostrophe)
     to=$(printf '%q' "output_files/${out:-$name}.rbf")
@@ -150,10 +156,10 @@ keep_compile() {
 
 case "${1:-asm}" in
     syn|fit|asm)
-        python3 ../mkconfstr.py ../confstr/pinedra.txt cfgstr.mif > /dev/null
+        python3 ../mkconfstr.py $ES2 ../confstr/pinedra.txt cfgstr.mif > /dev/null
         python3 mk_yc_sin.py yc_sin.mif
         # with the macro PND_ES2 in Pinedra.qsf, the OpenGL ES 2.0 profile: its files and tables (doc/SPEC_ES2.md §8)
-        if grep -q '^set_global.*VERILOG_MACRO "PND_ES2=1"' ${PROJECT}.qsf; then
+        if [ -n "$ES2" ]; then
             sed -i 's/QIP_FILE files.qip/QIP_FILE files_es2.qip/' ${PROJECT}.qsf
             python3 ../../rtl/es2/setup_prog.py . > /dev/null
             PYTHONPATH=../../model python3 -c "from pinedra.es2.scalar import write_table; write_table('sh_scalar.hex')"
@@ -196,18 +202,19 @@ case "${1:-asm}" in
         # every string of the run can be made: once the compile is touched only Quartus can fail
         if [ "$mode" = cores ]; then
             names=()
+            list=../confstr/cores${ES2:+_es2}.txt
             while IFS= read -r n || [ -n "$n" ]; do
                 case "$n" in '' | '#'*) continue ;; esac
-                python3 ../mkconfstr.py --name "$n" ../confstr/pinedra.txt /dev/null > /dev/null \
-                    || { echo "=== ../confstr/cores.txt: no core can have the name '$n' ==="; exit 1; }
+                python3 ../mkconfstr.py $ES2 --name "$n" ../confstr/pinedra.txt /dev/null > /dev/null \
+                    || { echo "=== $list: no core can have the name '$n' ==="; exit 1; }
                 names+=("$n")
-            done < ../confstr/cores.txt
-            [ ${#names[@]} -gt 0 ] || { echo "=== ../confstr/cores.txt names no core ==="; exit 1; }
+            done < "$list"
+            [ ${#names[@]} -gt 0 ] || { echo "=== $list names no core ==="; exit 1; }
             # no archive of an earlier run beside the cores of this one: it comes when all are made
             first="mkdir -p output_files/cores && rm -f output_files/cores/compile-db.tgz && "
         else
             for f in "$@"; do
-                python3 ../mkconfstr.py "$f" /dev/null > /dev/null \
+                python3 ../mkconfstr.py $ES2 "$f" /dev/null > /dev/null \
                     || { echo "=== $f: mkconfstr.py makes no string of it ==="; exit 1; }
             done
             first=""
