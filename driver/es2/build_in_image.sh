@@ -70,7 +70,11 @@ if [ $WHAT != host ]; then
     cp -L libEGL.so.1 libGLESv1_CM.so.1 libGLESv2.so.2 libglapi.so.0 dri/swrast_dri.so \
         /usr/lib/arm-linux-gnueabihf/libdrm.so.2 $O/
     arm-linux-gnueabihf-strip --strip-unneeded $O/*
-    ls -l $O
+    # the licence texts that go wherever these libraries go (Mesa's and libdrm's ask for it)
+    N=$E/arm/licenses; mkdir -p $N
+    cp $S/docs/license.rst $N/LICENSE-Mesa.txt
+    cp /usr/share/doc/libdrm2/copyright $N/LICENSE-libdrm.txt
+    ls -l $O $N
 fi
 
 if [ $WHAT != arm ]; then

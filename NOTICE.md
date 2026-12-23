@@ -51,7 +51,8 @@ MiSTer. Their sources stay in their own repositories, and each keeps its licence
 
 `driver/es2/build.sh` does the same for the ES2 profile's driver: it downloads Mesa 21.3.9 and builds it
 with the driver in it. Mesa's source stays in its own repository and keeps its licences (mostly MIT). The
-build puts `libdrm.so.2` of Debian bullseye (MIT) beside the libraries for the MiSTer.
+build puts `libdrm.so.2` of Debian bullseye (MIT) beside the libraries for the MiSTer, and the licence texts of
+Mesa and libdrm into `licenses/`. A release of the ES2 profile (`driver/es2/pack.sh`) has them with it.
 
 ## Tools used, not included
 

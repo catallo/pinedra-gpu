@@ -11,6 +11,7 @@ the GL core's; each program's start script chooses its library by the path it se
 | `pinedra/` | The Gallium driver, in Mesa's style. `mf_screen.c` the screen and its capabilities, `mf_context.c` the state and the frames, `mf_compile.c` the fragment-program compiler, `mf_vs.c` the vertex shaders on the CPU, `mf_direct.c` the triangles' fast path, `mf_help.c` a large draw's vertices on both CPUs, `mf_resource.c` textures and buffers, `mf_thread.c` the driver thread, `mf_overlay.c` the performance overlay (the GL driver's `hud_core.c`), `mf_hw.c` the core through `dev.c` |
 | `hook.py` | Adds the driver to Mesa's tree, and the changes it needs in Mesa itself: array indices without integers, a pbuffer as the screen (with the overlay at its swap), faster vertex fetching, the draw module's guard band with GL's depth range, no names of extensions that the core cannot do |
 | `build.sh` | Downloads Mesa 21.3.9 (checked against its SHA-256) and builds it with the driver in the `pinedra-arm` image, for the MiSTer and for the PC |
+| `pack.sh` | The release's zip: the core at 125 and 100 MHz, the MiSTer's libraries, the licences and `SOURCE.txt` |
 | `tests/` | The checks on the PC build: `run.sh`, the compiler against the model (`test_compiler.py`, `shaders.py`, `tgsi.py`, `mf_compile_test.c`) and the scenes (`scenes.c`, `compare.py`), the scaler (`scaler.c`), depth and stencil loaded and kept (`depth.c`), the alpha of RGB textures (`alpha.c`), the extension string (`extensions.c`) |
 
 ## Building
@@ -21,6 +22,9 @@ driver/es2/build.sh work                 # the MiSTer's libraries: work/es2/arm/
 driver/es2/build.sh work host            # the PC build with the C model in the core's place: work/es2/host/
 driver/es2/tests/run.sh work             # the checks, on the PC build
 ```
+
+Beside the libraries, `work/es2/arm/licenses/` has the licence texts of Mesa and libdrm: ship them too. `pack.sh` makes a
+release of the core and the driver, one zip with both clocks of the core, the libraries and the licences.
 
 The first build takes a quarter of an hour; afterwards only what changed is built again. On the MiSTer the libraries
 go into one folder, which the program's start script puts first in its library path:

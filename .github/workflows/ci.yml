@@ -174,7 +174,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: es2-armhf
-          path: work/es2/arm/lib/
+          path: work/es2/arm/
 
   secret-scan:
     runs-on: ubuntu-24.04
