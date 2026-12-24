@@ -101,6 +101,15 @@ module cmd_proc #(
     input  logic        r_done,
     input  logic        r_bad,
     input  logic [31:0] r_cycles,
+    // ES2: VERTS (SPEC_ES2 §4.1), to the renderer: words 1 to 6, then v_start with word 0. Until v_done the next packets
+    // go on, but for a DRAW, which may read the vertices, a FENCE, a frame's end and the words of another VERTS
+    output logic        v_we,
+    output logic [2:0]  v_i,
+    output logic [31:0] v_w,
+    output logic        v_start,
+    output logic [23:0] v_w0,
+    output logic [15:0] v_vsize,
+    input  logic        v_done,
     // vertex fetch
     output logic        d_valid,
     input  logic        d_ready,
@@ -332,12 +341,15 @@ module cmd_proc #(
     assign tiles_y = 7'((fb_h + 12'd31) >> 5);
     assign frame_busy = (st != S_WAIT) || r_out || fin;
     assign frame_fb = fb_base;
+    logic        v_busy;                     // a VERTS is not done
+    assign v_w = p1; assign v_w0 = {fa, fb}; assign v_vsize = r_vsize;
 
     function automatic logic [3:0] pkt_len(input logic [7:0] o);
         case (o)
             8'h01: return 4'd2;  8'h02: return 4'd4;  8'h05: return 4'd3;  8'h06: return 4'd9;  8'h07: return 4'd4;
             8'h08: return ES2 ? 4'd2 : 4'd1;         // SET_DEPTH
             8'h09: return ES2 ? 4'd3 : 4'd1;         // SET_CLEAR_MAP
+            8'h0A: return ES2 ? 4'd7 : 4'd1;         // VERTS
             default: return 4'd1;
         endcase
     endfunction
@@ -353,7 +365,9 @@ module cmd_proc #(
 
     always_ff @(posedge clk) begin
         wq_wr <= 1'b0; wd_wr <= 1'b0; bq_wr <= 1'b0;
-        rf_we <= 1'b0; r_start <= 1'b0; fe_req <= 1'b0; wtake <= 1'b0; fb_waited <= 1'b0; b_ovf_clear <= 1'b0;
+        rf_we <= 1'b0; v_we <= 1'b0; v_start <= 1'b0; r_start <= 1'b0;
+        if (v_done) v_busy <= 1'b0;
+        fe_req <= 1'b0; wtake <= 1'b0; fb_waited <= 1'b0; b_ovf_clear <= 1'b0;
         sv <= {sv[1:0], 1'b0};
         // ring reader: keep up to 14 words buffered while a session is active.
         // A and B are registered stages; an issue waits until they have seen
@@ -460,7 +474,7 @@ module cmd_proc #(
                 last_epoch <= {20'd0, pw[6][31:20]};
                 tail <= pw[6][19:0]; head <= pw[6][19:0]; rptr <= pw[6][19:0]; rd_settle <= 2'd3;
                 st <= S_WAIT;
-            end else if (pw[0][63:32] != last_frame && !r_out && !fin) begin
+            end else if (pw[0][63:32] != last_frame && !r_out && !fin && !v_busy) begin
                 // host-binned frame (never while a frame of the ring renders)
                 alive <= 1'b1;
                 last_frame <= pw[0][63:32];
@@ -471,7 +485,7 @@ module cmd_proc #(
                 // the last session stopped in the middle of a frame (its program was killed): the
                 // binner's tile lists hold that frame's records until a frame end clears them
                 st <= S_DROP;
-            end else if ({20'd0, pw[6][31:20]} != last_epoch && !r_out && !fin) begin
+            end else if ({20'd0, pw[6][31:20]} != last_epoch && !r_out && !fin && !v_busy) begin
                 // new ring session (once the last one's frames are done)
                 alive <= 1'b1;
                 last_epoch <= {20'd0, pw[6][31:20]};
@@ -516,11 +530,11 @@ module cmd_proc #(
                 plen <= pkt_len(wword[31:24]); pi <= 4'd1;
                 wtake <= 1'b1;
                 head <= (head + 20'd1) & cmd_mask;
-                if (wword[31:24] > (ES2 ? 8'h09 : 8'h07)) bad_op <= 1'b1;
+                if (wword[31:24] > (ES2 ? 8'h0A : 8'h07)) bad_op <= 1'b1;
                 st <= (pkt_len(wword[31:24]) == 4'd1) ? S_EXEC : S_PAY;
             end
         end
-        S_PAY: if (wd_ok && !wtake) begin
+        S_PAY: if (wd_ok && !wtake && !(ES2 && op == 8'h0A && v_busy)) begin
             wtake <= 1'b1;
             head <= (head + 20'd1) & cmd_mask;
             case (pi)
@@ -529,6 +543,7 @@ module cmd_proc #(
                 4'd3: p3 <= wword;
                 default: ;
             endcase
+            if (ES2 && op == 8'h0A) begin p1 <= wword; v_we <= 1'b1; v_i <= pi[2:0]; end
             // texture descriptor words go straight into the register file
             if (op == 8'h06) begin
                 rf_we <= 1'b1;
@@ -569,6 +584,7 @@ module cmd_proc #(
                 8'h05: st <= S_FENCE_WAIT;           // FENCE
                 8'h08: if (ES2) depth_base <= p1;    // SET_DEPTH
                 8'h09: if (ES2) begin cmap_addr <= p1; cmap_color <= p2; end   // SET_CLEAR_MAP
+                8'h0A: if (ES2 && p1 != 32'd0) begin v_start <= 1'b1; v_busy <= 1'b1; end    // VERTS: word 6 is the count
                 8'h07: begin                         // SET_FB
                     fb_base <= p1; fb_w <= p2[11:0]; fb_h <= p2[27:16]; fb_stride <= p3;
                     cmap_addr <= 32'd0;
@@ -601,7 +617,7 @@ module cmd_proc #(
         end
         // ---------------------------------------------------------- draw
         S_DRAW: if (fin && !d_valid) go_fin(S_DRAW); else begin
-            if (!d_valid && d_ready) begin
+            if (!d_valid && d_ready && !v_busy) begin
                 d_valid <= 1'b1;
                 d_vbase <= p1; d_count <= p2; d_ibase <= p3; d_fmt <= fa[0];
                 x_flags <= fb[2:0]; x_fmt <= fa[0]; x_comps <= ncomp;
@@ -635,7 +651,7 @@ module cmd_proc #(
             else if (clr_ready) begin clr_valid <= 1'b0; st <= S_RING; end
         end
         // ---------------------------------------------------------- frame end
-        S_FE_WAIT: if (fin) go_fin(S_FE_WAIT); else if (f_idle && s_idle && b_idle && !d_valid && !clr_valid) begin
+        S_FE_WAIT: if (fin) go_fin(S_FE_WAIT); else if (f_idle && s_idle && b_idle && !d_valid && !clr_valid && !v_busy) begin
             fe_req <= 1'b1;
             st <= S_FE_TABLE;
         end
@@ -677,6 +693,7 @@ module cmd_proc #(
         end
         // ---------------------------------------------------------- fence
         S_FENCE_WAIT: if (fin) go_fin(S_FENCE_WAIT);
+        else if (v_busy) ;
         else if (r_out) begin                // after the rendering frame
             if (fq_n != 3'd4) begin
                 fq_a[2'(fq_h + 2'(fq_n))] <= p1; fq_v[2'(fq_h + 2'(fq_n))] <= p2;
@@ -700,7 +717,7 @@ module cmd_proc #(
             fq_h <= fq_h + 2'd1; fq_n <= fq_n - 3'd1;
         end
         // a frame end that renders nothing, then the new session (S_POLL_RX again, same poll words)
-        S_DROP: if (f_idle && s_idle && b_idle && !d_valid && !clr_valid) begin
+        S_DROP: if (f_idle && s_idle && b_idle && !d_valid && !clr_valid && !v_busy) begin
             fe_req <= 1'b1;
             st <= S_DROP_WAIT;
         end
@@ -731,6 +748,7 @@ module cmd_proc #(
             wq_din <= {8'hFF, (snap_k2 < RA'(ES2 ? 28 : 24) || (ES2 && snap_k2 >= RA'(32) && snap_k2 < RA'(56))) ? rf_q : 64'd0};
         end
         if (rst) begin
+            v_busy <= 1'b0; v_start <= 1'b0; v_we <= 1'b0;
             st <= S_INIT; armed <= 1'b0; session <= 1'b0; frames <= 32'd0; packets <= 32'd0; bad_op <= 1'b0;
             in_order <= 1'b0; alive <= 1'b0; analog_h <= 5'd0; analog_v <= 5'd0; wait_max <= 24'd0;
             analog_mix <= 2'd0; analog_set <= 1'b0; osd_hide <= 16'd0; hold_v <= 16'd0; hold_m <= 16'd0; scan_cfg <= 80'd0;

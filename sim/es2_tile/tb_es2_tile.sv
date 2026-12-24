@@ -12,6 +12,7 @@ module tb_es2_tile;
     logic tm_rd, tm_busy, tm_dout_ready; logic [28:0] tm_addr; logic [7:0] tm_bcnt;
     logic [63:0] ddr_din, wo_din, q;
     logic clk_2x; assign clk_2x = 1'b0;
+    logic v_we = 0, v_start = 0, v_done; logic [2:0] v_i = 0; logic [31:0] v_w = 0; logic [23:0] v_w0 = 0; logic [15:0] v_vsize = 0;   // vertices: es2_top
 `ifndef TILES
 `define TILES 3
 `endif

@@ -12,7 +12,7 @@ module tb_es2_cmd;
     localparam logic [31:0] CTRL = 32'h3100_0000, RING = 32'h3000_0000, HEAP = 32'h3200_0000;
     logic clk = 0; always #5 clk = ~clk;
     logic rst = 1;
-    int nwords [2], npackets [2], ndraws [2], nsnaps [2], ndescs [2], bad [2];
+    int nverts, nwords [2], npackets [2], ndraws [2], nsnaps [2], ndescs [2], bad [2];
     logic [1:0] finished;
 
     generate for (genvar g = 0; g < 2; g = g + 1) begin : c
@@ -59,6 +59,7 @@ module tb_es2_cmd;
         cmd_proc #(.CTRL(CTRL), .VERSION(32'd7), .POLL(64), .POLL_BUSY(64), .ES2(g == 1)) u (.clk, .rst,
             .m_rd, .m_we, .m_addr, .m_bcnt, .m_din, .m_be, .m_busy, .m_dout, .m_dout_ready(m_ready),
             .r_start, .r_desc, .r_done(frame[5]), .r_bad(1'b0), .r_cycles(32'd0),
+            .v_we, .v_i, .v_w, .v_start, .v_w0, .v_vsize, .v_done,
             .d_valid, .d_ready, .d_vbase, .d_count, .d_ibase, .d_fmt,
             .x_flags(), .x_fmt, .x_comps, .x_sx0, .x_sy0, .x_sx1, .x_sy1, .x_cull, .x_pof, .x_pou, .x_fbw(), .x_fbh(),
             .x_state, .f_idle(1'b1), .s_idle(1'b1), .b_idle(1'b1), .bin_base, .bin_lines(), .tiles_x(), .tiles_y(),
@@ -66,6 +67,23 @@ module tb_es2_cmd;
             .fe_req, .fe_done, .table_base(32'd0), .b_overflow(1'b0), .b_ovf_clear(), .st_stall(32'd0), .st_underrun(16'd0),
             .st_held(16'd0), .frame_fb(), .fb_hold(1'b0), .fb_waited(), .in_order(), .alive(), .analog_h(), .analog_v(),
             .analog_mix(), .analog_set(), .wait_max(), .osd_hide(), .hold_v(), .hold_m(), .scan_cfg(), .frame_busy());
+
+        // ---- vertices: the packets' words and VARYING_SIZE. Each takes a while, and what must wait for it waits
+        logic v_we, v_start, v_done = 0; logic [2:0] v_i; logic [31:0] v_w; logic [23:0] v_w0; logic [15:0] v_vsize;
+        logic [7:0][31:0] vt = '0, vw [0:1023]; int nv = 0, vwait = 0;
+        always @(posedge clk) begin
+            v_done <= vwait == 1; if (vwait > 0) vwait--;
+            if (vwait > 0 && (v_we || v_start || r_start || fe_req || (d_valid && !$past(d_valid)))) begin $display("ES2=%0d: did not wait for the vertices", g); bad[g]++; end
+            if (v_we) vt[v_i] = v_w;
+            if (v_start) begin
+                vt[0] = {8'h0A, v_w0}; vt[7] = {16'd0, v_vsize}; vwait = $urandom_range(300) + 2;
+                if (nv >= nverts || vt !== vw[nv]) begin
+                    if (bad[g] < 5) $display("ES2=%0d: VERTS %0d is %h, not %h", g, nv, vt, vw[nv]);
+                    bad[g]++;
+                end
+                nv++;
+            end
+        end
 
         // ---- the frames' descriptors: the clear map, the target, the flags (bit 0, two samples, is not compared) and the
         // depth's address
@@ -108,7 +126,7 @@ module tb_es2_cmd;
             int at, left, k; at = 0; left = 1;
             while (at < words) begin
                 case (ring[at][31:24])
-                    8'h01: at += 2;  8'h02, 8'h07: at += 4;  8'h05: at += 3;  8'h06: at += 9;  8'h08: at += g == 1 ? 2 : 1;  8'h09: at += g == 1 ? 3 : 1;  default: at += 1;
+                    8'h01: at += 2;  8'h02, 8'h07: at += 4;  8'h05: at += 3;  8'h06: at += 9;  8'h08: at += g == 1 ? 2 : 1;  8'h09: at += g == 1 ? 3 : 1;  8'h0A: at += g == 1 ? 7 : 1;  default: at += 1;
                 endcase
                 left--;
                 if (left == 0 && at < words) begin
@@ -163,9 +181,10 @@ module tb_es2_cmd;
             $readmemh(g == 1 ? "es2.hex" : "gl.hex", ring, 0, nwords[g] - 1);
             $readmemh(g == 1 ? "es2_draws.hex" : "gl_draws.hex", draws, 0, ndraws[g] - 1);
             $readmemh(g == 1 ? "es2_desc.hex" : "gl_desc.hex", descs, 0, ndescs[g] - 1);
+            if (g == 1) $readmemh("es2_verts.hex", vw, 0, nverts - 1);
             $readmemh(g == 1 ? "es2_state.hex" : "gl_state.hex", snaps, 0, SL * nsnaps[g] + SL - 1);
             // after the ring: an opcode that neither core knows, and a fence
-            ring[nwords[g]] = g == 1 ? 32'h0A00_0000 : 32'h0900_0000; ring[nwords[g] + 1] = 32'h0500_0000;   // the first unknown opcode
+            ring[nwords[g]] = g == 1 ? 32'h0B00_0000 : 32'h0900_0000; ring[nwords[g] + 1] = 32'h0500_0000;   // the first unknown opcode
             ring[nwords[g] + 2] = CTRL + 32'h1000; ring[nwords[g] + 3] = 32'hBAD;
             for (int i = 0; i < nwords[g] + 4; i += 2) mem[29'((RING >> 3) + (i >> 1))] = {ring[i + 1], ring[i]};
             repeat (2000) @(posedge clk); #1;
@@ -192,6 +211,7 @@ module tb_es2_cmd;
             for (int i = 0; i < SL; i++) expect64($sformatf("word %0d of a new session's snapshot", i), HEAP + 32'(8 * i), snaps[SL * nsnaps[g] + i]);
             if (nd != ndraws[g]) begin $display("ES2=%0d: %0d draws of %0d", g, nd, ndraws[g]); bad[g]++; end
             if (nf != ndescs[g]) begin $display("ES2=%0d: %0d frames of %0d", g, nf, ndescs[g]); bad[g]++; end
+            if (nv != (g == 1 ? nverts : 0)) begin $display("ES2=%0d: %0d VERTS of %0d", g, nv, nverts); bad[g]++; end
             finished[g] = 1'b1;
         end
     end endgenerate
@@ -200,7 +220,8 @@ module tb_es2_cmd;
         int fd, n;
         fd = $fopen("info.txt", "r"); n = 0;
         for (int g = 0; g < 2; g++) n += $fscanf(fd, "%d %d %d %d %d", nwords[g], npackets[g], ndraws[g], nsnaps[g], ndescs[g]);
-        if (n != 10) $fatal(1, "info.txt");
+        n += $fscanf(fd, "%d", nverts);
+        if (n != 11) $fatal(1, "info.txt");
         repeat (10) @(posedge clk); #1; rst = 0;
         wait (&finished);
         $display("cmd: %0d and %0d packets, %0d and %0d snapshots, %0d wrong", npackets[0], npackets[1], nsnaps[0], nsnaps[1], bad[0] + bad[1]);

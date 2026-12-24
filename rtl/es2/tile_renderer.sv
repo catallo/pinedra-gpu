@@ -71,6 +71,16 @@ module tile_renderer #(
     input  logic [63:0] tm_dout,            // the DDR read data, a copy next to the cache
     input  logic        tm_dout_ready,
 
+    // a VERTS packet (SPEC_ES2 §4.1): its words 1 to 6 as they come, then v_start with word 0 and VARYING_SIZE. v_done: a
+    // pulse, all vertices are in memory. The next packet's words come after it
+    input  logic        v_we,
+    input  logic [2:0]  v_i,
+    input  logic [31:0] v_w,
+    input  logic        v_start,
+    input  logic [23:0] v_w0,
+    input  logic [15:0] v_vsize,
+    output logic        v_done,
+
     output logic [31:0] out_fb_base,        // framebuffer of the last accepted descriptor
     output logic [11:0] out_fb_w, out_fb_h,
     output logic [13:0] out_fb_stride,
@@ -268,6 +278,7 @@ module tile_renderer #(
         .room(room), .is_px(is_px), .is_slot(is_slot), .slot_use(step_slots), .idle(s_idle),
         .in_v(b_v), .in_rdy(b_rdy), .in_row(b_row), .in_last(b_last), .in_reg(b_reg), .in_cov(b_cov), .in_slot(b_slot), .in_d(b_d),
         .in_tex(b_tex), .in_treg(b_treg), .rq_v(rq_v), .rq_row(rq_row), .rq_slot(rq_slot), .rq_samp(rq_samp), .rq_c(rq_c),
+        .vtx(vm), .v_wr(vi_wr), .v_row(vi_row), .v_last(vi_last), .v_r(vi_r), .v_px(vi_px), .v_slot(cur_slot), .v_d(vi_q),
         .m_pop(sh_v), .m_v(m_v), .m_slot(m_slot), .m_at(m_at), .m_cov(m_cov), .m_front(m_front), .m_z(m_z));
     logic        b_v, b_rdy, b_tex, b_row, b_last, rq_v, rq_row;
     logic [1:0]  b_slot, rq_slot;
@@ -291,12 +302,54 @@ module tile_renderer #(
         .tr_v(tr_v), .tr_rgba(tr_rgba));
     sh_core u_core (
         .clk(clk), .rst(rst), .prog_we(prog_we), .prog_a(ld_a), .prog_d(prog_d), .uni_we(uni_we), .uni_a(ld_a[7:0]), .uni_d(uni_d),
-        .cfg_we(cfg_we), .cfg_slot(cur_slot), .cfg_pc({pb_bank, 8'd0}), .cfg_u({ub_bank, 6'd0}), .cfg_half(regs2[1][24]), .cfg_nar(regs2[1][25]),
+        .cfg_we(cfg_we), .cfg_slot(cur_slot), .cfg_pc(vm ? 10'd0 : {pb_bank, 8'd0}), .cfg_u(vm ? 8'd0 : {ub_bank, 6'd0}), .cfg_half(regs2[1][24] && !vm), .cfg_nar(regs2[1][25] && !vm),
         .in_v(in_v), .in_rdy(in_rdy), .in_row(in_row), .in_reg(in_reg), .in_d(in_d), .in_last(in_last), .in_cov(in_cov), .in_slot(in_slot),
         .in_tex(in_tex), .in_treg(in_treg), .in_td(in_td),
         .tq_v(cq_v), .tq_rdy(cq_rdy), .tq_row(cq_row), .tq_slot(cq_slot), .tq_samp(cq_samp), .tq_bias(cq_bias), .tq_c(cq_c),
         .tr_v(cr_v), .tr_d(cr_d),
-        .out_v(sh_v), .out_row(sh_row), .out_alive(sh_alive), .out_rgba(sh_rgba), .idle(sh_idle));
+        .out_v(sh_v), .out_row(sh_row), .out_alive(sh_alive), .out_rgba(sh_rgba), .idle(sh_idle),
+        .vtx(vm), .vo_we(vo_we), .vo_row(vo_row), .vo_q(vo_q), .vo_dst(vo_dst), .vo_d(vo_d), .v_done(vq_done), .v_q(vq_q), .v_free(vq_free));
+
+    // ---- vertex programs: the packet, and what is beside the core (vert_unit.sv) ----
+    logic        v_req, vm;                  // a packet waits or is at work; at work: the core is the vertices'
+    logic        v_go, v_flush;              // its program is loaded; it has ended
+    logic [27:0] v_prog, v_uni;
+    logic [28:0] v_src, v_dst;
+    logic [9:0]  v_n;
+    logic [6:0]  v_slots;
+    logic [16:0] v_count;
+    logic [15:0] v_in, v_out;
+    logic [2:0]  v_nin;
+    logic [3:0]  v_nvar;
+    logic        vi_req, vi_ack, vi_wr, vi_row, vi_last;
+    logic [28:0] vi_addr;
+    logic [7:0]  vi_n;
+    logic [3:0]  vi_r;
+    logic [1:0]  vi_px;
+    logic [95:0] vi_q;
+    logic [1:0]  vo_we;
+    logic        vo_row, vq_done, vq_free, vo_wr, vo_end;
+    logic [3:0]  vo_q, vo_dst, vq_q;
+    logic [1:0][95:0] vo_d;
+    logic [63:0] vo_w;
+    logic [9:0]  v_up;                       // words in the FIFO that the write engine has not been told of
+    always_ff @(posedge clk) begin
+        if (v_we) case (v_i)
+            3'd1: v_prog <= v_w[31:4];
+            3'd2: begin v_n <= v_w[9:0]; v_slots <= v_w[16:10]; end
+            3'd3: v_uni <= v_w[31:4];
+            3'd4: v_src <= v_w[31:3];
+            3'd6: v_count <= v_w[16:0];
+            default: ;
+        endcase
+        if (v_start) begin v_in <= v_w0[23:8]; v_nin <= v_w0[6:4]; v_nvar <= v_w0[3:0]; v_out <= v_vsize; end
+    end
+    vert_in u_vin (.clk(clk), .rst(rst), .start(v_go), .src(v_src), .count(v_count), .nin(v_nin), .sizes(v_in),
+        .req(vi_req), .addr(vi_addr), .n(vi_n), .ack(vi_ack), .d_v(rx_beat && vm && state == S_VRUN), .d(sq_dout),
+        .wr(vi_wr), .row(vi_row), .last(vi_last), .r(vi_r), .px(vi_px), .q(vi_q), .pop(vm && b_v && b_rdy));
+    vert_out u_vout (.clk(clk), .rst(rst), .start(v_go), .count(v_count), .nvar(v_nvar), .sizes(v_out),
+        .o_we(vo_we), .o_row(vo_row), .o_q(vo_q), .o_dst(vo_dst), .o_d(vo_d), .v_done(vq_done), .v_q(vq_q), .v_free(vq_free),
+        .room(rb_room), .w_v(vo_wr), .w(vo_w), .done(vo_end));
 
     logic        tq_v, tq_rdy, tq_row, tq_bias, tr_v;
     logic [1:0]  tq_slot;
@@ -329,9 +382,9 @@ module tile_renderer #(
     logic [1:0]  pb_bank, ub_bank;
     wire  [9:0]  sh_n = regs2[1][9:0];       // instructions - 1
     wire  [6:0]  sh_u = regs2[1][16:10];     // uniform slots
-    sh_banks #(.KW(38)) u_pb (.clk(clk), .rst(rst), .flush(rf_start), .look(bk_look), .take(pb_take), .key({regs2[0][31:4], sh_n}),
+    sh_banks #(.KW(38)) u_pb (.clk(clk), .rst(rst), .flush(rf_start || v_flush), .look(bk_look), .take(pb_take), .key({regs2[0][31:4], sh_n}),
         .size(sh_n[9] ? 2'd2 : {1'b0, sh_n[8]}), .slot(cur_slot), .slot_free(slot_free), .known(pb_known), .free(pb_free), .bank(pb_bank));
-    sh_banks #(.KW(35)) u_ub (.clk(clk), .rst(rst), .flush(rf_start), .look(bk_look), .take(ub_take), .key({regs2[2][31:4], sh_u}),
+    sh_banks #(.KW(35)) u_ub (.clk(clk), .rst(rst), .flush(rf_start || v_flush), .look(bk_look), .take(ub_take), .key({regs2[2][31:4], sh_u}),
         .size({1'b0, sh_u > 7'd64}), .slot(cur_slot), .slot_free(slot_free), .known(ub_known), .free(ub_free), .bank(ub_bank));
 
     // ---- pixels from the core to the lanes ----
@@ -465,12 +518,13 @@ module tile_renderer #(
         S_IDLE, S_DESC, S_TILE, S_LOAD, S_ENTRY, S_REC, S_REC_END, S_SNAP, S_SNAP_SLOT,
         S_SNAP_WR, S_BANK, S_PROG, S_PROG_RD, S_REC_LOAD, S_LDEC, S_LDRAIN, S_CLEAR_DEC, S_CLEAR_FOLD, S_CLEAR_DRAIN, S_CLEAR_SET,
         S_CLEAR, S_TEND,
-        S_CMAP, S_FENCE, S_CMAP_WB, S_DONE
+        S_CMAP, S_FENCE, S_CMAP_WB, S_DONE,
+        S_VWAIT, S_VRUN
     } state_t;
-    state_t state;
+    state_t state, v_ret;
     // the sequencer uses the direct ports or is about to (the resolve does not start)
     wire dir_req = dir_mode || (state == S_LDRAIN) || (state == S_LOAD) || (state == S_CLEAR_DRAIN) ||
-                   (state == S_CLEAR_SET) || (state == S_CLEAR);
+                   (state == S_CLEAR_SET) || (state == S_CLEAR) || (state == S_VWAIT) || vm;
 
     logic        pristine;                   // every entry of the tile reads as its buffer's start value
     logic        cl_fold;                    // the clear covers the tile and merges into the start value
@@ -498,7 +552,7 @@ module tile_renderer #(
     // a triangle waits for a context before it takes one, and the components for VARYING_SIZE in a new snapshot
     assign rf_dpop = (state == S_REC) && (r_left != 8'd0) && !(rg_v && rg_k == 6'd2 && es != 2'd2) &&
                      (g_k != 6'd1 || ctx_free) && (g_k < 6'd5 || !r_snap || sn_g >= 5'd10);
-    assign rf_cpop = rf_cv && (((state == S_TILE) && (rf_kind == 2'd3 || 16'(rf_ty) == ty)) || (state == S_ENTRY));
+    assign rf_cpop = rf_cv && !v_req && (((state == S_TILE) && (rf_kind == 2'd3 || 16'(rf_ty) == ty)) || (state == S_ENTRY));
     wire rf_take = rf_dpop && rf_dv;
     // record header
     logic [3:0]  r_kind;
@@ -616,6 +670,9 @@ module tile_renderer #(
 
     always_ff @(posedge clk) begin
         done <= 1'b0; prep_start <= 1'b0; rf_start <= 1'b0; item_valid <= 1'b0; rec_load <= 1'b0; st_wr <= 1'b0;
+        v_done <= 1'b0; v_go <= 1'b0; v_flush <= 1'b0; vi_ack <= 1'b0;
+        if (v_start) v_req <= 1'b1;
+        if (v_we && v_i == 3'd5) v_dst <= v_w[31:3];
         rb_wr <= 1'b0; cm_we <= 1'b0; sig_we <= 2'b00; rb_commit <= 1'b0; rb_drop <= 1'b0; q_push <= 1'b0;
         cm_match <= resolve(g_color[cur_buf]) == cm_color;
         bk_look <= 1'b0; pb_take <= 1'b0; ub_take <= 1'b0; cfg_we <= 1'b0; prog_we <= 1'b0; uni_we <= 1'b0;
@@ -740,7 +797,7 @@ module tile_renderer #(
             rx_left <= 8'd8; rx_k <= 8'd0; rx_busy <= 1'b1;
             state_valid <= 1'b0; cm_on <= 1'b0;
             state <= S_DESC;
-        end
+        end else if (v_req) begin v_ret <= S_IDLE; bk_wait <= 3'd7; state <= S_VWAIT; end
         S_DESC: begin
             if (rx_beat && rx_k[2:0] == 3'd0) bad_desc <= (sq_dout[31:0] != 32'h4652_4D50);
             // the framebuffer parameters are taken only from a descriptor with the magic word
@@ -802,7 +859,7 @@ module tile_renderer #(
         end
         // ----------------------------------------------------------
         // ---- the next tile with records, from the record reader (its row base one tile row a clock) ----
-        S_TILE: if (rf_cv) begin
+        S_TILE: if (v_req) begin v_ret <= S_TILE; bk_wait <= 3'd7; state <= S_VWAIT; end else if (rf_cv) begin
             if (rf_kind == 2'd3) state <= S_FENCE;
             else if (16'(rf_ty) != ty) begin
                 ty <= ty + 16'd1;
@@ -854,7 +911,7 @@ module tile_renderer #(
             end
         end
         // ---- the tile's next record, or its end ----
-        S_ENTRY: if (rf_cv) begin
+        S_ENTRY: if (v_req) begin v_ret <= S_ENTRY; bk_wait <= 3'd7; state <= S_VWAIT; end else if (rf_cv) begin
             if (rf_kind == 2'd2) state <= S_TEND;
             else begin
                 r_left <= 8'd1;                // the header's group; it tells the rest
@@ -951,6 +1008,11 @@ module tile_renderer #(
                 rx_busy <= 1'b1;
                 ld_at <= ld_at + 28'd32; ld_n <= (ld_n > 11'd32) ? ld_n - 11'd32 : 11'd0;
                 state <= S_PROG_RD;
+            end else if (vm && ld_uni) begin
+                cfg_we <= 1'b1; v_go <= 1'b1; v_up <= 10'd0;
+                state <= S_VRUN;
+            end else if (vm) begin
+                ld_uni <= 1'b1; ld_at <= v_uni; ld_a <= 10'd0; ld_n <= {4'd0, v_slots};
             end else if (ld_uni) begin
                 cfg_we <= 1'b1; sh_ok <= 1'b1;
                 state <= !loaded ? S_LDEC : S_REC_LOAD;
@@ -1160,9 +1222,35 @@ module tile_renderer #(
             done <= 1'b1;
             state <= S_IDLE;
         end
+        // ---- vertices: once no pixel is in the core and no resolve uses its FIFO; the program goes where the pixels' were,
+        // so what the core's memories hold is forgotten, and the next triangle has its own loaded ----
+        S_VWAIT: if (bk_wait == 3'd0 && drained && sh_idle && !rs_run && !sg_busy && !rb_commit && !rb_drop && !q_push) begin
+            vm <= 1'b1;
+            ld_n <= {1'b0, v_n} + 11'd1; ld_at <= v_prog; ld_uni <= 1'b0; ld_a <= 10'd0;
+            state <= S_PROG;
+        end
+        S_VRUN: begin
+            logic [4:0] nb;
+            if (vi_req && !vi_ack && !ddr_rd) begin
+                ddr_rd <= 1'b1; ddr_addr <= vi_addr; ddr_burstcnt <= vi_n; vi_ack <= 1'b1;
+            end
+            // the results' words to the write engine, 16 at a time
+            rb_wr <= vo_wr; rb_din <= vo_w; rb_commit <= 1'b1;
+            nb = v_up >= 10'd16 ? 5'd16 : v_up[4:0];
+            if (!q_push && q_n == 2'd0 && !v_go && (v_up >= 10'd16 || (vo_end && !vo_wr && v_up != 10'd0))) begin
+                q_push <= 1'b1; q_pbase <= {v_dst, 3'd0}; q_prows <= 6'd1; q_pcols <= {nb, 1'b0};
+                v_dst <= v_dst + 29'(nb);
+                v_up <= v_up - 10'(nb) + 10'(vo_wr);
+            end else v_up <= v_up + 10'(vo_wr);
+            if (!v_go && vo_end && !vo_wr && v_up == 10'd0 && !q_push && q_n == 2'd0 && !wo_run) begin
+                vm <= 1'b0; v_req <= 1'b0; v_done <= 1'b1; v_flush <= 1'b1; sh_ok <= 1'b0; rb_commit <= 1'b0;
+                state <= v_ret;
+            end
+        end
         default: state <= S_IDLE;
         endcase
         if (rst) begin
+            v_req <= 1'b0; vm <= 1'b0; v_done <= 1'b0; v_go <= 1'b0; v_flush <= 1'b0; vi_ack <= 1'b0;
             state <= S_IDLE; done <= 1'b0; ddr_rd <= 1'b0; cm_on <= 1'b0; cm_we <= 1'b0; ddr_we <= 1'b0; rx_left <= 8'd0; rx_busy <= 1'b0; r_snap <= 1'b0;
             prep_start <= 1'b0; item_valid <= 1'b0; rec_load <= 1'b0; st_wr <= 1'b0; dir_mode <= 1'b0;
             rb_wr <= 1'b0; loaded <= 1'b0; sg_busy <= 1'b0; q_push <= 1'b0; rb_commit <= 1'b0; rb_drop <= 1'b0;

@@ -57,6 +57,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/texture/tex_cache.sv
 
 # the profile's own
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/sh_alu.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/vert_unit.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/sh_core.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/sh_conv.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/f24_lane.sv

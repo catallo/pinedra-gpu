@@ -12,6 +12,7 @@ module tb_es2_core import sh_pkg::*; ();
     int EARLY = 1; logic in_tex; logic [3:0] in_treg; logic [1:0][95:0] in_td, tr_d;
     assign in_treg = in_reg;
     generate for (genvar n = 0; n < 8; n++) begin : g_u8 u8_to_f24 u (.u(tr_rgba[n/4][8*(n%4) +: 8]), .f(tr_d[n/4][24*(n%4) +: 24])); end endgenerate
+    logic vtx = 0, vo_row, v_done, v_free = 0; logic [1:0] vo_we; logic [3:0] vo_q, vo_dst, v_q; logic [1:0][95:0] vo_d;    // vertices: es2_top
     sh_core d (.*);
 
     // texture stub: one row every TEXC clocks, answers at least LATENCY later, in order

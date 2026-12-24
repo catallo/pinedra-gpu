@@ -108,6 +108,13 @@ module tile_renderer #(
     output logic [7:0]  wo_be,
     input  logic        wo_busy,
 
+    input  logic        v_we, v_start,      // vertex programs: only the ES 2 profile's renderer has them
+    input  logic [2:0]  v_i,
+    input  logic [31:0] v_w,
+    input  logic [23:0] v_w0,
+    input  logic [15:0] v_vsize,
+    output logic        v_done,
+
     output logic [31:0] out_fb_base,        // framebuffer of the last accepted descriptor
     output logic [11:0] out_fb_w, out_fb_h,
     output logic [13:0] out_fb_stride,
@@ -118,6 +125,7 @@ module tile_renderer #(
     output logic [31:0] stat_pixels,
     output logic [31:0] stat_cycles
 );
+    assign v_done = 1'b0;
     localparam int NP = 10;                  // w, r, g, b, a, fog, s0, t0, s1, t1
     localparam int NO = 10;                  // stepper slots out: w, r, g, b, a, fog, s0, t0, s1, t1
     localparam int CREDIT_LIMIT = 496;       // lane FIFO depth 512; covers the texture unit's latency

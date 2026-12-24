@@ -322,7 +322,7 @@ module pinedra_top #(
     localparam logic [15:0] ES2_VER_MAJOR = 16'd1;
     localparam logic [15:0] ES2_VER_MINOR = 16'd0;
     localparam logic [15:0] ES2_VER_PATCH = 16'd0;
-    core_top #(.CLK_MHZ(CLK_MHZ), .ES2(1'b1), .TEXPORT(1'b1), .VERSION(32'd10), .UCODE("setup_prog.hex"),
+    core_top #(.CLK_MHZ(CLK_MHZ), .ES2(1'b1), .TEXPORT(1'b1), .VERSION(32'd11), .UCODE("setup_prog.hex"),
         .VER_MAJOR(ES2_VER_MAJOR), .VER_MINOR(ES2_VER_MINOR), .VER_PATCH(ES2_VER_PATCH)) u_core (
 `else
     core_top #(.CLK_MHZ(CLK_MHZ)) u_core (
