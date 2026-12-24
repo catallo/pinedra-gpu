@@ -87,6 +87,9 @@ As built (`rtl/es2/vert_unit.sv`, states `S_VWAIT` and `S_VRUN` of `rtl/es2/tile
 These are estimates from the sizes of like modules (`vtx_fetch` 296, `tile_fetch` 592, `sh_banks` 110 each), not from
 synthesis. No DSP blocks. Memory blocks: 536 of 553 are in use, so 5 fit.
 
+(A seed that "meets 125 MHz" in this document meets every corner of an analysis that takes the core clock as 100 MHz, as `Pinedra.sdc`
+does for `PND_CLK125`.)
+
 Room: with the smaller PLL block (`fpga/own/ip/pll_one.sh`) five seeds take 38,862 to 40,983 of 41,910 ALMs, and three of the
 five meet 125 MHz, the best by 0.080 ns. Without it four of five did, the best by 0.082 ns. The device has the ALMs; whether it
 still meets 125 MHz only a build can say.
