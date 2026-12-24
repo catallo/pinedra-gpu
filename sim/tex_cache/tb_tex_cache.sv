@@ -58,7 +58,7 @@ module tb_tex_cache;
     initial forever begin
         @(posedge clk);
         if (rq.size() > 0) begin
-            rq_t r = rq.pop_front();
+            automatic rq_t r = rq.pop_front();
             while (cyc < r.t + lat) @(posedge clk);
             for (int i = 0; i < int'(r.n); i++) begin
                 m_dout_ready <= 1; m_dout <= mem.exists(r.a + 29'(i)) ? mem[r.a + 29'(i)] : 64'd0; @(posedge clk);

@@ -130,7 +130,7 @@ module tb_core_ring;
     initial forever begin
         @(posedge clk);
         if (rq.size() > 0) begin
-            rq_t r = rq.pop_front();
+            automatic rq_t r = rq.pop_front();
             while (cyc < r.t + lat) @(posedge clk);
             for (int i = 0; i < int'(r.n); i++) begin ddr_dout_ready <= 1; ddr_dout <= rd64(r.a + 29'(i)); @(posedge clk); end
             ddr_dout_ready <= 0;
