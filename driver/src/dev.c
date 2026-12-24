@@ -41,8 +41,9 @@
 #include <unistd.h>
 
 const uint8_t pnd_packet_words[8] = { 1, 2, 4, 1, 1, 3, 9, 4 };
-/* the ES2 profile's (doc/SPEC_ES2.md §7): the GL core's, and SET_DEPTH (8) */
-static const uint8_t es2_packet_words[16] = { 1, 2, 4, 1, 1, 3, 9, 4, 2, 1, 1, 1, 1, 1, 1, 1 };
+/* the ES2 profile's (doc/SPEC_ES2.md §4.1 and §7): the GL core's, and SET_DEPTH (8), SET_CLEAR_MAP (9) and VERTS (10).
+ * A packet whose length is wrong here is cut at the ring's end, with NOPs in it */
+static const uint8_t es2_packet_words[16] = { 1, 2, 4, 1, 1, 3, 9, 4, 2, 3, 7, 1, 1, 1, 1, 1 };
 
 double dev_wait_us;
 double dev_screen_us;
