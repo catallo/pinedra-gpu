@@ -1997,6 +1997,13 @@ on_gpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
          c->gv.program += corners;
       return false;
    }
+   /* Vertex programs take the units that draw the pixels, and a skinned model's are
+      long: in OpenCE's a10 at 640 x 480 a picture took 80 ms with them and 68 without,
+      at 320 x 240 47 and 62. By the target, which may be smaller than the window */
+   if (g->p.addrs && s->verts_ask && c->fb.width * c->fb.height >= MF_LARGE_SKINNED) {
+      c->gv.program += corners;
+      return false;
+   }
    bool kept = false;
    struct mf_still *t = mf_still(c, g, info, d, &kept);
    if (!t) {

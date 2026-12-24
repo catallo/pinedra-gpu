@@ -62,6 +62,7 @@ enum {
    MF_MAX_SIDE = 2048,
    MF_MAX_TILES = 2048,
    MF_LARGE = 1024 * 768, /* a picture whose pixels take the GPU the whole frame */
+   MF_LARGE_SKINNED = 640 * 480, /* a target where they do so beside skinned models */
    MF_MAX_STATES = 2048,
    MF_ARENAS = 3
 }; /* the last two: of one target (SPEC 7). mf_flush() draws larger ones in
