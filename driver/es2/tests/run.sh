@@ -62,8 +62,8 @@ python3 -B $T/check_scenes.py $O || bad=1
 echo "== Vertices shaded by the GPU (PND_ES2_VERTS=2): the pictures of the CPU, but for 0.1 % of the pixels"
 O=/w/es2/scenes/verts; rm -rf $O; mkdir -p $O/cpu $O/gpu $O/cam_cpu $O/cam_gpu
 export GALLIUM_DRIVER=pinedra PND_ES2_GPU=model BUFFERS=1
-$H/scenes $O/cpu > $O/cpu.log 2>&1 && PND_ES2_VERTS=2 $H/scenes $O/gpu > $O/gpu.log 2>&1 || bad=1
-$H/verts $O/cam_cpu > $O/cam_cpu.log 2>&1 && PND_ES2_VERTS=2 $H/verts $O/cam_gpu > $O/cam_gpu.log 2>&1 || bad=1
+PND_ES2_VERTS=0 $H/scenes $O/cpu > $O/cpu.log 2>&1 && PND_ES2_VERTS=2 $H/scenes $O/gpu > $O/gpu.log 2>&1 || bad=1
+PND_ES2_VERTS=0 $H/verts $O/cam_cpu > $O/cam_cpu.log 2>&1 && PND_ES2_VERTS=2 $H/verts $O/cam_gpu > $O/cam_gpu.log 2>&1 || bad=1
 unset GALLIUM_DRIVER PND_ES2_GPU BUFFERS
 python3 -B $T/check_scenes.py $O/cpu || bad=1
 for k in "" cam_; do

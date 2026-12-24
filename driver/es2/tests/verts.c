@@ -9,7 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-enum { W = 320, H = 240, N = 64 }; /* a floor of N x N squares */
+enum { W = 320, H = 240, N = 64, GREATEST = N / 4 }; /* a floor of N x N squares; the greatest of v.t */
 struct v {
     float p[3], t[2];
     unsigned char c[4], n[4], q[4], r[4]; /* 21 components: more than four input registers */
@@ -109,11 +109,32 @@ int main(int argc, char **argv)
     glLinkProgram(p);
     glUseProgram(p);
     const GLint m = glGetUniformLocation(p, "m");
+    /* a texture of 24 x 20 that repeats, its coordinates through a matrix and divided by the last: the driver leaves out the
+       division and the repeating where the draw needs neither (mf_still_reach()) */
+    GLuint pt = glCreateProgram(), tx;
+    glAttachShader(pt, shader(GL_VERTEX_SHADER, "attribute vec3 p; attribute vec2 t; attribute vec4 c; uniform mat4 m, w; varying vec4 u, k; "
+                                                "void main() { gl_Position = m * vec4(p, 1.0); u = w * vec4(t, 0.0, 1.0); k = c; }"));
+    glAttachShader(pt, shader(GL_FRAGMENT_SHADER, "precision mediump float; varying vec4 u, k; uniform sampler2D s; void main() { "
+                                                  "gl_FragColor = texture2DProj(s, u) * k; }"));
+    glBindAttribLocation(pt, 0, "p");
+    glBindAttribLocation(pt, 1, "t");
+    glBindAttribLocation(pt, 2, "c");
+    glLinkProgram(pt);
+    const GLint pm = glGetUniformLocation(pt, "m"), pw = glGetUniformLocation(pt, "w");
+    static uint8_t texel[20][24][4];
+    for (int y = 0; y < 20; y++)
+        for (int k = 0; k < 24; k++)
+            for (int j = 0; j < 4; j++)
+                texel[y][k][j] = j == 3 ? 255 : 128 + 100 * sinf(6.2831853f * ((j + 1) * k / 24.f + (j == 1 ? 2 : 1) * y / 20.f));
+    glGenTextures(1, &tx);
+    glBindTexture(GL_TEXTURE_2D, tx);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 24, 20, 0, GL_RGBA, GL_UNSIGNED_BYTE, texel);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glGenBuffers(5, b);
     for (int k = 0; k < 6; k++)
         glEnableVertexAttribArray(k);
     glViewport(0, 0, W, H);
-    for (int f = 0; f < 36; f++) {
+    for (int f = 0; f < 60; f++) {
         const int way = f % 6; /* list, elements, elements with 100 left out in front, strip, fan, blended list */
         if (f % 12 == 0) {     /* other contents, once in new storage and once in the old */
             fill(0.3f + f / 40.f);
@@ -135,7 +156,13 @@ int main(int argc, char **argv)
         float V[16], M[16];
         mul(V, R, T);
         mul(M, P, V);
-        glUniformMatrix4fv(m, 1, 0, M);
+        glUseProgram(f < 36 ? p : pt);
+        glUniformMatrix4fv(f < 36 ? m : pm, 1, 0, M);
+        /* the coordinates' greatest, t's * g: within the texture; beyond it; q is 2; q changes; both */
+        const float g = (const float[]){0.9f, 3, 1.8f, 1, 4}[f % 5] / GREATEST, h = f % 5 > 2 ? 0.8f / GREATEST : 0,
+                    w[16] = {g, 0, 0, h, 0, g, 0, 0, 0, 0, 1, 0, 0.05f, 0.05f, 0, f % 5 == 2 ? 2 : 1};
+        if (f >= 36)
+            glUniformMatrix4fv(pw, 1, 0, w);
         glClearColor(0.1f, 0.2f, 0.3f, 1);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         way == 5 ? glDisable(GL_DEPTH_TEST) : glEnable(GL_DEPTH_TEST);

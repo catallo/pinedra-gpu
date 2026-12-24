@@ -71,6 +71,7 @@ struct mf_prog {
     * affine: the clip position is a matrix times attributes, plus a constant;
     * on: the attributes' components it takes, bit 4 * index + component */
    bool affine;
+   uint64_t from[8][4]; /* and the same of each varying's components, ~0: no matrix */
    uint64_t on;
    char error[96];
 };

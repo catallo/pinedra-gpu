@@ -1372,8 +1372,10 @@ emit(struct mf_context *c, const ushort *idx, unsigned start, unsigned n)
 static bool
 within(struct mf_context *c, const int *src, unsigned k, unsigned comp,
        float lo, float hi) /* src: a direct draw's outputs; else the vertices
-                              are the draw module's */
+                              are the draw module's, or the GPU's: reach */
 {
+   if (c->reach)
+      return c->reach->lo[k][comp] >= lo && c->reach->hi[k][comp] <= hi;
    if (src)
       return mf_direct_within(&c->batch, src[k], comp, lo, hi);
    for (unsigned n = 0; n < c->nverts; n++) {
@@ -1939,13 +1941,35 @@ on_gpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
 {
    struct mf_context *c = mf_context(p);
    const struct mf_screen *s = c->screen;
-   struct mf_variant *const v = c->var;
+   struct mf_variant *v = c->var;
    if (!s->verts || c->split || c->exact || s->trace || s->less || s->scaler ||
-       !fits(c) || mf_direct_plain(c, info) || !mf_triangles(info->mode, d->count))
+       !fits(c) || mf_direct_plain(c, info) || !mf_triangles(info->mode, d->count) ||
+       !mf_vs_ready(c->vs, c->cb[0].size))
       return false;
-   struct mf_vprog *const g = mf_vprog(c, &v->p);
-   struct mf_still *const t = g && g->ok ? mf_still(c, g, info, d) : NULL;
+   struct mf_vprog *g = mf_vprog(c, &v->p);
+   struct mf_still *t = g && g->ok ? mf_still(c, g, info, d) : NULL;
    if (!t)
+      return false;
+   /* the lighter program that inside() finds for the CPU's vertices. It takes
+      other varyings, so other vertices, which have a copy of their own */
+   struct mf_reach reach;
+   mf_still_reach(c, t, g, &v->p, &reach);
+   c->reach = &reach;
+   struct mf_variant *const w = inside(c, NULL);
+   c->reach = NULL;
+   if (w != v) {
+      struct mf_vprog *const g2 = mf_vprog(c, &w->p);
+      struct mf_still *const t2 = g2 && g2->ok ? mf_still(c, g2, info, d) : NULL;
+      if (t2) {
+         c->var = v = w;
+         g = g2;
+         t = t2;
+      }
+   }
+   /* few triangles, and a texture that is one colour in places: which of them
+      need not read it only the CPU's vertices tell, and that is worth more */
+   struct bare z;
+   if (t->tris <= MF_BOX && bare(c, v, &z))
       return false;
    if (c->way_room < t->boxes) {
       FREE(c->way);

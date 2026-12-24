@@ -1,8 +1,8 @@
-# Vertex programs on the ES2 core (proposal)
+# Vertex programs on the ES2 core
 
-In the models and, behind a switch, in the driver; not in RTL. What it is for, what it changes, what it may cost, and what has to
-hold before any RTL is written. Measured
-2026-12-23 on a DE10-Nano with the released core (level 10, 125 MHz) unless another source is named.
+Built: in the models, in RTL (core level 11) and in the driver, where the path is on by default. Not in a release yet. §1 to §6 were
+written before the RTL: what it is for, what it changes, what it may cost and what had to hold. §7 has the steps, §8 to §11 the results.
+Measured 2026-12-23 on a DE10-Nano with the released core (level 10, 125 MHz) unless another source is named.
 
 ## 1. Why
 
@@ -141,8 +141,8 @@ The driver on the C model, with this path against without:
 - 36 pictures of a landscape with a moving camera, where draws are shared between the GPU and the ARM (`tests/verts.c`): at most
   0.02 %.
 
-Lost on this path: fragment programs chosen by the values of a draw's vertices, for white sprites, coordinates that stay inside
-a texture, and areas of one colour. Those draws take the general program, with more work for each pixel. On the DE10-Nano, with the
+Lost on this path at first: fragment programs chosen by the values of a draw's vertices, for white sprites, coordinates that stay inside
+a texture, and areas of one colour (§9 has what the driver does about it now). Those draws took the general program, with more work for each pixel. On the DE10-Nano, with the
 vertex programs computed by the C model on the ARM and everything else drawn by the core of level 10, that is 0.3 to 0.4 ms of the GPU's
 time a frame (title 6.4 against 6.0 ms, chapter select 6.0 against 5.7, Neverball 9.3 against 8.9), and Neverball's picture looks the same.
 
@@ -152,8 +152,9 @@ time a frame (title 6.4 against 6.0 ms, chapter select 6.0 against 5.7, Neverbal
    DE10-Nano, with the vertices left out as in §1's last column, the driver's own part (boxes, packets) must stay under 2 ms.
 2. *Done, and within the limit (§5):* the vertex unit in RTL against the model, and the title's frame in `sim/es2_top`: at most 14 ms for the front end. If it takes
    longer, the change to `vtx_fetch` comes first.
-3. Synthesis: at most 1,400 ALMs more. Five seeds: at least two meet 125 MHz.
-4. On the DE10-Nano: the title in at most 18 ms a frame, and no picture that differs beyond §6.
+3. *Done, and within the limits (§9):* synthesis: at most 1,400 ALMs more. Five seeds: at least two meet 125 MHz.
+4. *Done, and within the limits (§9), but Neverball is slower:* on the DE10-Nano: the title in at most 18 ms a frame, and no picture that
+   differs beyond §6. (Neverball since: §9.)
 
 If a step fails and has no cheap repair, the work stops there.
 
@@ -175,3 +176,89 @@ forecast. "Own" is the look-up of programs and buffers, the boxes, uniforms and 
   GPU the other boxes of it is slower: 19.4 ms a frame. So the limit of one half stays.
 - Neverball (an older build than §1's) keeps 41 draws of 2,320 triangles on the ARM, 5 ms: their programs read 5 input registers, and the
   packet had room for 4 then. It has room for 8 now.
+
+## 9. The core of level 11: synthesis and the DE10-Nano
+
+2026-12-23. Synthesis, worst slack at 125 MHz and ALMs of 41,910:
+
+| Seed | Vertex unit alone | With `tex_cache` and `cmd_proc` made smaller | And `tex_request` |
+|---|---|---|---|
+| 11 | +0.053 ns, 41,320 | -0.128 ns, 38,597 | -0.294 ns, 38,516 |
+| 6 | -0.094 ns, 41,376 | +0.013 ns, 38,652 | +0.056 ns, 38,539 |
+| 9 | -0.132 ns, 41,361 | +0.082 ns, 38,589 | -0.029 ns, 38,522 |
+| 3 | -0.401 ns, 41,404 | -0.140 ns, 38,640 | +0.058 ns, 38,551 |
+| 4 | stopped after an hour in routing | -0.106 ns, 38,693 | +0.087 ns, 38,540 |
+
+The rest is measured with the second column's seed 9.
+
+Pictures: the 62 scenes and 33 of the 36 with the camera equal the C model's in every byte with `PND_ES2_VERTS=2`. The other three are one
+level off in one to three pixels, and just as much with the path off. Against the ARM's vertices at most 0.021 % of a picture's pixels are
+more than 16 levels off.
+
+Time for a frame, one run each, the mean:
+
+| | Path off | `PND_ES2_VERTS=1` |
+|---|---|---|
+| Celeste, title | 26.9 ms | 17.6 ms |
+| Celeste, chapter select | 29.8 ms | 19.0 ms |
+| Neverball, 640 x 480 | 15.7 ms (GPU 9.0) | 16.2 ms (GPU 16.2) |
+| Neverball, 1,024 x 768 | 20.6 ms (GPU 20.4) | 34.7 ms (GPU 34.7) |
+
+Neverball lost in the pixels, not in the vertices. One frame of each kind in `sim/es2_top`, one frame after the other: 1.51 and 2.68
+million clocks for about the same quads (195,900 and 197,400 in two frames), of which the vertex programs have 0.1 million. The draws'
+pixel programs are the general ones: 36 draws of 2,300 triangles send 4 varyings instead of 2, and the core's pixel side is full five
+times as long. `mf_context.c` takes lighter programs where the vertices' values allow it (a colour that is white all over, coordinates
+that need no wrapping, a texture that is one colour where it is read), and the values of vertices that the GPU makes it does not see.
+
+*Done since:* `mf_still_reach()` bounds a varying that is a matrix times inputs plus a constant, as `mf_still_ways()` bounds the position:
+from the least and the most of each input in the draw, without looking at a vertex. Where q is 1, or s and t stay within the texture, the
+draw gets the lighter program. A draw of up to 256 triangles whose texture is one colour in places stays with the ARM, which can tell the
+triangles that need not read it. With the same core, one run each:
+
+| | Path off | `PND_ES2_VERTS=1` |
+|---|---|---|
+| Neverball, 640 x 480 | 15.7 ms (GPU 8.9) | 13.9 ms (GPU 10.1) |
+| Neverball, 1,024 x 768 | 20.4 ms (GPU 20.4) | 21.5 ms (GPU 21.5) |
+
+Pictures: the 62 scenes equal the C model's in every byte, 51 of 60 with the camera, the others one level off in at most 17 pixels, with the
+path off as well.
+
+glmark2-es2's score (32 scenes, no vertical sync, driver thread on, 2 or 3 s a scene) does not change:
+
+| | Path off | `PND_ES2_VERTS=1` |
+|---|---|---|
+| 640 x 480 | 222 | 222 |
+| 800 x 600 | 171 | 170 |
+| 1,920 x 1,080 | 76 | 76 |
+
+The path is used there (`build`, `shading`, `bump high-poly`: nearly every draw), and it moves the limit without gaining time: with it off
+the GPU is never waited for, with it on the program waits for nearly the whole frame. 640 x 480, 125 MHz:
+
+| | Path off, each vertex shaded as often as it comes (`PND_ES2_DEDUP=0`) | Path off | Path on, of which waited for the GPU |
+|---|---|---|---|
+| `build`, vertex buffers | 10.3 ms | 2.9 ms | 2.7 ms, 2.4 ms |
+| `shading`, gouraud | 19.8 ms | 5.6 ms | 5.6 ms, 5.3 ms |
+| `bump`, high-poly | 53.7 ms | 14.4 ms | 15.9 ms, 15.5 ms |
+
+glmark2 draws without indices, and since #46 the driver shades each different vertex once: that took most of the vertices' time already.
+What is left on the ARM takes about as long as the GPU's front end needs to fetch, set up and cull all triangles.
+The core of level 10 has 76 at 1,920 x 1,080 too; without the driver thread both have 79.
+
+*The path is on by default* (decided 2026-12-23) with a core of level 11; `PND_ES2_VERTS=0` turns it off. At 1,024 x 768 Neverball is 1.1 ms
+slower with it, but there the GPU takes the whole frame with the path off too: the pixels are the limit.
+
+## 10. Triangles that are not seen
+
+One frame of each game, dumped on the DE10-Nano, the vertices shaded by the model (Celeste's title without its draw of 10,595 triangles):
+
+| Of the triangles sent | Facing away | Outside the screen | Between pixel centres | Left |
+|---|---|---|---|---|
+| Celeste, title (20,596) | 46 % | 29 % | 19 % | 6 % |
+| Neverball (8,618) | 48 % | 1 % | 10 % | 41 % |
+
+*Done:* `mf_still_ways()` leaves out boxes beyond a side of the viewport; before, only those beyond the guard band. By calculation 52 % of the
+title's triangles above. On the DE10-Nano the title takes 16.7 ms (the game's 60 Hz) instead of 17.6 and no longer waits for the GPU (7.9 ms
+before), chapter select 18.5 instead of 19.0; Neverball stays at 34.7. The 62 scenes and the camera are within §6.
+
+*Not worth it:* boxes whose triangles all face away (a cone round their normals). In the draw's order 1 % of the title's and 6 % of Neverball's
+triangles; sorted by their normals 12 % of the title's, but then the boxes are large and the test against the screen finds 15 % instead of 52 %.

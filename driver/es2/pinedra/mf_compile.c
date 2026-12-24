@@ -2913,12 +2913,14 @@ affine(struct cc *c, int pos)
       for (int x = 0; x < 4; x++)
          d[r][x].on = 1ull << (4 * p->var[r].index + x);
    p->affine = true;
+   bool branches = false;
    for (int n = 0; n < c->n; n++) {
       const Ins *i = &c->i[n];
       struct dep o[4] = {{0}};
       if (flow(i)) { /* a round's values reach the next: not followed */
          p->affine = false;
          p->on = ~0ull;
+         branches = true;
       }
       if (i->dst < 0)
          continue;
@@ -2953,6 +2955,12 @@ affine(struct cc *c, int pos)
       p->on |= d[pos][x].on;
       p->affine &= !d[pos][x].bent;
    }
+   const struct mf_vkey *v = c->vkey;
+   for (unsigned k = 0; k < v->varyings; k++)
+      for (unsigned x = 0; x < v->comps[k]; x++) {
+         const struct dep *o = &d[c->out_reg[v->from[k][x] >> 2]][v->from[k][x] & 3];
+         p->from[k][x] = branches || o->bent ? ~0ull : o->on;
+      }
    free(d);
 }
 

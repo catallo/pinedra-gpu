@@ -233,6 +233,15 @@ build(struct mf_context *c, struct mf_still *s, const struct mf_vprog *v,
    }
    s->n = have;
    s->tris = tris;
+   for (unsigned j = 0; ok && j < words; j++) {
+      s->lo[j] = INFINITY;
+      s->hi[j] = -INFINITY;
+      for (unsigned k = 0; k < have; k++) {
+         const float p = float_of(vert[k * words + j]);
+         s->lo[j] = MIN2(s->lo[j], p);
+         s->hi[j] = MAX2(s->hi[j], p);
+      }
+   }
    s->boxes = DIV_ROUND_UP(tris, MF_BOX);
    s->box = ok ? MALLOC(s->boxes * sizeof *s->box) : NULL;
    ok &= s->box != NULL;
@@ -384,8 +393,75 @@ mf_still(struct mf_context *c, const struct mf_vprog *v,
    return s->va ? s : NULL;
 }
 
-/* Where each box is, into way: MF_OUT beyond a plane, MF_IN inside all, else
-   MF_ACROSS. Gives a bit for each that there is.
+/* What the varyings of f can be at the draw's vertices. A component that is a
+   matrix times inputs plus a constant goes from its value in the middle of the
+   inputs' ranges as far as the sum of its slopes, as in mf_still_ways() */
+void
+mf_still_reach(struct mf_context *c, const struct mf_still *s,
+               const struct mf_vprog *v, const struct mf_prog *f,
+               struct mf_reach *o)
+{
+   PIPE_ALIGN_VAR(16) float out[16 * PIPE_MAX_SHADER_OUTPUTS];
+   struct {
+      unsigned bit;
+      float mid, half;
+   } in[32];
+   unsigned n = 0;
+   uint64_t need = 0;
+   float at[8][4], far[8][4];
+   for (unsigned k = 0; k < 8; k++)
+      for (unsigned x = 0; x < 4; x++) {
+         o->lo[k][x] = -INFINITY;
+         o->hi[k][x] = INFINITY;
+         far[k][x] = 0;
+         if (k < f->varyings && x < f->var[k].comps && v->p.from[k][x] != ~0ull)
+            need |= v->p.from[k][x];
+      }
+   for (unsigned r = 0, w = 0; r < v->p.varyings; r++, w = align(w, 2))
+      for (unsigned x = 0; x < v->p.var[r].comps; x++, w++) {
+         const unsigned bit = 4 * v->p.all[v->p.var[r].from[x]].index + v->p.var[r].sel[x];
+         if (need >> bit & 1) {
+            in[n].bit = bit;
+            in[n].mid = .5f * s->lo[w] + .5f * s->hi[w];
+            in[n++].half = .5f * s->hi[w] - .5f * s->lo[w];
+            need &= ~(1ull << bit);
+         }
+      }
+   if (need) /* an input that is not in the record */
+      return;
+   float *const a = mf_vs_places(c->vs, false, 0);
+   for (unsigned p = 0; p <= n; p += 4) {
+      for (unsigned l = 0; l < 4; l++)
+         for (unsigned i = 0; i < n; i++)
+            a[16 * (in[i].bit >> 2) + 4 * (in[i].bit & 3) + l] =
+               in[i].mid + (p + l == i + 1 ? in[i].half : 0);
+      mf_vs_four(c->vs, false, 0, c->cb[0].data, c->cb[0].size, out);
+      for (unsigned l = 0; l < 4 && p + l <= n; l++)
+         for (unsigned k = 0; k < f->varyings; k++)
+            for (unsigned x = 0; x < f->var[k].comps; x++) {
+               const uint64_t on = v->p.from[k][x];
+               const float y = out[4 * v->key.from[k][x] + l];
+               if (on == ~0ull)
+                  continue;
+               if (!(p + l))
+                  at[k][x] = y;
+               else if (on >> in[p + l - 1].bit & 1)
+                  far[k][x] += fabsf(y - at[k][x]);
+            }
+   }
+   for (unsigned k = 0; k < f->varyings; k++)
+      for (unsigned x = 0; x < f->var[k].comps; x++)
+         if (v->p.from[k][x] != ~0ull) {
+            const unsigned j = f->var[k].from[x], y = f->var[k].sel[x];
+            o->lo[j][y] = at[k][x] - far[k][x];
+            o->hi[j][y] = at[k][x] + far[k][x];
+         }
+}
+
+/* Where each box is, into way: MF_OUT beyond a plane or a side of the viewport,
+   MF_IN inside all planes, else MF_ACROSS. The sides are no planes to clip at:
+   the GPU's guard band is wider, and what is between them is drawn as it is.
+   Gives a bit for each that there is.
    The clip position is a matrix times the inputs plus a constant, so how far a
    point is inside a plane is too: from the middle of the draw's box and one
    point for each input come its slopes, and from them the least and the most in
@@ -395,7 +471,7 @@ mf_still_ways(struct mf_context *c, const struct mf_still *s,
               const struct mf_vprog *v, uint8_t *way)
 {
    PIPE_ALIGN_VAR(16) float out[16 * PIPE_MAX_SHADER_OUTPUTS];
-   float clip[MF_DEPS + 1][4], base[8], slope[8][MF_DEPS];
+   float clip[MF_DEPS + 1][4], base[12], slope[12][MF_DEPS];
    uint32_t reads;
    const bool lean = mf_vs_lean(c->vs, &reads);
    float *const in = mf_vs_places(c->vs, lean, 0);
@@ -435,6 +511,11 @@ mf_still_ways(struct mf_context *c, const struct mf_still *s,
          const float *u = c->clip.ucp[k];
          PLANE(u[0], u[1], u[2], u[3]);
       }
+   const unsigned clips = planes;
+   PLANE(-1, 0, 0, 1);
+   PLANE(1, 0, 0, 1);
+   PLANE(0, -1, 0, 1);
+   PLANE(0, 1, 0, 1);
 #undef PLANE
    for (unsigned b = 0; b < s->boxes; b++) {
       const struct mf_box *x = &s->box[b];
@@ -452,7 +533,7 @@ mf_still_ways(struct mf_context *c, const struct mf_still *s,
             w = MF_OUT;
             break;
          }
-         if (!(lo > size)) /* or not a number */
+         if (p < clips && !(lo > size)) /* or not a number */
             w = MF_ACROSS;
       }
       way[b] = w;

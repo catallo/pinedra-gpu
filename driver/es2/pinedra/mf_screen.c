@@ -936,7 +936,7 @@ mf_create_screen(struct sw_winsys *w)
                                             that writes one component or two */
    s->grey = s->narrow && (!s->hw || i.level >= 10); /* and for a grey END */
    s->verts = !s->hw || i.level >= 11
-                 ? debug_get_num_option("PND_ES2_VERTS", 0)
+                 ? debug_get_num_option("PND_ES2_VERTS", 1)
                  : 0; /* vertex programs on the GPU */
    s->parts = debug_get_num_option(
       "PND_ES2_PARTS",

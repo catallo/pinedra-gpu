@@ -253,6 +253,12 @@ struct mf_still {
    unsigned n, tris, boxes;
    struct mf_box *box;
    float mid[MF_DEPS], half[MF_DEPS];
+   float lo[32], hi[32]; /* of each word of its vertices */
+};
+/* what a draw's varyings can be at its vertices: of each component of
+   mf_prog.all, or from less to more than anything */
+struct mf_reach {
+   float lo[8][4], hi[8][4];
 };
 struct mf_stills;
 struct mf_vs_code; /* a vertex shader as ARM code, mf_vs.c */
@@ -402,6 +408,7 @@ struct mf_context {
    unsigned noted;
    struct mf_batch batch;
    struct mf_stills *stills;
+   const struct mf_reach *reach; /* of a draw whose vertices the GPU makes */
    /* vertices on the GPU. exact: a draw wanted the same depth as another, which
     * the CPU's and the GPU's positions do not give. split: in a part of a draw
     * that is left to the CPU */
@@ -615,6 +622,9 @@ void mf_vprogs_free(struct mf_context *, struct mf_vs *);
 struct mf_still *mf_still(struct mf_context *, const struct mf_vprog *,
                           const struct pipe_draw_info *,
                           const struct pipe_draw_start_count_bias *);
+void mf_still_reach(struct mf_context *, const struct mf_still *,
+                    const struct mf_vprog *, const struct mf_prog *,
+                    struct mf_reach *);
 unsigned mf_still_ways(struct mf_context *, const struct mf_still *,
                        const struct mf_vprog *, uint8_t *way);
 void mf_stills_free(struct mf_context *);
