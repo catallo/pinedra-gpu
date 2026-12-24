@@ -49,6 +49,9 @@
 //               (ports/launcher/pinedrad.sh): with any change of it since the first poll, or a
 //               session or host-binned frame, a program is there (alive)
 //   +0x38 core  [31:0] CMD_HEAD (word index), [63:32] epoch acknowledged
+//   +0xC0 core  the interface level after reset, just before +0x10 (IFACE, core_top.sv; GL level 22, ES2 level 11):
+//               [15:0] the level, [31:16] this core's own level, [63:32] its tag, both as in +0x10: a word that
+//               another core left in memory does not match them (doc/CORE.md §6, "Levels")
 //   +0x180 core frame descriptor of the last FRAME_END (doc/CORE.md §1)
 //
 // The core polls +0x00..+0x78 every POLL clocks while it has nothing to do.
@@ -77,6 +80,7 @@
 module cmd_proc #(
     parameter logic [31:0] CTRL = 32'h3100_0000,
     parameter logic [31:0] VERSION = 32'd2,
+    parameter logic [15:0] IFACE = 16'd0,    // the interface level (core_top), to +0xC0
     parameter logic [47:0] RELEASE = 48'd0,  // the core's version, MAJOR, MINOR, PATCH (core_top), to +0x58
     parameter logic [15:0] CLK_MHZ = 16'd0,  // the core clock in MHz to +0x58 [63:48]; 0: 100 MHz (core_top)
     parameter int POLL = 4096,
@@ -160,6 +164,7 @@ module cmd_proc #(
     output logic        frame_busy
 );
     localparam logic [31:0] DESC = CTRL + 32'h180;
+    localparam logic [31:0] TAG = ES2 ? 32'h3253_4550 : 32'h5244_4E50;      // "PES2", "PNDR"
 
     // ------------------------------------------------------------------ write queue (all CP writes)
     logic        wq_wr, wq_pop, wq_v;
@@ -288,7 +293,7 @@ module cmd_proc #(
 
     // ------------------------------------------------------------------ sequencer
     typedef enum logic [5:0] {
-        S_INIT, S_ID, S_REL, S_CLR, S_CLR2, S_CLR3, S_CLR4, S_CLR5, S_WAIT, S_POLL, S_POLL_RX, S_HB_RUN, S_HB_STAT, S_ACK,
+        S_INIT, S_IFACE, S_ID, S_REL, S_CLR, S_CLR2, S_CLR3, S_CLR4, S_CLR5, S_WAIT, S_POLL, S_POLL_RX, S_HB_RUN, S_HB_STAT, S_ACK,
         S_RING, S_PAY, S_EXEC, S_SNAP, S_SNAP_RD, S_SNAP_PUSH, S_DRAW, S_CLEAR_WAIT, S_CLEAR,
         S_FE_WAIT, S_FE_TABLE, S_FE_PREV, S_FE_HOLD, S_FE_DESC, S_FE_DESCW, S_FE_RUN, S_FENCE_WAIT, S_FIN, S_FIN_FENCE,
         S_CAUGHT_UP, S_STAT, S_DROP, S_DROP_WAIT
@@ -426,11 +431,15 @@ module cmd_proc #(
                 // (S_CAUGHT_UP, S_STAT, S_ACK): the overflow flag the program reads after the
                 // acknowledgement is its session's, not the word an earlier session or core left in
                 // memory (identity level 14; before, the first was written at the ring's first catch-up)
-                st <= armed ? S_CAUGHT_UP : S_ID;
+                st <= armed ? S_CAUGHT_UP : S_IFACE;
             end
         end
+        S_IFACE: begin                    // the interface level, before the identity: who sees the identity finds it
+            push_word(CTRL + 32'hC0, {TAG, VERSION[15:0], IFACE}, 8'hFF);
+            st <= S_ID;
+        end
         S_ID: begin
-            push_word(CTRL + 32'h10, {VERSION, ES2 ? 32'h3253_4550 : 32'h5244_4E50}, 8'hFF);
+            push_word(CTRL + 32'h10, {VERSION, TAG}, 8'hFF);
             st <= S_REL;
         end
         S_REL: begin                      // the core's version beside it (identity level 15)

@@ -320,7 +320,7 @@ module pinedra_top #(
     // (ES2_VER_*, to 0x58), as its level is; fpga/mkconfstr.py --es2 reads it here for the OSD's V line
 `ifdef PND_ES2
     localparam logic [15:0] ES2_VER_MAJOR = 16'd1;
-    localparam logic [15:0] ES2_VER_MINOR = 16'd0;
+    localparam logic [15:0] ES2_VER_MINOR = 16'd1;
     localparam logic [15:0] ES2_VER_PATCH = 16'd0;
     core_top #(.CLK_MHZ(CLK_MHZ), .ES2(1'b1), .TEXPORT(1'b1), .VERSION(32'd11), .UCODE("setup_prog.hex"),
         .VER_MAJOR(ES2_VER_MAJOR), .VER_MINOR(ES2_VER_MINOR), .VER_PATCH(ES2_VER_PATCH)) u_core (

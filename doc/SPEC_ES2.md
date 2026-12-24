@@ -315,11 +315,11 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 
 - **Identity:** control word 0x10 `[31:0]` is **"PES2"** in place of "PNDR". Each driver so refuses the other
   core. `[63:32]`, the level, starts at 1 for the profile. Level 2 added the derivatives of §3.2; on level 1 they give
-  1 / x and 1 / sqrt(abs(x)). Level 3 added the dot product of §3.2; on level 2 it gives a derivative. Level 4 added MIN and MAX blending (§6); before it, equation 3 gives `D·fd − S·fs`. Level 5 added the clear map of §7; before it, `SET_CLEAR_MAP` is a bad packet. Level 6 added its signatures; before it, `SIGS` is not looked at. Level 7 added the texels of §3.4. Level 8 added the fraction of §3.2 and the narrow instructions of §3.3; before it, `SCL` 7 gives a dot product, and `nn` and `SHADER_SIZE` `[25]` are not looked at. Level 9 let the varying of such a texel stay (§3.4). Level 10 added the narrow `END` of §3.3; before it, an `END` that is marked as narrow gives wrong colours. Level 11 added the vertex programs of §4.1; before it, `VERTS` is a bad packet. The version at 0x58 is written as in the GL core, but the number is the profile's own, from 1.0.0 (level 10): `ES2_VER_*` in `fpga/own/pinedra_top.sv`, the same as its OSD's V line. A core of the profile built before says the GL core's, 1.6.3.
+  1 / x and 1 / sqrt(abs(x)). Level 3 added the dot product of §3.2; on level 2 it gives a derivative. Level 4 added MIN and MAX blending (§6); before it, equation 3 gives `D·fd − S·fs`. Level 5 added the clear map of §7; before it, `SET_CLEAR_MAP` is a bad packet. Level 6 added its signatures; before it, `SIGS` is not looked at. Level 7 added the texels of §3.4. Level 8 added the fraction of §3.2 and the narrow instructions of §3.3; before it, `SCL` 7 gives a dot product, and `nn` and `SHADER_SIZE` `[25]` are not looked at. Level 9 let the varying of such a texel stay (§3.4). Level 10 added the narrow `END` of §3.3; before it, an `END` that is marked as narrow gives wrong colours. Level 11 added the vertex programs of §4.1; before it, `VERTS` is a bad packet. The version at 0x58 is written as in the GL core, but the number is the profile's own, from 1.0.0 (level 10; 1.1.0 is level 11): `ES2_VER_*` in `fpga/own/pinedra_top.sv`, the same as its OSD's V line. A core of the profile built before says the GL core's, 1.6.3.
   The level is the profile's driver's alone. What the core shares with the GL core has the GL core's level of the
   shared files it was built with, its interface level, and that is what every other program asks for (`CORE.md` §6,
-  "Levels"): 21 at levels 1 to 11; the word at 0xC0 is not written yet. A build with newer shared files raises the profile's level too, and writes the
-  interface level at 0xC0.
+  "Levels"): 21 at levels 1 to 10, which do not write it, and 22 at level 11, the first with the word at 0xC0. A build
+  with newer shared files raises the profile's level too.
 - **Macro:** **`PND_ES2`**, in the way of `PND_CLK125`. The project's file list chooses the modules, and the
   macro only the instances that differ in name or ports. That is one: `core_top` in `fpga/own/pinedra_top.sv`, with
   `ES2` = 1, `VERSION` = the profile's level, the profile's version (`ES2_VER_*`) and the name of the setup program. With the macro in `Pinedra.qsf`, as
@@ -405,7 +405,6 @@ warning. The model used there is the C version in `model/es2_c/`.
 Sections 1 to 8 are in RTL. On a MiSTer the core has run random scenes (`tools/core/run_es2.py`), with the memory equal
 to the model's in every word. The Mesa driver of §9 runs on it too, with
 results equal to the model's in every byte of its 62 test scenes.
-- The interface level at control word 0xC0 (§8), which a release of level 11 needs first.
 
 ## 12. Decisions log
 

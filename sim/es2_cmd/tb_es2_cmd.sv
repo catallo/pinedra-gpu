@@ -56,7 +56,7 @@ module tb_es2_cmd;
         logic [31:0] d_vbase, d_count, d_ibase, x_pof, x_pou, bin_base; logic [15:0] x_sx0, x_sy0, x_sx1, x_sy1, x_state;
         logic [2:0] x_cull; logic d_fmt, x_fmt; logic [5:0] x_comps;
         always @(posedge clk) begin d_ready <= $urandom_range(2) == 0; fe_done <= fe_req; frame <= {frame[4:0], r_start}; end
-        cmd_proc #(.CTRL(CTRL), .VERSION(32'd7), .POLL(64), .POLL_BUSY(64), .ES2(g == 1)) u (.clk, .rst,
+        cmd_proc #(.CTRL(CTRL), .VERSION(32'd7), .IFACE(16'd29), .POLL(64), .POLL_BUSY(64), .ES2(g == 1)) u (.clk, .rst,
             .m_rd, .m_we, .m_addr, .m_bcnt, .m_din, .m_be, .m_busy, .m_dout, .m_dout_ready(m_ready),
             .r_start, .r_desc, .r_done(frame[5]), .r_bad(1'b0), .r_cycles(32'd0),
             .v_we, .v_i, .v_w, .v_start, .v_w0, .v_vsize, .v_done,
@@ -197,6 +197,8 @@ module tb_es2_cmd;
             run_to(1, nwords[g], 32'h600D);
             expect64("the status word", CTRL + 32'h18, {30'd0, g == 0, 1'b0, 32'(npackets[g])});
             run_to(1, nwords[g] + 4, 32'hBAD);
+            expect64("the identity", CTRL + 32'h10, {32'd7, g == 1 ? 32'h3253_4550 : 32'h5244_4E50});
+            expect64("the interface level", CTRL + 32'hC0, {g == 1 ? 32'h3253_4550 : 32'h5244_4E50, 16'd7, 16'd29});
             expect64("the status word after an unknown opcode", CTRL + 32'h18, {30'd0, 1'b1, 1'b0, 32'(npackets[g] + 2)});
             for (int n = 0; n < nsnaps[g]; n++) for (int i = 0; i < SL; i++)
                 if (rd(bin_base + 32'(8 * SL * n + 8 * i)) !== snaps[SL * n + i]) begin

@@ -15,14 +15,18 @@
 
 module core_top #(
     parameter logic [31:0] CTRL = 32'h3100_0000,
-    parameter logic [31:0] VERSION = 32'd21,     // identity level (doc/CORE.md §6): 21 = core 1.6.3
+    // the interface level (doc/CORE.md §6, "Levels"): the GL core's level that the shared files have reached, written
+    // to the control block's 0xC0 by every variant. It is the GL core's own level too; a variant that sets VERSION
+    // leaves this one alone, and raises its own level when this one has risen
+    parameter logic [15:0] IFACE = 16'd22,
+    parameter logic [31:0] VERSION = 32'd22,     // identity level (doc/CORE.md §6): 22 = core 1.7.0
     // the core's version (SemVer, doc/DISTRIBUTION.md "Versions"), written after reset with the
     // identity into the control block's 0x58 (level 15 on): the V line of fpga/confstr/pinedra.txt
     // says the same, which fpga/mkconfstr.py checks at every compile. A new number is a new
     // design: it is set before a seed sweep, not after
     parameter logic [15:0] VER_MAJOR = 16'd1,
-    parameter logic [15:0] VER_MINOR = 16'd6,
-    parameter logic [15:0] VER_PATCH = 16'd3,     // 1.6.3: the analog path takes the scanout's pixels where they start (vid_pe)
+    parameter logic [15:0] VER_MINOR = 16'd7,
+    parameter logic [15:0] VER_PATCH = 16'd0,     // 1.7.0: the interface level at 0xC0. 1.6.3: the analog path takes the scanout's pixels where they start (vid_pe)
                                                   // falls, as MiSTer's (I/O boards' DAC: static with 1.6.1). 1.6.1: an I/O board with an expander (A/V Pro 9.2): the
                                                   // sound pins from registers in their I/O cells, the mode
                                                   // switch after two agreeing reads (fpga/own, as MiSTer's
@@ -345,7 +349,7 @@ module core_top #(
     logic [11:0] clr_x0, clr_y0, clr_x1, clr_y1;
     logic [2:0]  clr_mask;
     logic [15:0] clr_state;
-    cmd_proc #(.CTRL(CTRL), .VERSION(VERSION), .RELEASE({VER_MAJOR, VER_MINOR, VER_PATCH}),
+    cmd_proc #(.CTRL(CTRL), .VERSION(VERSION), .IFACE(IFACE), .RELEASE({VER_MAJOR, VER_MINOR, VER_PATCH}),
         .CLK_MHZ(CLK_MHZ == 100 ? 16'd0 : 16'(CLK_MHZ)), .POLL(POLL), .ES2(ES2)) u_cp (
         .clk, .rst, .m_rd(m_rd[1]), .m_we(m_we[1]), .m_addr(m_addr[1]), .m_bcnt(m_bcnt[1]), .m_din(m_din[1]),
         .m_be(m_be[1]), .m_busy(m_busy[1]), .m_dout(dq_cp), .m_dout_ready(m_rdy[1]),

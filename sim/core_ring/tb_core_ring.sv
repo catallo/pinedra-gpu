@@ -1013,6 +1013,11 @@ module tb_core_ring;
                 repeat (4) @(posedge clk); #1 rst <= 0;
                 // the identity's tag, whatever the level (a level written here waited forever for the next one)
                 while (rd64(29'((CTRL + 32'h10) >> 3)) != {32'(dut.VERSION), 32'h5244_4E50}) @(posedge clk);
+                // the interface level is there before the identity, and in the GL core it is the core's own level
+                if (rd64(29'((CTRL + 32'hC0) >> 3)) != {32'h5244_4E50, 16'(dut.VERSION), 16'(dut.VERSION)}) begin
+                    $display("the interface level is %h", rd64(29'((CTRL + 32'hC0) >> 3)));
+                    $fatal(1, "the word at 0xC0");
+                end
                 repeat (400) @(posedge clk);          // the first poll records the idle control block
                 if ($test$plusargs("abandon")) begin
                     // +abandon: first a session that ends in the middle of the frame (a program killed

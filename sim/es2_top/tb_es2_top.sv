@@ -113,6 +113,7 @@ module tb_es2_top;
         repeat (8) @(posedge clk); #1; rst = 0;
         repeat (2000) @(posedge clk); #1;
         if (high[idx(CTRL + 32'h10)] !== {32'd4, "2SEP"}) begin $display("the identity is %h", high[idx(CTRL + 32'h10)]); bad++; end
+        if (high[idx(CTRL + 32'hC0)] !== {"2SEP", 16'd4, dut.IFACE}) begin $display("the interface level is %h", high[idx(CTRL + 32'hC0)]); bad++; end
         high[idx(CTRL + 32'h20)] = {32'd262144, RING};
         high[idx(CTRL + 32'h28)] = {32'h0200_0000, HEAP};
         repeat (1000) @(posedge clk); #1;       // a poll in between must not find the epoch with an older ring
