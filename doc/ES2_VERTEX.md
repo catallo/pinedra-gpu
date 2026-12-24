@@ -320,4 +320,32 @@ of 15 + 3n, for two components 16, two lines in place of three. No bit of a pict
 | `texture`, 1,920 x 1,080; `bump`; Celeste's title | 3.14, 16.60, 11.80 ms | 3.13, 16.59, 11.77 ms | up to -0.4 % |
 
 Other seeds of the bench change these by 0.1 %. The last frame of a run must be left out: nothing waits behind it, and work of the vertex unit
-moves between its time and that of the frame before. Synthesis estimates 238 ALMs more. The fit and the DE10-Nano: to do.
+moves between its time and that of the frame before. The fits have 38,949 to 39,025 ALMs, about 450 more.
+
+On the DE10-Nano, both cores in turn with the same driver, the build of seed 11 (0.020 ns short of a hold at -40 C); "before" is the core
+of section 9, without the smaller texture cache and `tex_request`:
+
+| | Before | After | |
+|---|---|---|---|
+| Neverball, 1,024 x 768 | 21.3, 21.4 ms | 20.5, 20.1 ms | -4.9 % |
+| glmark2 at 1,920 x 1,080: `build` | 3.42, 3.46 ms | 3.22, 3.26, 3.23 ms | -6.0 % |
+| `shading` | 6.74, 6.62 ms | 6.32, 6.32, 6.32 ms | -5.4 % |
+| `texture` | 4.47, 4.43 ms | 4.42, 4.39, 4.38 ms | -1.2 % |
+| `conditionals` | 5.88, 5.84 ms | 5.78, 5.76, 5.77 ms | -1.5 % |
+
+The 62 scenes equal the model with the vertex path on and off; the 60 pictures of `verts` equal those of the core before.
+
+None of the first five seeds (11, 6, 9, 4, 3) met 125 MHz. In two of them the slowest path was the compare of the scissor with the tile in
+`S_LDEC`, which also chose the tile's address and start colour. The compare has a register of its own now (`sc_whole`), without a clock more:
+seeds 11, 4 and 6 meet all corners, by 0.038, 0.079 and 0.080 ns at 38,830 to 38,939 ALMs; 3 and 2 miss a hold by 0.064 and 0.095 ns,
+1 misses setup by 1.015 ns.
+
+glmark2 with its default scenes and 10 s each, the build of seed 4 against the core before, the same driver:
+
+| | Before | After |
+|---|---|---|
+| 640 x 480 | 232 | 234 |
+| 800 x 600 | 180 | 182 |
+| 1,920 x 1,080 | 82 | 84 |
+
+`build` takes 5 to 7 % less time, `shading` gouraud 3 to 6 %, `bump` high-poly 2 to 6 %; scenes bound by their pixels do not change.

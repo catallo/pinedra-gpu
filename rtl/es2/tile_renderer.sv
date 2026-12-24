@@ -150,6 +150,7 @@ module tile_renderer #(
 
     // tile position
     logic [15:0] tx, ty;
+    logic        sc_whole;                   // the scissor covers the tile
     logic [31:0] tile_row_base;              // fb_base + tile_y0 * stride
     logic [31:0] row_addr;                   // byte address of the current row of the tile
     logic [11:0] q_a, q_b, q_c, q_d;         // record box clipped to the tile (first step of the quad range)
@@ -1034,14 +1035,9 @@ module tile_renderer #(
         // has left it; load the tile unless it is a full color clear; under DISCARD never:
         // any clear of the whole tile is merged into the start value ----
         S_LDEC: if (!res_pend[nxt_buf] && !inv_run) begin
-            logic [11:0] sx0, sy0, sx1, sy1;
             logic        whole, fill, lc, lz, mf;
             logic [63:0] sv;
-            sx0 = regs[0][11:0]; sy0 = regs[0][27:16]; sx1 = regs[1][11:0]; sy1 = regs[1][27:16];
-            if (regs[1][15:12] != 4'd0) sx1 = 12'hFFF;       // scissor max beyond 4095: unlimited
-            if (regs[1][31:28] != 4'd0) sy1 = 12'hFFF;
-            whole = (r_kind == 4'd1) && sx0 <= tile_x0 && sy0 <= tile_y0 &&
-                    sx1 >= tile_x0 + 12'(cols) && sy1 >= tile_y0 + 12'(rows);
+            whole = (r_kind == 4'd1) && sc_whole;
             lc = !discard && !(whole && r_cmask[0] && regs[12][3:0] == 4'hF);
             // the clear map: a tile whose bit is set holds the map's colour, which it starts with instead of a load
             mf = lc && cm_on && !cm_forget && cm_bit;
@@ -1075,15 +1071,7 @@ module tile_renderer #(
         // ---- clear: merged into the start value while the tile holds nothing else and the
         // clear covers it (decided a clock ahead), otherwise drain, then read-modify-write
         // over the rectangle ----
-        S_CLEAR_DEC: begin
-            logic [11:0] sx0, sy0, sx1, sy1;
-            sx0 = regs[0][11:0]; sy0 = regs[0][27:16]; sx1 = regs[1][11:0]; sy1 = regs[1][27:16];
-            if (regs[1][15:12] != 4'd0) sx1 = 12'hFFF;       // scissor max beyond 4095: unlimited
-            if (regs[1][31:28] != 4'd0) sy1 = 12'hFFF;
-            cl_fold <= pristine && sx0 <= tile_x0 && sy0 <= tile_y0 &&
-                       sx1 >= tile_x0 + 12'(cols) && sy1 >= tile_y0 + 12'(rows);
-            state <= S_CLEAR_FOLD;
-        end
+        S_CLEAR_DEC: begin cl_fold <= pristine && sc_whole; state <= S_CLEAR_FOLD; end
         S_CLEAR_FOLD: begin
             if (cl_fold) begin
                 logic [63:0] sv;
@@ -1337,6 +1325,15 @@ module tile_renderer #(
         if (rst) begin
             wo_run <= 1'b0; wo_we <= 1'b0;
         end
+    end
+
+    // the scissor covers the tile: compared a clock ahead of S_LDEC and S_CLEAR_DEC. The registers have been
+    // there since S_SNAP, two clocks before it at least, and the tile since S_TILE
+    always_ff @(posedge clk) begin
+        logic [11:0] sx1, sy1;
+        sx1 = regs[1][15:12] != 4'd0 ? 12'hFFF : regs[1][11:0];     // scissor max beyond 4095: unlimited
+        sy1 = regs[1][31:28] != 4'd0 ? 12'hFFF : regs[1][27:16];
+        sc_whole <= regs[0][11:0] <= tile_x0 && regs[0][27:16] <= tile_y0 && sx1 >= tile_x0 + 12'(cols) && sy1 >= tile_y0 + 12'(rows);
     end
 
     // the current record's edges and depth bound are what the walker takes with rec_load: z_bnd has settled 7 clocks after
