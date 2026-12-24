@@ -133,9 +133,11 @@ The shader core has 17 significant bits. Against the driver's binary32:
   with four times the error.
 - Not looked at: screens wider than 640. At x = 1,920 an f24 has steps of 1/64 pixel.
 
-A draw that must match another's depth exactly (`GL_EQUAL`, several passes) has to take the same path as the other. From the first
-draw with `GL_EQUAL` on the driver leaves all of a context's vertices to the ARM; the frame it is in can be wrong. Several passes with
-`GL_LEQUAL` are not looked for.
+A draw that must match another's depth exactly (`GL_EQUAL`, several passes) has to take the same path as the other. The driver notes
+which bytes of the vertex buffers each draw that writes depth reads (`mf_equal_note()`). A draw with `GL_EQUAL` is the ARM's and marks its
+own bytes, and draws that read marked bytes are the ARM's from then on; the others stay with the GPU. The frame of the first such draw can
+be wrong. If no draw of that picture wrote depth from the same bytes, nothing says which draws have to agree, and all of the context's
+vertices are the ARM's from there on. Several passes with `GL_LEQUAL` are not looked for.
 
 The driver on the C model, with this path against without:
 
@@ -247,7 +249,9 @@ glmark2 draws without indices, and since #46 the driver shades each different ve
 What is left on the ARM takes about as long as the GPU's front end needs to fetch, set up and cull all triangles.
 The core of level 10 has 76 at 1,920 x 1,080 too; without the driver thread both have 79.
 
-*The path is on by default* (decided 2026-12-23) with a core of level 11; `PND_ES2_VERTS=0` turns it off. At 1,024 x 768 Neverball is 1.1 ms
+*The path is on by default* (decided 2026-12-23) with a core of level 11; `PND_ES2_VERTS=0` turns it off. Until 2026-12-24 that held only
+with `PND_ES2_STATS=1`: the driver counted its pictures in the statistics' code alone, and the path waits for a buffer to stay unchanged for
+two pictures. Times in this document that were measured without the statistics are times without the path. At 1,024 x 768 Neverball is 1.1 ms
 slower with it, but there the GPU takes the whole frame with the path off too: the pixels are the limit.
 
 ## 10. Triangles that are not seen

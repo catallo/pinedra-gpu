@@ -186,6 +186,195 @@ corners(const struct source *f, const struct pipe_draw_info *info,
    return *hi < f->limit && *hi - *lo < RANGE;
 }
 
+/* ---- draws that have to agree in depth ---- */
+enum {
+   MARKS = 256,
+   FORGET = 3600, /* pictures without a GL_EQUAL draw that reads them */
+   WROTES = 1 << 14
+};
+static void
+all_cpu(struct mf_context *c, const char *why)
+{
+   if (!c->exact && c->screen->stats)
+      fprintf(stderr, "pinedra: all vertices are the CPU's from picture %llu on: %s\n",
+              (unsigned long long)c->screen->shown, why);
+   c->exact = true;
+}
+/* Read with GL_EQUAL. Marks that overlap become one */
+static void
+mark(struct mf_context *c, const uint8_t *lo, const uint8_t *hi)
+{
+   struct mf_equal *q = &c->equal;
+   const uint64_t now = c->screen->shown;
+   unsigned n = 0;
+   if (!q->mark && !(q->mark = MALLOC(MARKS * sizeof *q->mark))) {
+      all_cpu(c, "memory");
+      return;
+   }
+   for (unsigned k = 0; k < q->marks; k++)
+      if (q->mark[k].lo <= lo && hi <= q->mark[k].hi) {
+         q->mark[k].picture = now;
+         return;
+      }
+   for (unsigned k = 0; k < q->marks; k++) {
+      const struct mf_span m = q->mark[k];
+      if (m.lo < hi && lo < m.hi) {
+         lo = MIN2(lo, m.lo);
+         hi = MAX2(hi, m.hi);
+      } else if (m.picture + FORGET >= now)
+         q->mark[n++] = m;
+   }
+   q->marks = n;
+   q->version++;
+   if (n == MARKS)
+      all_cpu(c, "too many places are read with GL_EQUAL");
+   else
+      q->mark[q->marks++] = (struct mf_span){lo, hi, now};
+}
+static bool
+marked(const struct mf_context *c, const uint8_t *lo, const uint8_t *hi)
+{
+   for (unsigned k = 0; k < c->equal.marks; k++)
+      if (c->equal.mark[k].lo < hi && lo < c->equal.mark[k].hi)
+         return true;
+   return false;
+}
+/* does a GL_EQUAL draw read vertices of this one */
+static bool
+kept(const struct mf_context *c, const struct mf_still *s)
+{
+   for (unsigned i = 0; c->equal.marks && i < 16; i++)
+      if (s->key.at[i].p && s->key.at[i].stride &&
+          marked(c, s->key.at[i].p + (size_t)s->from * s->key.at[i].stride,
+                 s->key.at[i].p + (size_t)s->to * s->key.at[i].stride +
+                    util_format_get_blocksize(s->key.at[i].f)))
+         return true;
+   return false;
+}
+/* the least and the greatest vertex of a draw that mf_direct.c did not take */
+static bool
+range(const struct pipe_draw_info *info,
+      const struct pipe_draw_start_count_bias *d, uint32_t *lowest,
+      uint32_t *highest)
+{
+   const unsigned size = info->index_size;
+   uint32_t lo = ~0u, hi = 0;
+   if (!size) {
+      *lowest = d->start;
+      *highest = d->start + d->count - 1;
+      return true;
+   }
+   const uint8_t *e = info->has_user_indices
+                         ? info->index.user
+                         : mf_resource(info->index.resource)->data;
+   if (!e || (!info->has_user_indices &&
+              (d->start + (uint64_t)d->count) * size >
+                 info->index.resource->width0))
+      return false;
+   e += (size_t)d->start * size;
+   for (unsigned k = 0; k < d->count; k++) {
+      const uint32_t v = size == 1   ? e[k]
+                         : size == 2 ? ((const uint16_t *)e)[k]
+                                     : ((const uint32_t *)e)[k];
+      if (info->primitive_restart && v == info->restart_index)
+         continue;
+      lo = MIN2(lo, v);
+      hi = MAX2(hi, v);
+   }
+   *lowest = lo + d->index_bias;
+   *highest = hi + d->index_bias;
+   return lo <= hi && (int64_t)lo + d->index_bias >= 0;
+}
+/* After each draw: the vertices of those that write depth are noted for the
+   picture. One with GL_EQUAL marks its own, so that draws which read them are the
+   CPU's from now on. If none of this picture's draws has read them, its depth
+   comes from other buffers or an earlier picture, and nothing says from which
+   draws: then the CPU takes all */
+void
+mf_equal_note(struct mf_context *c, const struct mf_still *s,
+              const struct pipe_draw_info *info,
+              const struct pipe_draw_start_count_bias *d)
+{
+   struct mf_equal *q = &c->equal;
+   const struct pipe_depth_stencil_alpha_state *z = c->zsa;
+   if (!c->screen->verts || c->exact || !z || !z->depth_enabled ||
+       !c->fb.zsbuf)
+      return;
+   const bool equal = z->depth_func == PIPE_FUNC_EQUAL;
+   if (!equal && !z->depth_writemask)
+      return;
+   uint32_t lo, hi;
+   if (s) {
+      lo = s->from;
+      hi = s->to;
+   } else if (c->batch.ranged) {
+      lo = c->batch.lowest;
+      hi = c->batch.highest;
+   } else if (!range(info, d, &lo, &hi)) {
+      if (equal)
+         all_cpu(c, "a GL_EQUAL draw's indices are not known");
+      return;
+   }
+   if (q->picture != c->screen->shown || q->wrotes + 16 > WROTES) {
+      q->picture = c->screen->shown;
+      q->wrotes = 0;
+   }
+   if (q->wrotes + 16 > q->wrote_room) {
+      struct mf_span *const w =
+         realloc(q->wrote, (2 * q->wrote_room + 256) * sizeof *w);
+      if (!w) {
+         all_cpu(c, "memory");
+         return;
+      }
+      q->wrote = w;
+      q->wrote_room = 2 * q->wrote_room + 256;
+   }
+   /* the attributes' bytes, those of a buffer of whole vertices as one */
+   struct mf_span at[16];
+   unsigned n = 0;
+   for (unsigned i = 0; i < c->velems->count; i++) {
+      const struct pipe_vertex_element *e = &c->velems->v[i];
+      const struct pipe_vertex_buffer *b = &c->vb[e->vertex_buffer_index];
+      if (e->vertex_buffer_index >= c->vbs || e->instance_divisor || !b->stride)
+         continue;
+      const uint8_t *p = b->is_user_buffer ? b->buffer.user
+                         : b->buffer.resource
+                            ? mf_resource(b->buffer.resource)->data
+                            : NULL;
+      if (!p)
+         continue;
+      p += b->buffer_offset + e->src_offset;
+      struct mf_span x = {p + (size_t)lo * b->stride,
+                          p + (size_t)hi * b->stride +
+                             util_format_get_blocksize(e->src_format),
+                          q->picture};
+      for (unsigned k = 0; k < n;)
+         if (at[k].lo < x.hi && x.lo < at[k].hi) {
+            x.lo = MIN2(x.lo, at[k].lo);
+            x.hi = MAX2(x.hi, at[k].hi);
+            at[k] = at[--n];
+         } else
+            k++;
+      if (n < 16)
+         at[n++] = x;
+   }
+   if (!equal) {
+      memcpy(q->wrote + q->wrotes, at, n * sizeof *at);
+      q->wrotes += n;
+      return;
+   }
+   bool found = false;
+   for (unsigned k = q->wrotes; k-- && !found;)
+      for (unsigned j = 0; j < n; j++)
+         found |= q->wrote[k].lo < at[j].hi && at[j].lo < q->wrote[k].hi;
+   if (!found) {
+      all_cpu(c, "a GL_EQUAL draw reads vertices that no draw of this picture wrote depth with");
+      return;
+   }
+   for (unsigned j = 0; j < n; j++)
+      mark(c, at[j].lo, at[j].hi);
+}
+
 /* Each vertex once, as the program reads it, the triangles and their boxes */
 static bool
 build(struct mf_context *c, struct mf_still *s, const struct mf_vprog *v,
@@ -307,11 +496,12 @@ build(struct mf_context *c, struct mf_still *s, const struct mf_vprog *v,
 
 /* The draw's copy in the GPU's memory. NULL: it has none, as its buffers are the
    program's own memory, changed since the last picture or are here for the first
-   time */
+   time, or a GL_EQUAL draw reads its vertices (*left: the draw is the CPU's for
+   that) */
 struct mf_still *
 mf_still(struct mf_context *c, const struct mf_vprog *v,
          const struct pipe_draw_info *info,
-         const struct pipe_draw_start_count_bias *d)
+         const struct pipe_draw_start_count_bias *d, bool *left)
 {
    struct mf_still_key key;
    struct source f = {.size = info->index_size, .limit = ~0u};
@@ -386,7 +576,23 @@ mf_still(struct mf_context *c, const struct mf_vprog *v,
       s->since = c->screen->shown;
    }
    s->picture = c->screen->shown;
-   if (!s->va && !s->no && (test || s->picture >= s->since + 2)) {
+   if (s->no || (!test && s->picture < s->since + 2))
+      return NULL;
+   if (!s->ranged) {
+      s->no = !range(info, d, &s->from, &s->to);
+      s->ranged = true;
+      s->marks = c->equal.version - 1;
+      if (s->no)
+         return NULL;
+   }
+   if (s->marks != c->equal.version) {
+      s->marks = c->equal.version;
+      s->kept = kept(c, s);
+   }
+   *left = s->kept;
+   if (s->kept)
+      return NULL;
+   if (!s->va) {
       s->no = !build(c, s, v, &f, info, d);
       c->gv.built++;
    }

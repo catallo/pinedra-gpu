@@ -76,6 +76,29 @@ for k in "" cam_; do
     # some of the triangles, or nothing was tested; the camera also has some outside and some that are clipped
     grep "draws shaded by the GPU" $O/${k}gpu.log | awk -v k="$k" -v need=$need "{ d += \$2; o += \$12; a += \$15 } END { print d, \"draws,\", o, \"triangles outside,\", a, \"left to the CPU\"; exit need && !(d > 0 && (k == \"\" || (o > 0 && a > 0))) }" || bad=1
 done
+echo "== Passes that must agree in depth (GL_EQUAL) with vertices shaded by the GPU"
+# CASE, the picture that may differ, the least and the most draws by the GPU. One picture may be wrong: the first with a
+# GL_EQUAL pass over something the GPU drew (PND_ES2_VERTS=2 takes a draw from its first picture on). In the others at most
+# 0.1 % of the pixels differ from those with vertices by the CPU, and the draws that no such pass belongs to stay with the GPU
+while read -r c allowed want most; do
+    O=/w/es2/scenes/equal/$c; rm -rf $O; mkdir -p $O/cpu $O/gpu
+    export GALLIUM_DRIVER=pinedra PND_ES2_GPU=model
+    PND_ES2_VERTS=0 $H/equal $c $O/cpu > $O/cpu.log 2>&1 && PND_ES2_VERTS=2 $H/equal $c $O/gpu > $O/gpu.log 2>&1 || { echo "$c: failed"; bad=1; }
+    unset GALLIUM_DRIVER PND_ES2_GPU
+    python3 -B $T/compare.py $O/cpu $O/gpu 99 > $O/diff.txt || bad=1
+    wrong=$(awk "/over 16/ && \$8 > 0.1 { printf \"%s \", \$1 }" $O/diff.txt)
+    for f in $wrong; do [ $f = $allowed ] || { echo "$c: picture $f differs"; bad=1; }; done
+    n=$(sed -nE "s/.* ([0-9]+) draws shaded by the GPU.*/\1/p" $O/gpu.log)
+    case $(uname -m) in aarch64 | arm*) [ "${n:-0}" -ge $want ] && [ "$n" -le $most ] || { echo "$c: $n draws by the GPU, expected $want to $most"; bad=1; } ;; esac
+    echo "$c: ${n:-0} draws by the GPU, differing pictures: ${wrong:-none}"
+done << X
+none - 24 24
+passes f00 12 13
+late f04 16 17
+shared f00 12 13
+copies f00 1 2
+alone - 1 2
+X
 echo "== The pictures left to the scaler (PND_ES2_SCALER=1)"
 # the driver decides it in its direct path (mf_direct.c), which needs NEON: on a PC without it (x86) every picture
 # is drawn, so there is nothing to check

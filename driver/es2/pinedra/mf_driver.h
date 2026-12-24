@@ -249,6 +249,9 @@ struct mf_still {
    struct mf_still_key key;
    uint64_t since, picture, seq; /* first and last seen; the frame that reads it */
    bool no;                      /* not to be had */
+   bool ranged, kept;            /* kept: a GL_EQUAL draw reads its vertices */
+   uint32_t from, to;            /* ranged: the buffers' first and last vertex */
+   unsigned marks;               /* mf_equal.version when kept was found */
    uint32_t va, ia, vbytes, ibytes;
    unsigned n, tris, boxes;
    struct mf_box *box;
@@ -261,6 +264,19 @@ struct mf_reach {
    float lo[8][4], hi[8][4];
 };
 struct mf_stills;
+/* Draws that have to agree in depth, mf_verts.c. A draw with GL_EQUAL is the
+   CPU's, and so is every draw that reads vertices a GL_EQUAL draw has read: the
+   GPU's positions are not the CPU's to the last bit */
+struct mf_span {
+   const uint8_t *lo, *hi; /* bytes of vertex buffers: from lo up to hi */
+   uint64_t picture;       /* the last that read them so */
+};
+struct mf_equal {
+   struct mf_span *mark, *wrote; /* read with GL_EQUAL; by draws that wrote
+                                    depth in this picture */
+   unsigned marks, wrotes, wrote_room, version;
+   uint64_t picture; /* of wrote */
+};
 struct mf_vs_code; /* a vertex shader as ARM code, mf_vs.c */
 struct mf_vs {
    struct tgsi_token *tokens;
@@ -336,6 +352,8 @@ struct mf_batch {
    unsigned tri_room, soa_room, mask_room, elts_room, map_room,
       turn; /* mask: the clip planes a vertex is beyond */
    unsigned n, tris, nout, pos, step, mode, from_size, base;
+   bool ranged; /* lowest, highest: the draw's vertices in the buffers */
+   uint32_t lowest, highest;
    uint8_t written[PIPE_MAX_SHADER_OUTPUTS]; /* mf_vs_written(), each output */
    const void *from;
    const uint32_t *use; /* listed: the buffers' vertices, in the shader's order */
@@ -409,15 +427,22 @@ struct mf_context {
    struct mf_batch batch;
    struct mf_stills *stills;
    const struct mf_reach *reach; /* of a draw whose vertices the GPU makes */
-   /* vertices on the GPU. exact: a draw wanted the same depth as another, which
-    * the CPU's and the GPU's positions do not give. split: in a part of a draw
-    * that is left to the CPU */
+   /* vertices on the GPU. exact: a draw wanted the same depth as another and it
+    * is not known which one, so all are the CPU's from then on. split: in a part
+    * of a draw that is left to the CPU */
    bool exact, split;
+   struct mf_equal equal;
    uint8_t *way;
    unsigned way_room;
    struct {
       unsigned long long draws, tris, out, across, verts, built;
-   } gv;
+      /* corners of triangles, for PND_ES2_STATS: of the GPU's draws; of the
+         CPU's that the path is for, which have GL_EQUAL or vertices that such a
+         draw reads; whose program the core cannot run, for its indexed
+         constants or something else; and the rest: buffers that are new or
+         changed, few corners and so on */
+      unsigned long long corners, equal, indexed, program, rest;
+   } gv, gv_said;
    /* the frame, or part of one, being collected */
    uint32_t *cmd;
    unsigned ncmd, cmd_room;
@@ -625,13 +650,18 @@ struct mf_vprog *mf_vprog(struct mf_context *, const struct mf_prog *);
 void mf_vprogs_free(struct mf_context *, struct mf_vs *);
 struct mf_still *mf_still(struct mf_context *, const struct mf_vprog *,
                           const struct pipe_draw_info *,
-                          const struct pipe_draw_start_count_bias *);
+                          const struct pipe_draw_start_count_bias *,
+                          bool *kept);
 void mf_still_reach(struct mf_context *, const struct mf_still *,
                     const struct mf_vprog *, const struct mf_prog *,
                     struct mf_reach *);
 unsigned mf_still_ways(struct mf_context *, const struct mf_still *,
                        const struct mf_vprog *, uint8_t *way);
 void mf_stills_free(struct mf_context *);
+void mf_equal_note(struct mf_context *, const struct mf_still *,
+                   const struct pipe_draw_info *,
+                   const struct pipe_draw_start_count_bias *); /* a draw that
+                                      was made; the still: by the GPU */
 /* mf_direct.c */
 /* why a draw is none for mf_direct_shade(), NULL if it is */
 const char *mf_direct_plain(const struct mf_context *,

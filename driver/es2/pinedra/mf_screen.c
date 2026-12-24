@@ -675,6 +675,8 @@ finish_picture(struct mf_screen *s, struct mf_context *c,
    }
    if (s->grab > 0 && shown && t->cpp == 4 && ++s->grabs % s->grab == 0)
       grab(s, t);
+   if (shown) /* mf_verts.c goes by it, with and without PND_ES2_STATS */
+      s->shown++;
    if (s->stats && shown) { /* one line a picture: what it cost */
       static struct pnd_es2_stats o, none;
       const struct pnd_es2_stats *g = s->hw ? &none : pnd_es2_get_stats(s->gpu);
@@ -683,7 +685,7 @@ finish_picture(struct mf_screen *s, struct mf_context *c,
               "pinedra picture %llu: %.1f ms, waited %.1f ms, %llu parts, %llu "
               "triangles, %llu quads, %llu pixels, %llu instructions, %llu "
               "tiles kept, %llu found by their signature\n",
-              (unsigned long long)++s->shown, (now - s->last_show) / 1e6,
+              (unsigned long long)s->shown, (now - s->last_show) / 1e6,
               s->ns / 1e6, (unsigned long long)s->runs,
               (unsigned long long)(g->triangles - o.triangles),
               (unsigned long long)(g->quads - o.quads),
@@ -702,6 +704,18 @@ finish_picture(struct mf_screen *s, struct mf_context *c,
                  "pinedra gpu %llu: %u frames finished, the last in %.2f ms\n",
                  (unsigned long long)s->shown, frames - frames0, cycles / 1e5);
          frames0 = frames;
+      }
+      if (c && s->verts) {
+#define SINCE(X) (c->gv.X - c->gv_said.X)
+         fprintf(stderr,
+                 "pinedra vertices %llu: %llu draws by the GPU, %llu corners; "
+                 "by the CPU %llu for GL_EQUAL%s, %llu indexed constants, %llu "
+                 "other programs, %llu new, changed or few\n",
+                 (unsigned long long)s->shown, SINCE(draws), SINCE(corners),
+                 SINCE(equal), c->exact ? " (all)" : "", SINCE(indexed),
+                 SINCE(program), SINCE(rest));
+#undef SINCE
+         c->gv_said = c->gv;
       }
       s->last_show = now;
       s->ns = s->runs = 0;

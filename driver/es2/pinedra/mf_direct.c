@@ -1028,6 +1028,7 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
    const unsigned size = info->index_size;
    unsigned count = d->count;
    const void *elts = NULL;
+   b->ranged = false;
    if (!c->screen->direct)
       return false;
    c->why = NULL;
@@ -1120,6 +1121,9 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
          return no(c, "indices out of range");
       n = hi - lo + 1;
       first = lo + d->index_bias;
+      b->lowest = first;
+      b->highest = top;
+      b->ranged = true;
       /* more vertices between the least and the greatest index than indices:
        * only those used (a range of twice as many shaded 3.4 vertices a
        * triangle in Celeste's merged mountain, against 0.95) */
@@ -1160,6 +1164,9 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
    } else {
       if ((uint64_t)first + n > limit)
          return no(c, "vertices beyond the buffer");
+      b->lowest = first;
+      b->highest = first + n - 1;
+      b->ranged = true;
       b->nin = nin;
       const unsigned u = c->screen->dedup && !c->split &&
                                info->mode == PIPE_PRIM_TRIANGLES &&

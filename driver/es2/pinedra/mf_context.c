@@ -1967,20 +1967,44 @@ count_way(struct mf_context *c, const char *way, unsigned verts)
 static void on_cpu(struct pipe_context *, const struct pipe_draw_info *,
                    unsigned id, const struct pipe_draw_start_count_bias *);
 static bool
+equal(const struct mf_context *c)
+{
+   return c->zsa && c->zsa->depth_enabled &&
+          c->zsa->depth_func == PIPE_FUNC_EQUAL;
+}
+static bool
 on_gpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
        const struct pipe_draw_start_count_bias *d)
 {
    struct mf_context *c = mf_context(p);
    const struct mf_screen *s = c->screen;
    struct mf_variant *v = c->var;
-   if (!s->verts || c->split || c->exact || s->trace || s->less || s->scaler ||
-       !fits(c) || mf_direct_plain(c, info) || !mf_triangles(info->mode, d->count) ||
+   if (!s->verts || c->split || s->trace || s->less || s->scaler || !fits(c) ||
+       mf_direct_plain(c, info) || !mf_triangles(info->mode, d->count) ||
        !mf_vs_ready(c->vs, c->cb[0].size))
       return false;
-   struct mf_vprog *g = mf_vprog(c, &v->p);
-   struct mf_still *t = g && g->ok ? mf_still(c, g, info, d) : NULL;
-   if (!t)
+   const unsigned corners = 3 * mf_triangles(info->mode, d->count);
+   if (c->exact || equal(c)) {
+      c->gv.equal += corners;
       return false;
+   }
+   struct mf_vprog *g = mf_vprog(c, &v->p);
+   if (!g || !g->ok) {
+      if (g && !strcmp(g->p.error, "indirect register"))
+         c->gv.indexed += corners;
+      else
+         c->gv.program += corners;
+      return false;
+   }
+   bool kept = false;
+   struct mf_still *t = mf_still(c, g, info, d, &kept);
+   if (!t) {
+      if (kept)
+         c->gv.equal += corners;
+      else
+         c->gv.rest += corners;
+      return false;
+   }
    /* the lighter program that inside() finds for the CPU's vertices. It takes
       other varyings, so other vertices, which have a copy of their own */
    struct mf_reach reach;
@@ -1990,7 +2014,7 @@ on_gpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
    c->reach = NULL;
    if (w != v) {
       struct mf_vprog *const g2 = mf_vprog(c, &w->p);
-      struct mf_still *const t2 = g2 && g2->ok ? mf_still(c, g2, info, d) : NULL;
+      struct mf_still *const t2 = g2 && g2->ok ? mf_still(c, g2, info, d, &kept) : NULL;
       if (t2) {
          c->var = v = w;
          g = g2;
@@ -2000,8 +2024,10 @@ on_gpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
    /* few triangles, and a texture that is one colour in places: which of them
       need not read it only the CPU's vertices tell, and that is worth more */
    struct bare z;
-   if (t->tris <= MF_BOX && bare(c, v, &z))
+   if (t->tris <= MF_BOX && bare(c, v, &z)) {
+      c->gv.rest += corners;
       return false;
+   }
    if (c->way_room < t->boxes) {
       FREE(c->way);
       c->way_room = t->boxes + 64;
@@ -2089,7 +2115,9 @@ on_gpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
       drawn += tris;
    }
    c->gv.draws++;
+   c->gv.corners += corners;
    c->gv.tris += drawn;
+   mf_equal_note(c, t, info, d);
    if (s->direct == 3)
       count_way(c, "shaded by the GPU", d->count);
    early(c, drawn);
@@ -2113,8 +2141,6 @@ draw(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
    c->var = variant(c);
    if (!c->var->ok)
       return;
-   if (c->zsa && c->zsa->depth_enabled && c->zsa->depth_func == PIPE_FUNC_EQUAL)
-      c->exact = true;
    const struct pipe_rasterizer_state *r = &c->rast->draw;
    const bool guard = c->band && mf_triangles(info->mode, 12) &&
                       r->fill_front == PIPE_POLYGON_MODE_FILL &&
@@ -2123,8 +2149,11 @@ draw(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
       c->guard = guard;
       draw_set_driver_clipping(c->draw, false, false, guard, false);
    }
-   if (!on_gpu(p, info, id, d))
+   if (!on_gpu(p, info, id, d)) {
+      c->batch.ranged = false;
       on_cpu(p, info, id, d);
+      mf_equal_note(c, NULL, info, d);
+   }
 }
 static void
 on_cpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
@@ -2640,6 +2669,8 @@ static void
 destroy(struct pipe_context *p)
 {
    struct mf_context *c = mf_context(p);
+   FREE(c->equal.mark);
+   FREE(c->equal.wrote);
    mf_overlay_free(c);
    mf_flush(c);
    mf_stills_free(c);

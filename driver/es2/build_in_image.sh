@@ -100,6 +100,8 @@ if [ $WHAT != arm ]; then
         -L$O/lib -lEGL -lGLESv2 -lm
     gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/verts.c -o $O/verts \
         -L$O/lib -lEGL -lGLESv2 -lm
+    gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/equal.c -o $O/equal \
+        -L$O/lib -lEGL -lGLESv2 -lm
     gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/extensions.c -o $O/extensions \
         -L$O/lib -lEGL -lGLESv2 -lm
     gcc -O2 -std=gnu11 -Wall -Wextra -Werror -DDRIVER_VERSION="\"$(cat /repo/driver/VERSION)\"" \
