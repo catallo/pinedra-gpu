@@ -262,3 +262,22 @@ before), chapter select 18.5 instead of 19.0; Neverball stays at 34.7. The 62 sc
 
 *Not worth it:* boxes whose triangles all face away (a cone round their normals). In the draw's order 1 % of the title's and 6 % of Neverball's
 triangles; sorted by their normals 12 % of the title's, but then the boxes are large and the test against the screen finds 15 % instead of 52 %.
+
+## 11. Tried and left out: triangles dropped before their vertices are read
+
+A fetch unit that read x and y of every corner first, 8 bytes each, and whole vertices only of the triangles that are drawn. In
+`sim/es2_top` glmark2's `build` and `bump` high-poly took 19 % and 29 % less time. On the DE10-Nano, 640 x 480, the score was 222 against
+226 without the unit:
+
+| | Without | With |
+|---|---|---|
+| `build`, vertex buffers | 2.98 ms | 2.94 ms |
+| `shading`, gouraud | 5.54 ms | 5.79 ms |
+| `bump`, high-poly | 15.19 ms | 14.76 ms |
+
+The bench took one clock for a read command. If a command costs 8 to 10 clocks (`+cmd=`), it gives about the device's times for both cores: a
+short read then costs as much as a whole vertex, and the first pass saves nothing. That cost is inferred from these times, not measured at the
+port. Two of the five seeds were 1.1 and 3.5 ns short of 125 MHz, one met it by 0.016 ns, at 41,100 to 41,200 ALMs.
+
+What would be needed is fewer commands: with 16 lines of four vertices kept, 8 to 23 % of the corners would need a read. Not built: only
+scenes that wait for the front end gain, and the device is nearly full.

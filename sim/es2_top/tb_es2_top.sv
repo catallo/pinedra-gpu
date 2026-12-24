@@ -22,6 +22,8 @@ module tb_es2_top;
     function automatic logic [63:0] rd(input logic [28:0] a);
         return a[25:MW] == 0 ? low[a[MW-1:0]] : a[25] ? high[a[24:0]] : 64'd0;
     endfunction
+    // +cmd=N: the memory begins a burst of reads every N clocks at most. The DE10-Nano's times fit 8 to 10 (doc/ES2_VERTEX.md §11)
+    int CMD = 0; longint tc = 0; initial void'($value$plusargs("cmd=%d", CMD));
     int BUSY = 25, LAT = 14, TLAT = 14, seed = 1, bad = 0; longint t = 0, tf = 0; bit frame = 0; initial frame = $test$plusargs("frame");
     logic [28:0] ra [$]; longint rt [$]; int wl = 0; logic [28:0] wa;
     always @(posedge clk) begin
@@ -34,7 +36,10 @@ module tb_es2_top;
             if (frame && {a, 3'd0} == CTRL + 32'h1000) begin $display("frame %0d: %0d clocks", w[31:0], t - tf); tf = t; end
             wl <= wl == 0 ? int'(ddr_burstcnt) - 1 : wl - 1; wa <= a + 29'd1;
         end
-        if (!rst && !ddr_busy && ddr_rd) for (int i = 0; i < int'(ddr_burstcnt); i++) begin ra.push_back(ddr_addr + 29'(i)); rt.push_back(t + longint'(LAT)); end
+        if (!rst && !ddr_busy && ddr_rd) begin
+            tc = t > tc + longint'(CMD) ? t : tc + longint'(CMD);
+            for (int i = 0; i < int'(ddr_burstcnt); i++) begin ra.push_back(ddr_addr + 29'(i)); rt.push_back(tc + longint'(LAT)); end
+        end
         if (ra.size() != 0 && rt[0] <= t && $urandom_range(99) >= BUSY / 4) begin
             ddr_dout_ready <= 1; ddr_dout <= rd(ra[0]); void'(ra.pop_front()); void'(rt.pop_front());
         end
