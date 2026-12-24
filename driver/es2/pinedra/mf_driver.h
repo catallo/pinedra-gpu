@@ -94,6 +94,12 @@ struct mf_cmap {
 struct mf_screen {
    struct pipe_screen base;
    struct mf_context *partial;
+   const struct mf_resource *scaled; /* the texture that was the last picture
+                                        (PND_ES2_SCALER), only to compare */
+   struct { /* its frame's last words, not sent yet: the frame is s->last */
+      bool on;
+      uint32_t at, w[6];
+   } held;
    struct sw_winsys *winsys;
    uint8_t *mem;
    uint32_t size;

@@ -54,11 +54,25 @@ pnd_es2_get_stats(const struct pnd_es2 *g)
 static bool
 done(struct mf_screen *s, uint32_t number)
 {
+   if (number == s->last && __atomic_load_n(&s->held.on, __ATOMIC_ACQUIRE))
+      return false;
    return !s->hw || mf_hw_done(s->hw, number);
+}
+static void end_held(struct mf_screen *, bool show);
+static void
+unhold(struct mf_screen *s) /* without the lock */
+{
+   if (!__atomic_load_n(&s->held.on, __ATOMIC_ACQUIRE))
+      return;
+   mtx_lock(&s->lock);
+   end_held(s, false);
+   mtx_unlock(&s->lock);
 }
 void
 mf_wait(struct mf_screen *s, uint32_t number)
 {
+   if (number == s->last)
+      unhold(s);
    if (done(s, number))
       return;
    const uint64_t t = os_time_get_nano();
@@ -90,6 +104,7 @@ mf_alloc(struct mf_screen *s, uint32_t bytes)
    reclaim(s);
    uint32_t a = util_vma_heap_alloc(&s->heap, align(bytes, 64), 64);
    if (!a && s->nfreed) {
+      end_held(s, false);
       mf_wait(s, s->last);
       reclaim(s);
       a = util_vma_heap_alloc(&s->heap, align(bytes, 64), 64);
@@ -125,6 +140,7 @@ static void
 send(struct mf_screen *s, const uint32_t *w, unsigned n,
      bool last) /* with the lock */
 {
+   end_held(s, false);
    if (s->hw) {
       if (last)
          s->last = mf_hw_submit(s->hw, w, n);
@@ -139,6 +155,42 @@ send(struct mf_screen *s, const uint32_t *w, unsigned n,
    if (s->stats)
       s->ns += os_time_get_nano() - t;
    s->last += last;
+}
+/* The scaler's picture (PND_ES2_SCALER) is a texture, and that it is one shows only
+ * at the swap, behind its frame's end. A second, empty frame would show it, but
+ * the core prepares one frame while it draws another, so the empty one keeps the
+ * next picture's vertices and triangles waiting until this one is drawn. So the
+ * end of the frame waits, if its texture was the last picture: for the swap, which
+ * sends it as the picture, or for anything else, which sends it as it was */
+static void
+end_held(struct mf_screen *s, bool show) /* with the lock */
+{
+   uint32_t w[6];
+   if (!s->held.on)
+      return;
+   memcpy(w, s->held.w, sizeof w);
+   if (show)
+      w[5] &= ~((uint32_t)MF_OFFSCREEN << 16);
+   __atomic_store_n(&s->held.on, false, __ATOMIC_RELEASE);
+   s->last--; /* send() counts it */
+   send(s, w, 6, true);
+}
+static bool
+hold(struct mf_context *c, const uint32_t w[6]) /* with the lock */
+{
+   struct mf_screen *s = c->screen;
+   const struct pipe_surface *p = c->fb.nr_cbufs ? c->fb.cbufs[0] : NULL;
+   const struct mf_resource *r = p ? mf_resource(p->texture) : NULL;
+   unsigned stride;
+   if (!s->scaler || !r || r->dt || (r != s->scaled && s->scaler < 3) ||
+       p->u.tex.level || p->u.tex.first_layer || c->fb.width != r->base.width0 ||
+       c->fb.height != r->base.height0 || s->sync || s->trace)
+      return false;
+   s->held.at = mf_level(r, 0, 0, &stride);
+   memcpy(s->held.w, w, sizeof s->held.w);
+   s->last++;
+   __atomic_store_n(&s->held.on, true, __ATOMIC_RELEASE);
+   return true;
 }
 /* ---- clear maps (mf_driver.h, struct mf_cmap) ---- */
 static void
@@ -276,7 +328,8 @@ mf_give(struct mf_context *c, bool last)
          mf_split(w);
       s->runs++;
       send(s, c->cmd + c->given, c->ncmd - c->given, false);
-      send(s, w, 6, true);
+      if (!hold(c, w))
+         send(s, w, 6, true);
       mf_cmap_sent(c);
       s->partial = NULL;
    } else {
@@ -673,6 +726,19 @@ finish_picture(struct mf_screen *s, struct mf_context *c,
          sent = c->arena_busy[c->turn];
       c->show = false;
    }
+   if (shown) {
+      unsigned stride;
+      const bool scaled = !t->dt;
+      mtx_lock(&s->lock);
+      if (s->held.on) {
+         const bool it = scaled && s->held.at == mf_level(t, 0, 0, &stride);
+         end_held(s, it);
+         if (it)
+            sent = s->last;
+      }
+      s->scaled = scaled ? t : NULL;
+      mtx_unlock(&s->lock);
+   }
    if (s->grab > 0 && shown && t->cpp == 4 && ++s->grabs % s->grab == 0)
       grab(s, t);
    if (shown) { /* mf_verts.c goes by them, with and without PND_ES2_STATS */
@@ -780,6 +846,7 @@ fence_finish(struct pipe_screen *s, struct pipe_context *c,
              struct pipe_fence_handle *f, uint64_t t)
 {
    const uint32_t k = (uintptr_t)f;
+   unhold(mf_screen(s));
    if (t)
       mf_wait(mf_screen(s), k);
    return done(mf_screen(s), k);

@@ -183,5 +183,47 @@ int main(int argc, char **argv)
             glDeleteFramebuffers(1, &f);
             glDeleteTextures(1, &t);
         }
-    return 0;
+    /* The same texture as every picture, on the core only: from the second on its frame's end waits for the swap and shows
+     * it, so a picture is one part (PND_ES2_STATS=1). The first, and one that is read before the swap, are shown by a frame of
+     * their own, which counts with the next picture */
+    GLuint t, f;
+    glGenTextures(1, &t);
+    glBindTexture(GL_TEXTURE_2D, t);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, W / 2, H / 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0);
+    glGenFramebuffers(1, &f);
+    int bad = 0;
+    for (int i = 0; argc < 2 && i < 12; i++) {
+        const int read = i == 4 || i == 9;
+        unsigned char q[4] = {0};
+        glBindFramebuffer(GL_FRAMEBUFFER, f);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t, 0);
+        glViewport(0, 0, W / 2, H / 2);
+        glClearColor(i / 15.f, 0, 1, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glUseProgram(flat);
+        quad(-.5, -.5, .5, .5, 1, 0, 1, 0); /* red */
+        if (read) {
+            glReadPixels(W / 4, H / 4, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, q);
+            bad += q[0] != 255 || q[1] || q[3] != 255;
+            glReadPixels(1, 1, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, q);
+            bad += q[0] != 17 * i || q[1] || q[2] != 255;
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, W, H);
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glUseProgram(copy);
+        FULL;
+        fprintf(stderr, "same %d: %s\n", i, i == 1 || i == 5 || i == 10 ? "2 parts" : "1 parts");
+        eglSwapBuffers(d, s);
+        glBindFramebuffer(GL_FRAMEBUFFER, f); /* what was shown is still there */
+        glReadPixels(1, 1, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, q);
+        bad += q[0] != 17 * i || q[1] || q[2] != 255;
+    }
+    fprintf(stderr, "same: %d pixels wrong\n", bad);
+    return bad;
 }
