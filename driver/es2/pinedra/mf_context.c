@@ -370,14 +370,58 @@ opaque_target(const struct mf_context *c)
    const struct pipe_surface *s = c->fb.nr_cbufs ? c->fb.cbufs[0] : NULL;
    return s && (mf_no_alpha(s->format) || mf_no_alpha(s->texture->format));
 }
-/* The colour's old contents do not matter: its tiles start with colour 0, or
- * without alpha, which must stay 255, with a clear to (0, 0, 0, 1) */
+/* A clear waits for the next draw, to go behind that draw's registers: where
+   they suit it, both have one state. With two the core reads each of them again
+   in every tile. drawing: the registers are the draw's and have to stay */
+static void
+put_clear(struct mf_context *c, bool drawing)
+{
+   const unsigned m = c->held.mask;
+   if (!m)
+      return;
+   c->held.mask = 0;
+   const struct {
+      unsigned r;
+      uint32_t mask, want;
+      bool on;
+   } need[5] = {{SCISSOR_MIN, ~0u, c->held.min, true},
+                {SCISSOR_MAX, ~0u, c->held.max, true},
+                {COLOR_MASK, 15, 15, m & 1},
+                {DEPTH, 0x10, 0x10, m & 2},
+                {STENCIL_FUNC, 0xFF000000, 0xFFFF0000, m & 4}};
+   const uint64_t known = c->known;
+   uint32_t was[5];
+   for (unsigned i = 0; i < 5; i++) {
+      const unsigned k = slot(need[i].r);
+      was[i] = c->regs[k];
+      if (need[i].on && !(c->known >> k & 1 &&
+                          (was[i] & need[i].mask) == (need[i].want & need[i].mask)))
+         reg(c, need[i].r, need[i].want);
+   }
+   if (c->changed) {
+      c->states++;
+      c->changed = false;
+   }
+   word(c, P_CLEAR << 24 | m << 16);
+   for (unsigned i = 0; drawing && i < 5; i++)
+      if (known >> slot(need[i].r) & 1)
+         reg(c, need[i].r, was[i]);
+}
+static void
+hold(struct mf_context *c, unsigned m, uint32_t min, uint32_t max)
+{
+   c->held.mask |= m;
+   c->held.min = min;
+   c->held.max = max;
+}
 /* a CLEAR_COLOR as the GPU stores it: 0xAARRGGBB (tile_renderer.sv, resolve) */
 static uint32_t
 stored(uint32_t v)
 {
    return (v & 0xFF00FF00) | (v & 0xFF) << 16 | (v >> 16 & 0xFF);
 }
+/* The colour's old contents do not matter: its tiles start with colour 0, or
+ * without alpha, which must stay 255, with a clear to (0, 0, 0, 1) */
 static void
 fresh_color(struct mf_context *c)
 {
@@ -388,18 +432,12 @@ fresh_color(struct mf_context *c)
    c->full_color = c->cmap_full = true;
    c->cmap_color = 0xFF000000;
    reg(c, CLEAR_COLOR, 0xFF000000);
-   reg(c, COLOR_MASK, 15);
-   reg(c, SCISSOR_MIN, 0);
-   reg(c, SCISSOR_MAX, c->fb.width | c->fb.height << 16);
-   if (c->changed) {
-      c->states++;
-      c->changed = false;
-   }
-   word(c, P_CLEAR << 24 | 1 << 16);
+   hold(c, 1, 0, c->fb.width | c->fb.height << 16);
 }
 static void
 ending(struct mf_context *c)
 {
+   put_clear(c, false);
    const bool deep = c->fb.zsbuf && c->deep;
    if (deep)
       mf_resource(c->fb.zsbuf->texture)->lost = c->depth_dead;
@@ -582,7 +620,7 @@ begin(struct mf_context *c)
               c->parts_ok; /* those need all commands at once */
    c->uni_ok = c->full_color = c->full_depth = c->drawn = false;
    c->changed = true;
-   c->states = c->draws = 0;
+   c->states = c->draws = c->held.mask = 0;
    c->whole = NULL;
    c->black = c->far = false;
    memset(c->tex_known, 0, sizeof c->tex_known);
@@ -1055,6 +1093,7 @@ state(struct mf_context *c, unsigned bytes)
    reg(c, BLEND_ALPHA, blend(c->blend, na, true, c->screen->minmax));
    reg(c, BLEND_COLOR, rgba(c->blend_color.color));
    reg(c, COLOR_MASK, c->blend->rt[0].colormask & (opaque_target(c) ? 7 : 15));
+   put_clear(c, true);
    if (c->changed) {
       c->states++;
       c->changed = false;
@@ -1095,12 +1134,14 @@ clear(struct pipe_context *p, unsigned buffers,
       return; /* wipe: what the colour was does not matter */
    const bool full =
       !x0 && !y0 && x1 == c->fb.width && y1 == c->fb.height && !c->drawn;
+   const uint32_t min = x0 | y0 << 16, max = x1 | y1 << 16;
+   if (c->held.min != min || c->held.max != max)
+      put_clear(c, false); /* else both are one */
    if (buffers & PIPE_CLEAR_COLOR0 && c->fb.cbufs[0]) {
       m |= 1;
       float f[4] = {color->f[0], color->f[1], color->f[2],
                     opaque_target(c) ? 1 : color->f[3]};
       reg(c, CLEAR_COLOR, rgba(f));
-      reg(c, COLOR_MASK, 15);
       if (full) {
          c->full_color = c->cmap_full = true;
          c->cmap_color = stored(rgba(f));
@@ -1122,13 +1163,11 @@ clear(struct pipe_context *p, unsigned buffers,
              c->screen->less & LESS_PIXELS
                 ? 0
                 : (uint32_t)lrint(CLAMP(depth, 0., 1.) * 16777215));
-         reg(c, DEPTH, 0x10);
          c->far = full && depth >= 1;
       }
       if (buffers & PIPE_CLEAR_STENCIL) {
          m |= 4;
          reg(c, CLEAR_STENCIL, st & 255);
-         reg(c, STENCIL_FUNC, 0xFFFF0000);
       }
       if (full && m & 2 &&
           (m & 4 || !util_format_has_stencil(
@@ -1136,15 +1175,7 @@ clear(struct pipe_context *p, unsigned buffers,
            !mf_resource(c->fb.zsbuf->texture)->stencil))
          c->full_depth = true; /* a stencil never used need not be kept */
    }
-   reg(c, SCISSOR_MIN, x0 | y0 << 16);
-   reg(c, SCISSOR_MAX, x1 | y1 << 16);
-   if (m) {
-      if (c->changed) {
-         c->states++;
-         c->changed = false;
-      }
-      word(c, P_CLEAR << 24 | m << 16);
-   }
+   hold(c, m, min, max);
 }
 
 /* ---- what the draw module calls with finished vertices ---- */

@@ -281,3 +281,24 @@ port. Two of the five seeds were 1.1 and 3.5 ns short of 125 MHz, one met it by 
 
 What would be needed is fewer commands: with 16 lines of four vertices kept, 8 to 23 % of the corners would need a read. Not built: only
 scenes that wait for the front end gain, and the device is nearly full.
+
+## 12. Clears behind the draw's registers
+
+The core reads a draw's state, 57 words, again in a tile whenever the state changes there. A clear had a state of its own, so a scene of one
+draw had two for each tile. The driver now keeps a clear back until the next draw's registers are written (`put_clear()` in `mf_context.c`);
+where they suit it both have one state, and two clears of the same area become one. A target without alpha keeps two: its draws may not
+write alpha, its clears do. On the DE10-Nano at 1,920 x 1,080, two runs each:
+
+| | Before | After |
+|---|---|---|
+| `build`, vertex buffers | 3.55, 3.48 ms | 3.40, 3.42 ms |
+| `shading`, gouraud | 6.79, 6.77 ms | 6.66, 6.63 ms |
+| `texture`, linear | 4.75, 4.76 ms | 4.45, 4.41 ms |
+| `conditionals`, 0 steps | 6.00, 6.01 ms | 5.87, 5.83 ms |
+
+Neverball stays within the spread of its runs. Its frame at 1,024 x 768 reads a state about 2,500 times, 18 % of the frame in the simulation.
+Two ways to save them were measured and left out:
+
+- Draws in another order: a tile sees nearly each of its states once already. With all draws that write depth sorted by state, 3,847 changes over
+  all tiles would remain of 3,886.
+- Snapshots without texture units 2 to 7, 30 words for 57: 2.2 % for Neverball at most, nothing for the others.

@@ -456,6 +456,10 @@ struct mf_context {
    uint64_t known;
    uint32_t tex[MF_UNITS][8];
    bool tex_known[MF_UNITS];
+   struct {
+      unsigned mask;     /* as in P_CLEAR, 0: none */
+      uint32_t min, max; /* the scissor */
+   } held;               /* a clear that is not in the commands yet, put_clear() */
    uint32_t uni_addr;
    bool uni_ok;
    struct mf_resource *no_color, *no_tex;
