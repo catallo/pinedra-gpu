@@ -106,12 +106,17 @@ case $(uname -m) in aarch64 | arm*) cases=$(sed -n "/NAME\[\] = {/,/};/p" $T/sca
 *) cases=; echo "skipped: no direct path in a build for $(uname -m) (NEON only)" ;; esac
 for c in $cases; do
     # the program ends at the swap, which has nowhere to go here: the driver has said by then what it drew
+    # mesh_*: with a draw whose vertices the GPU shades, before or after the picture
+    case $c in mesh_*) export PND_ES2_VERTS=2 ;; *) unset PND_ES2_VERTS ;; esac
     (GALLIUM_DRIVER=pinedra PND_ES2_GPU=model PND_ES2_STATS=1 PND_ES2_SCALER=1 $H/scaler $c) > /tmp/scaler.log 2>&1 || true
+    case $c in mesh_*) grep -qE "^pinedra vertices 1: [1-9]" /tmp/scaler.log || { echo "$c: no draw by the GPU"; bad=1; } ;; esac
     want=$(sed -n "s/^case $c //p" /tmp/scaler.log | head -1)
     n=$(sed -nE "s/^pinedra picture .* ([0-9]+) triangles.*/\1/p" /tmp/scaler.log | head -1)
     [ "$n" = 1 ] && got=scaler || got=drawn
     [ -n "$n" ] && [ "$got" = "$want" ] || { echo "$c: $got, expected $want ($n triangles)"; bad=1; }
+    echo "$c: $got"
 done
+unset PND_ES2_VERTS
 echo "== When depth and stencil are loaded and kept (PND_ES2_TRACE=1)"
 # each "case NAME |WANT" is followed by the trace line of its frame, whose depth words must be WANT exactly
 (GALLIUM_DRIVER=pinedra PND_ES2_GPU=model PND_ES2_TRACE=1 $H/depth) 2>&1 | grep -E "^case |^pinedra pass" > /tmp/depth.log

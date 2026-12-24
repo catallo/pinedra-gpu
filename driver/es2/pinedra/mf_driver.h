@@ -61,6 +61,7 @@ enum {
    MF_LEVELS = 13,
    MF_MAX_SIDE = 2048,
    MF_MAX_TILES = 2048,
+   MF_LARGE = 1024 * 768, /* a picture whose pixels take the GPU the whole frame */
    MF_MAX_STATES = 2048,
    MF_ARENAS = 3
 }; /* the last two: of one target (SPEC 7). mf_flush() draws larger ones in
@@ -103,6 +104,8 @@ struct mf_screen {
    bool debug, stats, sync, overflow, dot, early, narrow, grey, pack, link, astc, minmax;
    int verts; /* PND_ES2_VERTS: vertex programs on the GPU (level 11). 2: for tests,
                  of every draw, and from the first picture on */
+   bool verts_ask, large; /* it is not set, so pictures of MF_LARGE pixels and
+                             more leave it out; the last one shown was so */
    int parts, trace, less, direct, plain, dump, scaler, dedup, help;
    int ahead;      /* PND_ES2_AHEAD: pictures the program may be ahead of the GPU by
                       without vertical sync, 1 or 2: screen() */

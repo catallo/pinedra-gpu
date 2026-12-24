@@ -48,7 +48,7 @@ In CI on `main` and on pull requests that change the driver, `dev.c`, the ES2 pr
 1. **The shader compiler**: random fragment programs, compiled by `mf_compile.c`, run on the ES2 profile's Python
    model (`pinedra.es2.core`) and agree with the TGSI that Mesa gave, run on a floating-point interpreter. Once
    without the dot product, once with it (a core of level 3), and once with varyings that are 1 all over the draw.
-2. **The scaler's pictures**: `scaler.c` ends frames in 21 ways; those that `PND_ES2_SCALER=1` may leave to the core's
+2. **The scaler's pictures**: `scaler.c` ends frames in 23 ways; those that `PND_ES2_SCALER=1` may leave to the core's
    scaler are left out, and all others are drawn. The driver decides that in its direct path, which needs NEON, so this runs
    only on an ARM PC (CI's x86 runners skip it).
 3. **The scenes**: `scenes.c` draws 62 small scenes, one or more for each part of the driver, with the driver on the
@@ -77,7 +77,7 @@ results.
 | `PND_ES2_SIGS=0` | No signatures in the clear maps: the core writes a tile out that memory holds already, but for the clear map's colour (cores of level 6) |
 | `PND_ES2_CMAP=0` | No clear maps (SPEC_ES2 §7): the core writes every tile out, also one that holds the clear's colour in memory already (cores of level 5) |
 | `PND_ES2_PARTS=n` | Give the core a frame in parts of at least n triangles, so that it starts drawing sooner (200 from level 3 on; 0: whole frames) |
-| `PND_ES2_VERTS=0` | The ARM shades all vertices. Without it a core of level 11 shades those of draws whose buffers have not changed for two pictures (`mf_verts.c`); 2: from the first picture on, small draws too, for tests.
+| `PND_ES2_VERTS=0` | The ARM shades all vertices. Without it a core of level 11 shades those of draws whose buffers have not changed for two pictures (`mf_verts.c`), in pictures of less than 1,024 x 768 pixels. 1: in pictures of any size; 2: from the first picture on, small draws too, for tests.
 | `PND_ES2_HELP=0` | A large draw's vertices on the program's CPU alone; without it a second thread takes pieces of them when its CPU is free (`mf_help.c`) |
 | `PND_ES2_LINK=0` | Send a varying's components also where they are equal or constant |
 | `PND_ES2_PACK=0`, `PND_ES2_NARROW=0` | Each varying in a register of its own, also on a core of level 9; no instructions of one clock (level 8, for a grey colour level 10) |

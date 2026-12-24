@@ -1979,7 +1979,7 @@ on_gpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
    struct mf_context *c = mf_context(p);
    const struct mf_screen *s = c->screen;
    struct mf_variant *v = c->var;
-   if (!s->verts || c->split || s->trace || s->less || s->scaler || !fits(c) ||
+   if (!s->verts || s->large || c->split || s->trace || s->less || !fits(c) ||
        mf_direct_plain(c, info) || !mf_triangles(info->mode, d->count) ||
        !mf_vs_ready(c->vs, c->cb[0].size))
       return false;

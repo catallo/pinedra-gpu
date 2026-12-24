@@ -44,11 +44,30 @@ static void quad(float x0, float y0, float x1, float y1, float s0, float t0, flo
 enum {
     PLAIN, WHITE, BLENDED, SAME_SIZE, DEPTH, /* these are left to the scaler */
     TINTED, SWAPPED, UPRIGHT, MOVED, PART, TWICE, LINEAR, UNEVEN, GREY_BLEND, ADDED_HUD, NO_CLEAR, MASKED, SCISSORED,
-    CLEARED_AFTER, DEPTH_NEAR, SMALL_VIEWPORT, CASES
+    CLEARED_AFTER, DEPTH_NEAR, SMALL_VIEWPORT, MESH_BEFORE, MESH_AFTER, CASES
 };
 static const char *NAME[] = {"plain", "white", "blended", "same_size", "depth", "tinted", "swapped", "upright", "moved",
                              "part", "twice", "linear", "uneven", "grey_blend", "added_hud", "no_clear", "masked",
-                             "scissored", "cleared_after", "depth_near", "small_viewport"};
+                             "scissored", "cleared_after", "depth_near", "small_viewport", "mesh_before", "mesh_after"};
+/* 32 triangles from a buffer object, over a part of the window: with PND_ES2_VERTS=2 the GPU shades their vertices */
+static void mesh(void)
+{
+    float p[96][2];
+    for (int i = 0; i < 96; i++) {
+        const int q = i / 6, k = i % 6, x = k == 1 || k == 2 || k == 4, y = k == 2 || k == 4 || k == 5;
+        p[i][0] = -.8f + .1f * (q + x), p[i][1] = -.5f + .7f * y;
+    }
+    GLuint b;
+    glGenBuffers(1, &b);
+    glBindBuffer(GL_ARRAY_BUFFER, b);
+    glBufferData(GL_ARRAY_BUFFER, sizeof p, p, GL_STATIC_DRAW);
+    glVertexAttribPointer(0, 2, GL_FLOAT, 0, 0, 0);
+    glVertexAttribPointer(1, 2, GL_FLOAT, 0, 0, 0);
+    glEnableVertexAttribArray(0);
+    glEnableVertexAttribArray(1);
+    glDrawArrays(GL_TRIANGLES, 0, 96);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
 static void gone(int s) /* at the swap on a PC, see above */
 {
     _exit(0);
@@ -104,6 +123,10 @@ int main(int argc, char **argv)
             glClearDepthf(i == DEPTH_NEAR ? .25 : 1);
             if (i != NO_CLEAR)
                 glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+            if (i == MESH_BEFORE) {
+                glUseProgram(flat);
+                mesh();
+            }
             glUseProgram(i == TINTED || i == WHITE ? tint : i == SWAPPED ? swap : copy);
             glVertexAttrib4f(2, 1, i == TINTED ? .5 : 1, 1, 1);
             if (i == DEPTH || i == DEPTH_NEAR) {
@@ -135,6 +158,10 @@ int main(int argc, char **argv)
             if (i == ADDED_HUD) {
                 glUseProgram(flat);
                 quad(-.9, .5, -.5, .9, 0, 0, 1, 1);
+            }
+            if (i == MESH_AFTER) {
+                glUseProgram(flat);
+                mesh();
             }
             glDisable(GL_SCISSOR_TEST);
             if (i == CLEARED_AFTER) {

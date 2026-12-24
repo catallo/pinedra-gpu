@@ -675,8 +675,10 @@ finish_picture(struct mf_screen *s, struct mf_context *c,
    }
    if (s->grab > 0 && shown && t->cpp == 4 && ++s->grabs % s->grab == 0)
       grab(s, t);
-   if (shown) /* mf_verts.c goes by it, with and without PND_ES2_STATS */
+   if (shown) { /* mf_verts.c goes by them, with and without PND_ES2_STATS */
       s->shown++;
+      s->large = s->verts_ask && r->width0 * r->height0 >= MF_LARGE;
+   }
    if (s->stats && shown) { /* one line a picture: what it cost */
       static struct pnd_es2_stats o, none;
       const struct pnd_es2_stats *g = s->hw ? &none : pnd_es2_get_stats(s->gpu);
@@ -952,6 +954,7 @@ mf_create_screen(struct sw_winsys *w)
    s->verts = !s->hw || i.level >= 11
                  ? debug_get_num_option("PND_ES2_VERTS", 1)
                  : 0; /* vertex programs on the GPU */
+   s->verts_ask = s->verts && !debug_get_option("PND_ES2_VERTS", NULL);
    s->parts = debug_get_num_option(
       "PND_ES2_PARTS",
       !s->hw || i.level >= 3

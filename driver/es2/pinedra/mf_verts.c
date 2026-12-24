@@ -297,7 +297,7 @@ mf_equal_note(struct mf_context *c, const struct mf_still *s,
 {
    struct mf_equal *q = &c->equal;
    const struct pipe_depth_stencil_alpha_state *z = c->zsa;
-   if (!c->screen->verts || c->exact || !z || !z->depth_enabled ||
+   if (!c->screen->verts || c->screen->large || c->exact || !z || !z->depth_enabled ||
        !c->fb.zsbuf)
       return;
    const bool equal = z->depth_func == PIPE_FUNC_EQUAL;
