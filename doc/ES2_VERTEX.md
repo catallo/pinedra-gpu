@@ -27,7 +27,8 @@ smaller pieces of a draw on the ARM (5 to 9 ms slower).
 Nothing. The driver takes this path for a draw if all of these hold, and the old one otherwise:
 
 - a core of level 11 or later;
-- vertex and index buffers with the same generation (`mf_resource.gen`) for two pictures;
+- vertex and index buffers with the same generation for two pictures (`mf_store.gen`; in larger buffers that of the 4 KB pages the draw
+  reads, so a change elsewhere in the buffer does not count);
 - a vertex program that fits §3, whose clip position is a matrix times at most 8 components of attributes plus a constant. The
   compiler finds this out from the program (`affine()` in `mf_compile.c`);
 - a box around the positions that is inside all clip planes, or the guard band at the sides. From the clip positions of the box's
@@ -272,6 +273,10 @@ Measured after these fixes, the build of seed 4, 125 MHz. "Release" is the core 
 
 glmark2 ran its 32 default scenes for 3 s each, one run a size; the path does not move its score. At 1,024 x 768 Neverball with
 `PND_ES2_VERTS=1` took 20.5 ms where the default took 19.4 (the other DE10-Nano).
+
+A program may also end with a selection on its own w, `w != 0 ? position : vec4(0, 0, 0, -1)`, as OpenCE's do (`mf_prog.guard`). Inside all
+planes w is more than 0, so the selection takes the position there and the boxes hold. Of the 29 vertex programs of two of OpenCE's scenes
+this lets the 16 without indexed constants through; the other 13 are the skinned models'.
 
 ## 10. Triangles that are not seen
 

@@ -367,11 +367,6 @@ mf_replace_storage(struct pipe_context *c, struct pipe_resource *to,
    pipe_reference(NULL, &b->store->ref);
    a->store = b->store;
    a->data = b->data;
-   a->persistent |= b->persistent;
-   __atomic_store_n(
-      &a->gen,
-      __atomic_add_fetch(&mf_screen(c->screen)->gens, 1, __ATOMIC_RELAXED),
-      __ATOMIC_RELAXED);
    drop(old);
    util_idalloc_mt_free(&mf_screen(c->screen)->buffer_ids, id);
 }
@@ -432,16 +427,25 @@ create_front(struct pipe_screen *ps, const struct pipe_resource *t,
    r->base.screen = ps;
    threaded_resource_init(&r->base);
    if (t->target == PIPE_BUFFER) {
+      const unsigned pages = DIV_ROUND_UP(t->width0, MF_PAGE);
+      const size_t at = align64((uint64_t)t->width0 + 16 + 64, 4),
+                   size = at + 4 * (size_t)pages;
       uint8_t *m =
          t->usage == PIPE_USAGE_STREAM || t->usage == PIPE_USAGE_STAGING
-            ? align_malloc(t->width0 + 16 + 64, 64)
-            : align_calloc(t->width0 + 16 + 64, 64);
+            ? align_malloc(size, 64)
+            : align_calloc(size, 64);
       if (!m)
          goto bad;
       r->store = (struct mf_store *)m;
+      memset(r->store, 0, sizeof *r->store);
+      if (pages > 1) {
+         r->store->pages = pages;
+         r->store->page = memset(m + at, 0, 4 * (size_t)pages);
+      }
       pipe_reference_init(&r->store->ref, 1);
       r->data = m + 64;
-      r->gen = __atomic_add_fetch(&s->gens, 1, __ATOMIC_RELAXED);
+      r->store->gen = r->store->base =
+         __atomic_add_fetch(&s->gens, 1, __ATOMIC_RELAXED);
       if (s->threaded)
          r->tc.buffer_id_unique = util_idalloc_mt_alloc(&s->buffer_ids);
       return &r->base;
@@ -627,12 +631,15 @@ map(struct pipe_context *pipe, struct pipe_resource *p, unsigned level,
    t->base.box = *box;
    *out = &t->base;
    if (r->data && usage & PIPE_MAP_WRITE) {
+      struct mf_store *const m = r->store;
+      const uint32_t gen =
+         __atomic_add_fetch(&mf_screen(pipe->screen)->gens, 1, __ATOMIC_RELAXED);
       if (usage & PIPE_MAP_PERSISTENT)
-         r->persistent = true;
-      __atomic_store_n(
-         &r->gen,
-         __atomic_add_fetch(&mf_screen(pipe->screen)->gens, 1, __ATOMIC_RELAXED),
-         __ATOMIC_RELAXED);
+         __atomic_store_n(&m->persistent, true, __ATOMIC_RELAXED);
+      for (unsigned k = box->x / MF_PAGE;
+           box->width && k < m->pages && k <= (box->x + box->width - 1u) / MF_PAGE; k++)
+         __atomic_store_n(&m->page[k], gen, __ATOMIC_RELAXED);
+      __atomic_store_n(&m->gen, gen, __ATOMIC_RELAXED);
    }
    if (r->data)
       return r->data + box->x; /* the draw module has read buffers by the end of

@@ -1990,7 +1990,8 @@ on_gpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
    }
    struct mf_vprog *g = mf_vprog(c, &v->p);
    if (!g || !g->ok) {
-      if (g && !strcmp(g->p.error, "indirect register"))
+      if (g && (!strcmp(g->p.error, "indirect register") ||
+                !strcmp(g->p.error, "destination ADDR")))
          c->gv.indexed += corners;
       else
          c->gv.program += corners;

@@ -117,7 +117,7 @@ int main(void)
             printf(" N");
         struct mf_link l;
         if (vertex)
-            printf(" A%d %llx", p.affine, (unsigned long long)p.on);
+            printf(" G%d A%d %llx", p.guard, p.affine, (unsigned long long)p.on);
         else if (mf_links(tok, &l, 1))
             printf(" L%x", l.link);
         printf("\n");

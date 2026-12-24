@@ -126,8 +126,51 @@ def check(sh, ins, slots, inputs, vkey, affine, on, R):
     return cmpd, bad
 
 
+W, FAR = "TEMP[0].wwww", "IMM[0].xxxy"
+ENDS = [  # how a program ends, and what the compiler says: a matrix where w is not 0 (guard), a matrix (affine)
+    ("the select on w", [f"SNE TEMP[1].x, {W}, IMM[0].xxxx", f"CMP OUT[0], -TEMP[1].xxxx, TEMP[0], {FAR}"], 1, 1),
+    ("the other way round", [f"SEQ TEMP[1].x, {W}, IMM[0].xxxx", f"CMP OUT[0], -TEMP[1].xxxx, {FAR}, TEMP[0]"], 1, 1),
+    ("a branch", [f"SNE TEMP[1].x, {W}, IMM[0].xxxx", "IF TEMP[1].xxxx :0", "MOV TEMP[2], TEMP[0]", "ELSE :0", f"MOV TEMP[2], {FAR}", "ENDIF", "MOV OUT[0], TEMP[2]"], None, None),
+    ("no select", ["MOV OUT[0], TEMP[0]"], 0, 1),
+    ("a test of x", ["SNE TEMP[1].x, TEMP[0].xxxx, IMM[0].xxxx", f"CMP OUT[0], -TEMP[1].xxxx, TEMP[0], {FAR}"], 0, 0),
+    ("a test of an input", ["SNE TEMP[1].x, IN[1].wwww, IMM[0].xxxx", f"CMP OUT[0], -TEMP[1].xxxx, TEMP[0], {FAR}"], 0, 0),
+    ("w against 1", [f"SNE TEMP[1].x, {W}, IMM[0].zzzz", f"CMP OUT[0], -TEMP[1].xxxx, TEMP[0], {FAR}"], 0, 0),
+    ("w more than 0", [f"SLT TEMP[1].x, IMM[0].xxxx, {W}", f"CMP OUT[0], -TEMP[1].xxxx, TEMP[0], {FAR}"], 0, 0),
+    ("the arms exchanged", [f"SNE TEMP[1].x, {W}, IMM[0].xxxx", f"CMP OUT[0], -TEMP[1].xxxx, {FAR}, TEMP[0]"], 0, 0),
+    ("a point in front", [f"SNE TEMP[1].x, {W}, IMM[0].xxxx", "CMP OUT[0], -TEMP[1].xxxx, TEMP[0], IMM[0].xxxz"], 0, 0),
+    ("a point aside", [f"SNE TEMP[1].x, {W}, IMM[0].xxxx", "CMP OUT[0], -TEMP[1].xxxx, TEMP[0], IMM[0].zxxy"], 0, 0),
+    ("a uniform", [f"SNE TEMP[1].x, {W}, IMM[0].xxxx", "CMP OUT[0], -TEMP[1].xxxx, TEMP[0], CONST[0][5]"], 0, 0),
+    ("another w", [f"SNE TEMP[1].x, {W}, IMM[0].xxxx", f"CMP TEMP[2], -TEMP[1].xxxx, TEMP[0], {FAR}", "MOV OUT[0].xyz, TEMP[2]", "MOV OUT[0].w, IN[1].xxxx"], 0, 0),
+    ("w changed after the test", [f"SNE TEMP[1].x, {W}, IMM[0].xxxx", "ADD TEMP[0].w, TEMP[0], IMM[0].zzzz", f"CMP OUT[0], -TEMP[1].xxxx, TEMP[0], {FAR}"], 0, 0),
+    ("a square of an input", [f"SNE TEMP[1].x, {W}, IMM[0].xxxx", "MUL TEMP[0].x, IN[0].xxxx, IN[0].yyyy", f"CMP OUT[0], -TEMP[1].xxxx, TEMP[0], {FAR}"], 1, 0),
+]
+
+
+def ends(run):
+    """What the compiler says of the ends above. A branch may be taken or not, but only with the guard"""
+    head = "VERT\nDCL IN[0]\nDCL IN[1]\nDCL OUT[0], POSITION\nDCL OUT[1], GENERIC[0]\nDCL CONST[0][0..5]\nDCL TEMP[0..2]\n"
+    head += "IMM[0] FLT32 { 0.0000, -1.0000, 1.0000, 0.5000}\n"
+    body = ["MUL TEMP[0], CONST[0][0], IN[0].xxxx"] + [f"MAD TEMP[0], CONST[0][{k}], IN[0].{'xyz'[k] * 4}, TEMP[0]" for k in (1, 2)]
+    body += ["ADD TEMP[0], TEMP[0], CONST[0][3]"]
+    text = "DOT 1\nNARROW 2\nVKEY 0 1 4 4 5 6 7\n"
+    for _, e, *_ in ENDS:
+        text += head + "".join(f"  {n}: {x}\n" for n, x in enumerate(body + e + ["MOV OUT[1], IN[1]", "END"]))
+    o = subprocess.run(shlex.split(run), input=text, capture_output=True, text=True)
+    L, bad = o.stdout.splitlines(), 0
+    assert len(L) == len(ENDS), (len(L), o.returncode, o.stderr[-500:], o.stdout[-500:])
+    for (name, _, guard, affine), l in zip(ENDS, L):
+        f = l.split()
+        g, a = (int(f[-3][1:]), int(f[-2][1:])) if f[0] == "ok" else (None, None)
+        if (g, a) != (guard, affine) and not (guard is None and f[0] == "ok" and g >= a):
+            bad += 1
+            print(f"wrong: {name}: guard {g}, affine {a}, not {guard}, {affine}: {l[:80]}")
+    print(len(ENDS), "ends of programs,", bad, "wrong")
+    return bad
+
+
 def main():
     R = K.R = random.Random(5)
+    wrong = ends(sys.argv[1])
     n = int(sys.argv[2]) if len(sys.argv) > 2 else 300
     T, keys, tot = [shader(R) for _ in range(n)], [key(R) for _ in range(n)], collections.Counter()
     say = lambda v: f"VKEY 0 {len(v)} " + " ".join(f"{len(x)} {' '.join(map(str, x))}" for x in v)
@@ -157,7 +200,7 @@ def main():
         if bad:
             print(f"wrong: {bad} of {a}\n{t}\n{say(k)}\n{l}") if tot["wrong"] < 3 else None
     print(dict(tot))
-    sys.exit(tot["wrong"] > 0 or tot["compiled"] < n / 2)
+    sys.exit(wrong > 0 or tot["wrong"] > 0 or tot["compiled"] < n / 2)
 
 
 main()

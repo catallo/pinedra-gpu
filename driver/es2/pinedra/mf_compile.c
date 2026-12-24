@@ -2889,29 +2889,84 @@ mf_coords(const struct tgsi_token *tokens, struct mf_coord coord[8])
 
 /* ---- vertex programs ----
    What the clip position depends on, and whether it is a matrix times that plus
-   a constant: then the corners of a box around vertices bound their positions */
+   a constant: then the corners of a box around vertices bound their positions.
+   Also followed is one selection: "w is not 0 ? the position : a constant". id
+   names a value, 0 a constant's; test: 1, it is 1 where the value `of` is not 0
+   and else 0; 2, the other way round. guard: the value is `arm`, or bent if
+   armbent, where the value `guard` is not 0, and the constant `other` where it is */
 struct dep {
    uint64_t on;
-   bool bent;
+   bool bent, armbent;
+   uint8_t test;
+   int id, of, guard, arm;
+   float other;
 };
 static struct dep
 join(struct dep a, struct dep b, bool product)
 {
-   return (struct dep){a.on | b.on,
-                       a.bent || b.bent || (product && a.on && b.on)};
+   return (struct dep){.on = a.on | b.on,
+                       .bent = a.bent || b.bent || (product && a.on && b.on)};
+}
+/* a source's component as it is, its sign and absolute value left out */
+static struct dep
+value_of(const struct dep (*d)[4], const Src *a, int x)
+{
+   return a->on && !a->k ? d[a->reg][a->sw[x]] : (struct dep){0};
+}
+static bool
+number(const Src *a, int x, float *f)
+{
+   if (!a->on || !a->k || !is_imm(a->c[x]))
+      return false;
+   *f = a->abs ? fabsf(val(a->c[x])) : val(a->c[x]);
+   if (a->neg)
+      *f = -*f;
+   return true;
+}
+/* what is known of the value that i gives component x, beside its inputs */
+static void
+follow(const struct dep (*d)[4], const Ins *i, int x, struct dep *o)
+{
+   const Src *const s = i->s;
+   float f;
+   if (i->kind != ALU || i->sat)
+      return;
+   if (i->op == MAX_ && i->dup && !s[0].k && !s[0].neg && !s[0].abs) {
+      const int id = o->id;
+      *o = value_of(d, &s[0], x); /* a copy */
+      if (!o->id)
+         o->id = id;
+   } else if ((i->op == SLT || i->op == SGE) && !s[0].k && s[0].neg && s[0].abs &&
+              number(&s[1], x, &f) && f == 0) {
+      o->of = value_of(d, &s[0], x).id;
+      o->test = !o->of ? 0 : i->op == SLT ? 1 : 2;
+   } else if (i->op == SEL && !s[0].k && s[0].neg && !s[0].abs) {
+      const struct dep t = value_of(d, &s[0], x);
+      const Src *const arm = &s[t.test == 1 ? 1 : 2], *const rest = &s[t.test == 1 ? 2 : 1];
+      if (t.test && !arm->k && !arm->neg && !arm->abs && number(rest, x, &f)) {
+         const struct dep a = value_of(d, arm, x);
+         o->guard = t.of;
+         o->arm = a.id;
+         o->armbent = a.bent;
+         o->other = f;
+      }
+   }
 }
 static void
 affine(struct cc *c, int pos)
 {
    struct mf_prog *p = c->p;
    struct dep(*d)[4] = calloc(c->regs, sizeof *d);
+   int ids = 0;
    if (!d) {
       BAD(c, "memory");
       return;
    }
    for (unsigned r = 0; r < p->varyings; r++)
-      for (int x = 0; x < 4; x++)
+      for (int x = 0; x < 4; x++) {
          d[r][x].on = 1ull << (4 * p->var[r].index + x);
+         d[r][x].id = ++ids;
+      }
    p->affine = true;
    bool branches = false;
    for (int n = 0; n < c->n; n++) {
@@ -2946,14 +3001,21 @@ affine(struct cc *c, int pos)
                                      (i->op == MUL || i->op == MAD ||
                                       (i->op == MAX_ && i->dup)));
          o[x].bent |= o[x].on && (!sum || i->sat);
+         o[x].id = ++ids;
+         follow(d, i, x, &o[x]);
       }
       for (int x = 0; x < 4; x++)
          if (i->mask >> x & 1) /* or, in a branch, what it was */
             d[i->dst][x] = o[x];
    }
+   const struct dep *const o = d[pos];
+   p->guard = !branches && o[3].guard && o[3].arm == o[3].guard && o[3].other < 0 &&
+              o[0].other == 0 && o[1].other == 0;
+   for (int x = 0; x < 4; x++)
+      p->guard &= o[x].guard == o[3].guard;
    for (int x = 0; x < 4; x++) {
-      p->on |= d[pos][x].on;
-      p->affine &= !d[pos][x].bent;
+      p->on |= o[x].on;
+      p->affine &= !(p->guard ? o[x].armbent : o[x].bent);
    }
    const struct mf_vkey *v = c->vkey;
    for (unsigned k = 0; k < v->varyings; k++)

@@ -494,6 +494,42 @@ build(struct mf_context *c, struct mf_still *s, const struct mf_vprog *v,
    return ok;
 }
 
+/* The newest change of these bytes of a buffer, by pages */
+static uint32_t
+changed(const struct mf_store *m, const uint8_t *p, size_t bytes)
+{
+   if (!m->pages)
+      return p_atomic_read(&m->gen);
+   uint32_t gen = m->base;
+   const size_t at = p - (const uint8_t *)m - 64;
+   for (size_t k = at / MF_PAGE; k < m->pages && k <= (at + bytes - 1) / MF_PAGE; k++) {
+      const uint32_t g = p_atomic_read(&m->page[k]);
+      if (g && (int32_t)(g - gen) > 0)
+         gen = g;
+   }
+   return gen;
+}
+/* and of all vertices of a draw */
+static uint32_t
+newest(const struct mf_still *s, const struct mf_store *const store[16])
+{
+   uint32_t gen = 0;
+   bool any = false;
+   for (unsigned i = 0; i < 16; i++) {
+      const uint8_t *const p = s->key.at[i].p;
+      const size_t stride = s->key.at[i].stride;
+      if (!p)
+         continue;
+      const uint32_t g = changed(store[i], p + s->from * stride,
+                                 (s->to - s->from) * stride +
+                                    util_format_get_blocksize(s->key.at[i].f));
+      if (!any || (int32_t)(g - gen) > 0)
+         gen = g;
+      any = true;
+   }
+   return gen;
+}
+
 /* The draw's copy in the GPU's memory. NULL: it has none, as its buffers are the
    program's own memory, changed since the last picture or are here for the first
    time, or a GL_EQUAL draw reads its vertices (*left: the draw is the CPU's for
@@ -505,6 +541,8 @@ mf_still(struct mf_context *c, const struct mf_vprog *v,
 {
    struct mf_still_key key;
    struct source f = {.size = info->index_size, .limit = ~0u};
+   const struct mf_store *store[16];
+   uint32_t now[2] = {0};
    const bool test = c->screen->verts > 1;
    if (d->count < (test ? 3 : LEAST))
       return NULL;
@@ -529,10 +567,11 @@ mf_still(struct mf_context *c, const struct mf_vprog *v,
          const unsigned from = b->buffer_offset + e->src_offset,
                         bytes = util_format_get_blocksize(e->src_format),
                         size = m->base.width0;
-         if (m->persistent || !m->data || from > size || bytes > size - from)
+         if (!m->data || m->store->persistent || from > size || bytes > size - from)
             return NULL;
          if (b->stride)
             f.limit = MIN2(f.limit, (size - from - bytes) / b->stride + 1);
+         store[i] = m->store;
          f.at[i] = (struct mf_attr){m->data + from, b->stride, e->src_format,
                                     util_format_fetch_rgba_func(e->src_format)};
          if (!f.at[i].fetch)
@@ -540,18 +579,17 @@ mf_still(struct mf_context *c, const struct mf_vprog *v,
          key.at[i].p = f.at[i].p;
          key.at[i].stride = b->stride;
          key.at[i].f = e->src_format;
-         key.at[i].gen = p_atomic_read(&m->gen);
       }
    }
    if (info->index_size) {
       const struct mf_resource *m =
          info->has_user_indices ? NULL : mf_resource(info->index.resource);
-      if (!m || m->persistent || !m->data ||
+      if (!m || !m->data || m->store->persistent ||
           (uint64_t)(d->start + (uint64_t)d->count) * info->index_size >
              m->base.width0)
          return NULL;
       f.elts = key.elts = m->data + d->start * info->index_size;
-      key.gen = p_atomic_read(&m->gen);
+      now[0] = changed(m->store, f.elts, (size_t)d->count * info->index_size);
       key.bias = d->index_bias;
    } else
       key.start = d->start;
@@ -567,13 +605,30 @@ mf_still(struct mf_context *c, const struct mf_vprog *v,
    struct mf_still *s = *chain;
    while (s && memcmp(&s->key, &key, sizeof key))
       s = s->next;
-   if (!s) {
-      if (!(s = CALLOC_STRUCT(mf_still)))
+   if (s && s->ranged)
+      now[1] = newest(s, store);
+   if (!s || now[0] != s->gen[0] || (s->ranged && now[1] != s->gen[1])) {
+      struct mf_still *const n = CALLOC_STRUCT(mf_still);
+      if (!n)
          return NULL;
+      if (s && now[0] == s->gen[0] && !s->no) { /* the same indices */
+         n->ranged = true;
+         n->from = s->from;
+         n->to = s->to;
+         n->marks = c->equal.version - 1;
+      }
+      if (s) { /* the frame that is open may read it: for sweep() */
+         s->key.count = 0;
+         s->picture = 0;
+      }
+      s = n;
       s->key = key;
+      s->gen[0] = now[0];
+      s->gen[1] = now[1];
       s->next = *chain;
       *chain = s;
       s->since = c->screen->shown;
+      s->born = p_atomic_read(&c->screen->gens);
    }
    s->picture = c->screen->shown;
    if (s->no || (!test && s->picture < s->since + 2))
@@ -584,6 +639,11 @@ mf_still(struct mf_context *c, const struct mf_vprog *v,
       s->marks = c->equal.version - 1;
       if (s->no)
          return NULL;
+      s->gen[1] = newest(s, store);
+      if (!test && (int32_t)(s->gen[1] - s->born) > 0) { /* changed since */
+         s->since = s->picture;
+         return NULL;
+      }
    }
    if (s->marks != c->equal.version) {
       s->marks = c->equal.version;
@@ -693,6 +753,16 @@ mf_still_ways(struct mf_context *c, const struct mf_still *s,
       for (unsigned l = 0; l < 4 && p + l <= v->deps; l++)
          for (int x = 0; x < 4; x++)
             clip[p + l][x] = out[16 * v->key.pos + 4 * x + l];
+   }
+   /* Where w is 0 the program gives a point behind the eye instead (mf_prog.guard).
+      That is out of what any of the planes keeps, and inside them all w is more
+      than 0, so the boxes hold. But the slopes do not if a point here has it */
+   bool lost = v->p.guard && r->clip_plane_enable;
+   for (unsigned i = 0; v->p.guard && i <= v->deps; i++)
+      lost |= clip[i][0] == 0 && clip[i][1] == 0 && clip[i][3] < 0;
+   if (lost) {
+      memset(way, MF_ACROSS, s->boxes);
+      return 1 << MF_ACROSS;
    }
 #define PLANE(X, Y, Z, W)                                                      \
    do {                                                                        \

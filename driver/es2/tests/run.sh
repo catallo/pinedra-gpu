@@ -60,22 +60,36 @@ O=/w/es2/scenes/pieces; rm -rf $O; mkdir -p $O
 GALLIUM_DRIVER=pinedra PND_ES2_GPU=model PND_ES2_HELP=2 $H/scenes $O > $O.log 2>&1 || { tail $O.log; bad=1; }
 python3 -B $T/check_scenes.py $O || bad=1
 echo "== Vertices shaded by the GPU (PND_ES2_VERTS=2): the pictures of the CPU, but for 0.1 % of the pixels"
-O=/w/es2/scenes/verts; rm -rf $O; mkdir -p $O/cpu $O/gpu $O/cam_cpu $O/cam_gpu
+O=/w/es2/scenes/verts; rm -rf $O; mkdir -p $O/cpu $O/gpu $O/cam_cpu $O/cam_gpu $O/end_cpu $O/end_gpu
 export GALLIUM_DRIVER=pinedra PND_ES2_GPU=model BUFFERS=1
 PND_ES2_VERTS=0 $H/scenes $O/cpu > $O/cpu.log 2>&1 && PND_ES2_VERTS=2 $H/scenes $O/gpu > $O/gpu.log 2>&1 || bad=1
 PND_ES2_VERTS=0 $H/verts $O/cam_cpu > $O/cam_cpu.log 2>&1 && PND_ES2_VERTS=2 $H/verts $O/cam_gpu > $O/cam_gpu.log 2>&1 || bad=1
+# the same camera, the vertex programs with a selection on w at their end
+PND_ES2_VERTS=0 $H/verts $O/end_cpu w > $O/end_cpu.log 2>&1 && PND_ES2_VERTS=2 $H/verts $O/end_gpu w > $O/end_gpu.log 2>&1 || bad=1
 unset GALLIUM_DRIVER PND_ES2_GPU BUFFERS
 python3 -B $T/check_scenes.py $O/cpu || bad=1
 # only draws that the direct path could take go there (mf_direct.c), which needs NEON: on a PC without it (x86) the CPU
 # shades all vertices, and only the pictures are checked
 case $(uname -m) in aarch64 | arm*) need=1 ;;
 *) need=0; echo "no draws to count: no direct path in a build for $(uname -m) (NEON only)" ;; esac
-for k in "" cam_; do
+for k in "" cam_ end_; do
     python3 -B $T/compare.py $O/${k}cpu $O/${k}gpu > $O/$k.txt || bad=1
     awk "/over 16/ && \$8 > 0.1 { print \"too many pixels differ: \" \$0; b = 1 } END { exit b }" $O/$k.txt || bad=1
     # some of the triangles, or nothing was tested; the camera also has some outside and some that are clipped
     grep "draws shaded by the GPU" $O/${k}gpu.log | awk -v k="$k" -v need=$need "{ d += \$2; o += \$12; a += \$15 } END { print d, \"draws,\", o, \"triangles outside,\", a, \"left to the CPU\"; exit need && !(d > 0 && (k == \"\" || (o > 0 && a > 0))) }" || bad=1
 done
+echo "== Buffers that change in part, vertices shaded by the GPU: every picture as with those of the CPU"
+for t in 0 1; do for c in still sub other edge index map whole; do
+    O=/w/es2/scenes/pages/$t$c; rm -rf $O; mkdir -p $O/cpu $O/gpu
+    export GALLIUM_DRIVER=pinedra PND_ES2_GPU=model PND_ES2_THREAD=$t PND_ES2_STATS=1
+    PND_ES2_VERTS=0 $H/pages $c $O/cpu > $O/cpu.log 2>&1 && PND_ES2_VERTS=2 $H/pages $c $O/gpu > $O/gpu.log 2>&1 || { echo "$c: failed"; bad=1; }
+    unset GALLIUM_DRIVER PND_ES2_GPU PND_ES2_THREAD PND_ES2_STATS
+    for f in $O/cpu/*.rgba; do cmp -s $f $O/gpu/${f##*/} || { echo "$c, thread $t: ${f##*/} differs"; bad=1; }; done
+    # a change to bytes that no draw reads makes no new copy: one for each mesh
+    n=$(sed -nE "s/.* ([0-9]+) copies made.*/\1/p" $O/gpu.log | tail -1)
+    case $(uname -m) in aarch64 | arm*) case $c in still | other) [ "${n:-0}" = 2 ] || { echo "$c, thread $t: $n copies, expected 2"; bad=1; } ;; esac ;; esac
+    echo "$c, thread $t: ${n:-0} copies"
+done; done
 echo "== Passes that must agree in depth (GL_EQUAL) with vertices shaded by the GPU"
 # CASE, the picture that may differ, the least and the most draws by the GPU. One picture may be wrong: the first with a
 # GL_EQUAL pass over something the GPU drew (PND_ES2_VERTS=2 takes a draw from its first picture on). In the others at most

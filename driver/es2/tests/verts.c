@@ -2,7 +2,9 @@
 /* Draws from buffer objects that stay the same, seen by a moving camera: verts OUT_DIR. The boxes of 256 triangles that
  * vertex programs on the GPU go by (PND_ES2_VERTS, mf_verts.c) are inside, outside and across the clip planes; a buffer
  * changes now and then; indexed and not, lists, strips and fans; blended, whose order shows. Writes OUT_DIR/NAME.rgba,
- * 320 x 240, for compare.py: the pictures with the GPU's vertices are those with the CPU's but for a few pixels. */
+ * 320 x 240, for compare.py: the pictures with the GPU's vertices are those with the CPU's but for a few pixels.
+ * verts OUT_DIR w: the vertex programs end as OpenCE's do, with another position where w is 0. In every 12th picture the
+ * camera stands so that the w of a row of vertices is exactly 0. */
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
 #include <math.h>
@@ -31,6 +33,12 @@ static GLuint shader(GLenum t, const char *s)
     if (!ok)
         exit(1);
     return h;
+}
+static GLuint vertex(const char *a, const char *b, const char *c)
+{
+    char s[1024];
+    snprintf(s, sizeof s, "%s%s%s", a, b, c);
+    return shader(GL_VERTEX_SHADER, s);
 }
 static void mul(float *o, const float *a, const float *b)
 {
@@ -95,9 +103,13 @@ int main(int argc, char **argv)
     EGLSurface s = eglCreatePbufferSurface(d, g, sa);
     EGLContext x = eglCreateContext(d, g, EGL_NO_CONTEXT, xa);
     eglMakeCurrent(d, s, s, x);
+    const int guard = argc > 2 && *argv[2] == 'w';
+    const char *end = guard ? "uniform vec4 clip_scale, clip_offset; void main() { vec4 at = m * vec4(p, 1.0); gl_Position = at.w != 0.0 ? "
+                              "vec4(at.xyz * clip_scale.xyz + at.w * clip_offset.xyz, at.w) : vec4(0.0, 0.0, 0.0, -1.0);"
+                            : "void main() { gl_Position = m * vec4(p, 1.0);";
     GLuint p = glCreateProgram();
-    glAttachShader(p, shader(GL_VERTEX_SHADER, "attribute vec3 p; attribute vec2 t; attribute vec4 c, n, q, r; uniform mat4 m; varying vec2 u; "
-                                               "varying vec4 k; void main() { gl_Position = m * vec4(p, 1.0); u = t; k = c * 0.6 + n * q * 0.2 + r * 0.2; }"));
+    glAttachShader(p, vertex("attribute vec3 p; attribute vec2 t; attribute vec4 c, n, q, r; uniform mat4 m; varying vec2 u; "
+                                               "varying vec4 k;", end, " u = t; k = c * 0.6 + n * q * 0.2 + r * 0.2; }"));
     glAttachShader(p, shader(GL_FRAGMENT_SHADER, "precision mediump float; varying vec2 u; varying vec4 k; void main() { "
                                                  "gl_FragColor = vec4(k.rgb * (0.6 + 0.4 * step(0.5, fract(u.x)) * step(0.5, fract(u.y))), k.a); }"));
     glBindAttribLocation(p, 0, "p");
@@ -112,8 +124,8 @@ int main(int argc, char **argv)
     /* a texture of 24 x 20 that repeats, its coordinates through a matrix and divided by the last: the driver leaves out the
        division and the repeating where the draw needs neither (mf_still_reach()) */
     GLuint pt = glCreateProgram(), tx;
-    glAttachShader(pt, shader(GL_VERTEX_SHADER, "attribute vec3 p; attribute vec2 t; attribute vec4 c; uniform mat4 m, w; varying vec4 u, k; "
-                                                "void main() { gl_Position = m * vec4(p, 1.0); u = w * vec4(t, 0.0, 1.0); k = c; }"));
+    glAttachShader(pt, vertex("attribute vec3 p; attribute vec2 t; attribute vec4 c; uniform mat4 m, w; varying vec4 u, k; "
+                                                "", end, " u = w * vec4(t, 0.0, 1.0); k = c; }"));
     glAttachShader(pt, shader(GL_FRAGMENT_SHADER, "precision mediump float; varying vec4 u, k; uniform sampler2D s; void main() { "
                                                   "gl_FragColor = texture2DProj(s, u) * k; }"));
     glBindAttribLocation(pt, 0, "p");
@@ -149,15 +161,20 @@ int main(int argc, char **argv)
                     glBufferData(t, size[k], from[k], GL_STATIC_DRAW);
             }
         }
-        const float a = f * 0.7f, c = cosf(a), i = sinf(a), z = 0.1f, l = 60, q = 1.5f,
+        const int zero = guard && f % 12 == 7; /* looking along an axis from a row of the floor */
+        const float a = zero ? 0 : f * 0.7f, c = cosf(a), i = sinf(a), z = 0.1f, l = 60, q = 1.5f,
                     P[16] = {q * H / W, 0, 0, 0, 0, q, 0, 0, 0, 0, (l + z) / (z - l), -1, 0, 0, 2 * l * z / (z - l), 0},
                     R[16] = {c, 0, i, 0, 0, 1, 0, 0, -i, 0, c, 0, 0, 0, 0, 1},
-                    T[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 4 * sinf(f * 1.1f), -0.4f * (f % 4), 6 * cosf(f * 0.8f), 1};
+                    T[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 4 * sinf(f * 1.1f), -0.4f * (f % 4), zero ? 5 : 6 * cosf(f * 0.8f), 1};
         float V[16], M[16];
         mul(V, R, T);
         mul(M, P, V);
         glUseProgram(f < 36 ? p : pt);
         glUniformMatrix4fv(f < 36 ? m : pm, 1, 0, M);
+        if (guard) {
+            glUniform4f(glGetUniformLocation(f < 36 ? p : pt, "clip_scale"), 0.9f, -0.95f, 1, 0);
+            glUniform4f(glGetUniformLocation(f < 36 ? p : pt, "clip_offset"), 0.05f, -0.03f, 0, 0);
+        }
         /* the coordinates' greatest, t's * g: within the texture; beyond it; q is 2; q changes; both */
         const float g = (const float[]){0.9f, 3, 1.8f, 1, 4}[f % 5] / GREATEST, h = f % 5 > 2 ? 0.8f / GREATEST : 0,
                     w[16] = {g, 0, 0, h, 0, g, 0, 0, 0, 0, 1, 0, 0.05f, 0.05f, 0, f % 5 == 2 ? 2 : 1};

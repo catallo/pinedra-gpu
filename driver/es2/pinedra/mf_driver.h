@@ -111,7 +111,7 @@ struct mf_screen {
                       without vertical sync, 1 or 2: screen() */
    int grab;       /* PND_ES2_GRAB=n: every nth picture to PND_ES2_GRAB_DIR */
    unsigned grabs; /* pictures counted for it */
-   uint32_t gens; /* the last of the buffers' generations (mf_resource.gen) */
+   uint32_t gens; /* the last of the buffers' generations (mf_store.gen) */
    bool cmaps; /* PND_ES2_CMAP: targets have clear maps (cores of level 5) */
    bool sigs;  /* PND_ES2_SIGS: the maps have the tiles' signatures (level 6) */
    struct mf_cmap cmap[MF_CMAPS];
@@ -159,10 +159,6 @@ struct mf_resource {
       cpp; /* textures in the GPU's. rows: as a render target, else in blocks.
               pitch: 0, or rows are at least so many bytes apart */
    uint64_t used, written;
-   uint32_t gen; /* a buffer: new from the screen's count at each change of its
-                    bytes (a map for writing, new storage), see mf_direct.c */
-   bool persistent; /* a buffer mapped for writing at any time: its generation
-                       says nothing */
    uint32_t busy, drawn; /* the batches that last read and drew it, and their
                             submissions once they are on their way */
    struct sw_displaytarget *dt;
@@ -189,9 +185,18 @@ mf_frame_start(const struct mf_resource *r, uint32_t a)
 {
    return a ? a - r->frame_off : 0;
 } /* the memory's start of one of a window's places (addr, other) */
+/* A buffer's bytes, 64 behind this. Two buffers can have one, for good:
+ * Mesa's threaded context maps the one that mf_replace_storage() took them from.
+ * So what says that they changed is here: gen, new from the screen's count at
+ * each change (a map for writing); base, the same when they were new; page, at
+ * the change of each MF_PAGE bytes, for buffers of more than one. persistent:
+ * mapped for writing at any time, so all that says nothing */
 struct mf_store {
    struct pipe_reference ref;
-}; /* two buffers can have one for a while: replace_storage() */
+   uint32_t gen, base, pages, *page;
+   bool persistent;
+};
+enum { MF_PAGE = 4096 };
 struct mf_variant {
    struct mf_variant *next;
    struct mf_key key;
@@ -240,11 +245,11 @@ struct mf_box {
 struct mf_still_key {
    struct {
       const uint8_t *p;
-      uint32_t gen, stride, f, zero;
+      uint32_t stride, f;
    } at[16];
    const uint8_t *elts;
    uint64_t on;
-   uint32_t gen, start, count, mode, size, bias;
+   uint32_t start, count, mode, size, bias;
    uint8_t comps[8], from[8][4];
 };
 struct mf_still {
@@ -254,6 +259,9 @@ struct mf_still {
    bool no;                      /* not to be had */
    bool ranged, kept;            /* kept: a GL_EQUAL draw reads its vertices */
    uint32_t from, to;            /* ranged: the buffers' first and last vertex */
+   uint32_t born, gen[2];        /* the screen's gens when it was first seen; the
+                                    newest change of its indices and, once ranged,
+                                    of its vertices */
    unsigned marks;               /* mf_equal.version when kept was found */
    uint32_t va, ia, vbytes, ibytes;
    unsigned n, tris, boxes;

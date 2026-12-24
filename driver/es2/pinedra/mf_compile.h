@@ -71,6 +71,8 @@ struct mf_prog {
     * affine: the clip position is a matrix times attributes, plus a constant;
     * on: the attributes' components it takes, bit 4 * index + component */
    bool affine;
+   bool guard; /* affine where w is not 0; there it is a point behind the eye, with
+                  0 for x and y (OpenCE's programs end so) */
    uint64_t from[8][4]; /* and the same of each varying's components, ~0: no matrix */
    uint64_t on;
    char error[96];

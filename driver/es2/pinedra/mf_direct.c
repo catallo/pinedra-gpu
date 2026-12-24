@@ -554,7 +554,7 @@ mf_direct_guard(const struct mf_context *c, int axis)
  * has no gl_VertexID), so the draw takes the way of indices that use few of a
  * range (listed): the shader runs once a vertex. The table of a draw is kept
  * while its vertices are the same: the same places, and no change to their
- * bytes since, by the buffer's generation (mf_resource.gen) or, for the
+ * bytes since, by the buffer's generation (mf_store.gen) or, for the
  * program's own arrays and buffers written while mapped (persistent), by a
  * copy of the different ones. Finding the same vertices costs about as much as the shader
  * that it saves (glmark2's horse, 0.5 us a vertex on the A9), so a draw whose
@@ -1065,9 +1065,9 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
          if (from > have || bytes > have - from)
             return no(c, "buffers too small");
          p = mf_resource(v->buffer.resource)->data;
-         if (i < nin && !mf_resource(v->buffer.resource)->persistent)
-            gen[i] = __atomic_load_n(&mf_resource(v->buffer.resource)->gen,
-                                     __ATOMIC_RELAXED);
+         const struct mf_store *const m = mf_resource(v->buffer.resource)->store;
+         if (i < nin && m && !m->persistent)
+            gen[i] = __atomic_load_n(&m->gen, __ATOMIC_RELAXED);
          if (v->stride)
             limit = MIN2(limit, (have - from - bytes) / v->stride + 1);
       }
