@@ -249,10 +249,29 @@ glmark2 draws without indices, and since #46 the driver shades each different ve
 What is left on the ARM takes about as long as the GPU's front end needs to fetch, set up and cull all triangles.
 The core of level 10 has 76 at 1,920 x 1,080 too; without the driver thread both have 79.
 
-*The path is on by default* (decided 2026-12-23) with a core of level 11; `PND_ES2_VERTS=0` turns it off. Until 2026-12-24 that held only
-with `PND_ES2_STATS=1`: the driver counted its pictures in the statistics' code alone, and the path waits for a buffer to stay unchanged for
-two pictures. Times in this document that were measured without the statistics are times without the path. At 1,024 x 768 Neverball is 1.1 ms
-slower with it, but there the GPU takes the whole frame with the path off too: the pixels are the limit.
+*The path is on by default* (decided 2026-12-23) with a core of level 11, in pictures of less than 1,024 x 768 pixels (since 2026-12-24).
+`PND_ES2_VERTS=0` turns it off, 1 turns it on in pictures of any size. In large pictures the pixels take the GPU the whole frame and its work
+on vertices comes on top. The size is that of the last picture shown.
+
+Until 2026-12-24 the path ran only with `PND_ES2_STATS=1`: the driver counted its pictures in the statistics' code alone, and the path waits
+for a buffer to stay unchanged for two pictures. Times above that were measured without the statistics are times without the path.
+`PND_ES2_SCALER=1`, with which Celeste is started, turned the path off as well; the two work together now.
+
+Measured after these fixes, the build of seed 4, 125 MHz. "Release" is the core of level 10 with its driver. Neverball: without statistics,
+20 s a run. Celeste: `PND_ES2_SCALER=1`, the statistics summed by a filter and not written to a disk; two DE10-Nanos, the release on one:
+
+| | Release | Path off | Default |
+|---|---|---|---|
+| Celeste, title | 26.4 ms | 26.4, 26.2 ms | 16.7, 16.7 ms (the game's 60 Hz) |
+| Celeste, chapter select | 30.1 ms | 29.8, 29.7 ms | 18.4, 19.4 ms |
+| Neverball, 640 x 480 | 14.5 ms | 14.1 ms | 13.5 ms |
+| Neverball, 1,024 x 768 | 20.5 ms | 19.3 ms | 19.3 ms (the path is off) |
+| glmark2, 640 x 480 | 225 | 231 | 229 |
+| glmark2, 800 x 600 | 173 | 178 | 177 |
+| glmark2, 1,920 x 1,080 | 78 | 82 | the path is off; with it 81 |
+
+glmark2 ran its 32 default scenes for 3 s each, one run a size; the path does not move its score. At 1,024 x 768 Neverball with
+`PND_ES2_VERTS=1` took 20.5 ms where the default took 19.4 (the other DE10-Nano).
 
 ## 10. Triangles that are not seen
 
