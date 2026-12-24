@@ -390,6 +390,8 @@ warning. The model used there is the C version in `model/es2_c/`.
 - Level 11 (2026-12-24), at 125 MHz: 38,830 to 38,939 ALMs (93 %), 100 DSP blocks, about 547 memory blocks (99 %), for the three of six
   seeds that meet all corners: 6 (0.080 ns), 4 (0.079 ns) and 11 (0.038 ns). Seeds 3 and 2 miss a hold by 0.064 and 0.095 ns, 1 misses
   setup by 1.015 ns. `ES2_VERTEX.md` has what was made smaller for it, and the times.
+  With the interface level at 0xC0 (core 1.1.0): two of five seeds meet every corner, 6 by 0.030 ns at 39,029 ALMs and 4 by
+  0.013 ns at 38,984; 9, 11 and 2 miss by 0.001, 0.075 and 0.126 ns.
 - The core starts one instruction for a quad every two clocks, or a narrow one (§3.3) every clock. A program of one texture read and one
   multiplication takes 8 clocks a quad in simulation, with texels 60 clocks after their request.
 - Setup is a pipeline over the triangles' components: a triangle takes 11 clocks for each component of its varyings and 22
