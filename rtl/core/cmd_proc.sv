@@ -307,7 +307,8 @@ module cmd_proc #(
     logic [28:0] rd_addr_b;
     logic [1:0]  rd_settle;                  // clocks until A and B reflect rptr and tail
     logic [3:0]  pk;                         // poll beat
-    logic [63:0] pw [16];
+    logic [63:0] pw [16];                    // kept: 0, 4 to 6 and 14
+    logic [63:0] pd; logic pd_v; logic [3:0] pd_k;    // a beat, taken a clock later: the words that stand for themselves
     logic        bad_op;
     // packet
     logic [7:0]  op, fa;
@@ -399,6 +400,19 @@ module cmd_proc #(
             bq_wr <= 1'b1; bq_din <= {mask, m_dout};
         end
 
+        pd_v <= st == S_POLL && m_dout_ready; pd_k <= pk; pd <= m_dout;
+        if (pd_v) case (pd_k)
+            4'd9: begin
+                {analog_v, analog_h} <= (pd[63:32] == 32'h534F_5041) ? {pd[12:8], pd[4:0]} : 10'd0;
+                analog_mix <= (pd[63:32] == 32'h534F_5041) ? pd[17:16] : 2'd0;
+                analog_set <= pd[63:32] == 32'h534F_5041;
+            end
+            4'd10: wait_max <= (pd[63:32] == 32'h5449_4157) ? pd[23:0] : 24'd0;
+            4'd12: osd_hide <= (pd[63:32] == 32'h4544_4948) ? pd[15:0] : 16'd0;
+            4'd13: {hold_m, hold_v} <= (pd[63:32] == 32'h444C_4F48) ? pd[31:0] : 32'd0;
+            4'd15: scan_cfg <= (pd[63:32] == 32'h4E41_4353) ? {pd[15:0], pw[14]} : 80'd0;
+            default: ;
+        endcase
         case (st)
         S_INIT: begin                     // register file to its reset values
             rf_we <= 1'b1; rf_wa <= sk; rf_wd <= reset_pair(sk); rf_be <= 8'hFF;
@@ -459,13 +473,6 @@ module cmd_proc #(
         end
         S_POLL_RX: begin
             in_order <= pw[6][32];
-            {analog_v, analog_h} <= (pw[9][63:32] == 32'h534F_5041) ? {pw[9][12:8], pw[9][4:0]} : 10'd0;
-            analog_mix <= (pw[9][63:32] == 32'h534F_5041) ? pw[9][17:16] : 2'd0;
-            analog_set <= pw[9][63:32] == 32'h534F_5041;
-            wait_max <= (pw[10][63:32] == 32'h5449_4157) ? pw[10][23:0] : 24'd0;
-            osd_hide <= (pw[12][63:32] == 32'h4544_4948) ? pw[12][15:0] : 16'd0;
-            {hold_m, hold_v} <= (pw[13][63:32] == 32'h444C_4F48) ? pw[13][31:0] : 32'd0;
-            scan_cfg <= (pw[15][63:32] == 32'h4E41_4353) ? {pw[15][15:0], pw[14]} : 80'd0;
             if (armed && pw[6][63:33] != hello0) alive <= 1'b1;
             if (!armed) begin
                 armed <= 1'b1;
