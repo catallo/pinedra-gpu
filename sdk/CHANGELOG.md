@@ -25,7 +25,7 @@ documentation or examples too, so a number always names one SDK. The core has it
 listed in each release's `VERSIONS` (a new core comes with a new driver version). The driver is
 still at 0.5: version 1.0.0 is the one that freezes `pinedra.h`.
 
-## 0.5.84 (not released yet)
+## 0.5.84 (2026-12-24)
 
 SDL and the driver for the ES2 profile's core belong together from here on. The core is 1.6.3, as in 0.5.83.
 
