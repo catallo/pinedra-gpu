@@ -1745,8 +1745,10 @@ direct(struct mf_context *c, const struct pipe_draw_info *info,
    uint64_t seq[2] = {0};
    if (!mf_direct_shade(c, info, d))
       return false;
-   if (!b->tris)
+   if (!b->tris) {
+      mf_again_keep(c, NULL, 0);
       return true;
+   }
    for (unsigned k = 0; k < v->p.inputs; k++) {
       src[k] =
          draw_find_shader_output(c->draw, v->p.all[k].name, v->p.all[k].index);
@@ -1774,7 +1776,13 @@ direct(struct mf_context *c, const struct pipe_draw_info *info,
       }
    }
    uint16_t *const t = b->tri;
-   mf_direct_triangles(c, t, cull, c->screen->direct == 2);
+   if (b->again) {
+      memcpy(t, b->again, n * 6);
+      memset(b->vis, 1, n);
+   } else {
+      mf_direct_triangles(c, t, cull, c->screen->direct == 2);
+      mf_again_keep(c, t, cull);
+   }
    unsigned total = n, used = 0;
    if (b->clipped) {
       /* Those beyond a plane are left out, those across one kept for the
@@ -2374,6 +2382,7 @@ create_vs(struct pipe_context *p, const struct pipe_shader_state *t)
    v->draw = draw_create_vertex_shader(mf_context(p)->draw, &s);
    mf_vs_hook(v, mf_context(p)->screen->debug);
    v->links = mf_links(v->tokens, v->link, PIPE_MAX_SHADER_OUTPUTS);
+   mf_vs_place(v);
    return v;
 }
 static void
@@ -2703,6 +2712,9 @@ destroy(struct pipe_context *p)
    mf_overlay_free(c);
    mf_flush(c);
    mf_stills_free(c);
+   mf_again_free(c);
+   if (c->screen->stats)
+      fprintf(stderr, "pinedra: %llu draws took an earlier one's positions\n", c->agains);
    if (c->screen->verts && (c->screen->stats || c->screen->verts > 1))
       fprintf(stderr,
               "pinedra: %llu draws shaded by the GPU (%llu vertices, %llu "

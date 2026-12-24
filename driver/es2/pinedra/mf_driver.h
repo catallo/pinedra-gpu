@@ -111,6 +111,7 @@ struct mf_screen {
    bool debug, stats, sync, overflow, dot, early, narrow, grey, pack, link, astc, minmax;
    int verts; /* PND_ES2_VERTS: vertex programs on the GPU (level 11). 2: for tests,
                  of every draw, and from the first picture on */
+   bool again; /* PND_ES2_AGAIN, mf_again.c */
    bool verts_ask, large; /* it is not set, so pictures of MF_LARGE pixels and
                              more leave it out; the last one shown was so */
    int parts, trace, less, direct, plain, dump, scaler, dedup, help;
@@ -313,6 +314,10 @@ struct mf_vs {
    struct mf_link link[PIPE_MAX_SHADER_OUTPUTS];
    unsigned links;
    struct mf_vprog *progs;
+   /* the instructions of the position, or NULL, and which inputs and constants
+    * they read, in the order in which they come: mf_again.c */
+   const struct mf_place *place;
+   unsigned place_input[4], place_const[16], place_inputs, place_consts;
 }; /* lean: gives the position only. NULL if that saves little */
 bool mf_vs_ready(struct mf_vs *, unsigned const_bytes);
 float *mf_vs_places(struct mf_vs *, bool lean,
@@ -388,6 +393,7 @@ struct mf_batch {
    bool clipped;
    int edge[4]; /* the viewport's pixels: from x, y, up to x, y without those */
    bool late, listed;
+   const uint16_t *again; /* the triangles of an earlier pass, which are seen */
    uint8_t *need;
    unsigned first, nin;
    struct mf_attr at[16];
@@ -454,6 +460,8 @@ struct mf_context {
    unsigned noted;
    struct mf_batch batch;
    struct mf_stills *stills;
+   struct mf_again *again_;
+   unsigned long long agains; /* draws that took an earlier one's positions */
    const struct mf_reach *reach; /* of a draw whose vertices the GPU makes */
    /* vertices on the GPU. exact: a draw wanted the same depth as another and it
     * is not known which one, so all are the CPU's until exact_wait pictures after
@@ -693,6 +701,24 @@ void mf_equal_note(struct mf_context *, const struct mf_still *,
                    const struct pipe_draw_info *,
                    const struct pipe_draw_start_count_bias *); /* a draw that
                                       was made; the still: by the GPU */
+/* mf_again.c */
+struct mf_place;
+struct mf_kept { /* of an earlier draw: the vertices of the triangles that are seen */
+   unsigned n, tris;
+   uint32_t lowest, highest;
+   bool clipped;
+   const uint32_t *use;
+   const float *win;
+   const int32_t (*xy)[2];
+   const uint8_t *mask;
+   const uint16_t *t;
+};
+void mf_vs_place(struct mf_vs *);
+const struct mf_kept *mf_again_find(struct mf_context *, const struct pipe_draw_info *,
+                                    const struct pipe_draw_start_count_bias *,
+                                    struct mf_kept *);
+void mf_again_keep(struct mf_context *, const uint16_t *t, unsigned cull);
+void mf_again_free(struct mf_context *);
 /* mf_direct.c */
 /* why a draw is none for mf_direct_shade(), NULL if it is */
 const char *mf_direct_plain(const struct mf_context *,

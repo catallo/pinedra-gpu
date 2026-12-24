@@ -1029,6 +1029,7 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
    unsigned count = d->count;
    const void *elts = NULL;
    b->ranged = false;
+   b->again = NULL;
    if (!c->screen->direct)
       return false;
    c->why = NULL;
@@ -1078,6 +1079,46 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
                                   util_format_fetch_rgba_func(e->src_format)};
       if (i < nin && !at[i].fetch)
          return no(c, "a format");
+   }
+
+   struct mf_kept room_, *const kept = &room_;
+   if (mf_again_find(c, info, d, kept) && kept->highest < limit) {
+      /* an earlier pass's: only the program is left, for mf_direct_light() */
+      const unsigned n = kept->n;
+      b->lowest = kept->lowest;
+      b->highest = kept->highest;
+      b->ranged = true;
+      b->tris = kept->tris;
+      if (!b->tris)
+         return true;
+      b->flat = NULL;
+      b->mode = PIPE_PRIM_TRIANGLES;
+      b->from = b->again = kept->t;
+      b->from_size = 2;
+      b->base = b->first = 0;
+      b->use = kept->use;
+      b->listed = b->late = true;
+      b->n = n;
+      b->nout = nout;
+      b->nin = nin;
+      b->pos = pos;
+      for (unsigned k = 0; k < nout && k < PIPE_MAX_SHADER_OUTPUTS; k++)
+         b->written[k] = mf_vs_written(c->vs, k);
+      b->step = 16 * (nout + 1);
+      room(b, DIV_ROUND_UP(n, 4) * b->step, n, 0);
+      if (!b->soa || !b->mask || !b->xy || !b->renamed || !b->need || !b->used)
+         return no(c, "memory");
+      memset(b->need, 0, DIV_ROUND_UP(n, 4));
+      for (unsigned v = 0; v < n; v += 4)
+         memcpy(b->soa + v / 4 * b->step, kept->win + 4 * v, 64);
+      memcpy(b->xy, kept->xy, n * sizeof *b->xy);
+      memcpy(b->mask, kept->mask, n);
+      b->clipped = kept->clipped;
+      b->edge[0] = c->guard ? tr[0] - fabsf(sc[0]) : 0;
+      b->edge[1] = c->guard ? tr[1] - fabsf(sc[1]) : 0;
+      b->edge[2] = c->guard ? tr[0] + fabsf(sc[0]) : 1 << 15;
+      b->edge[3] = c->guard ? tr[1] + fabsf(sc[1]) : 1 << 15;
+      return true;
    }
 
    /* the vertices: a range of them, or a list if few of a range are used */

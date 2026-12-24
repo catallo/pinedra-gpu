@@ -128,6 +128,33 @@ copies f00 1 2
 alone - 1 2
 back f00 8 14
 X
+echo "== Passes that take the positions of the first (GL_EQUAL, mf_again.c): every byte as with PND_ES2_AGAIN=0"
+# CASE and how many draws may take them: two in each picture but the first, or none where something differs between the passes
+while read -r c want; do
+    O=/w/es2/scenes/again/$c; rm -rf $O; mkdir -p $O/off $O/on
+    export GALLIUM_DRIVER=pinedra PND_ES2_GPU=model PND_ES2_STATS=1 PND_ES2_VERTS=0
+    PND_ES2_AGAIN=0 $H/again $c $O/off > $O/off.log 2>&1 && $H/again $c $O/on > $O/on.log 2>&1 || { echo "$c: failed"; bad=1; }
+    unset GALLIUM_DRIVER PND_ES2_GPU PND_ES2_STATS PND_ES2_VERTS
+    for f in $O/off/*.rgba; do cmp -s $f $O/on/${f##*/} || { echo "$c: ${f##*/} differs"; bad=1; }; done
+    n=$(sed -nE "s/.* ([0-9]+) draws took an earlier one.s positions.*/\1/p" $O/on.log | tail -1)
+    case $(uname -m) in aarch64 | arm*) [ "${n:-none}" = $want ] || { echo "$c: $n draws took them, expected $want"; bad=1; } ;; esac
+    echo "$c: ${n:-0} draws took them, $(cat $O/off/*.rgba | cksum | cut -d" " -f1)"
+done << X
+same 14
+close 14
+small 14
+away 14
+place 14
+between 14
+matrix 0
+vertices 0
+indices 0
+list 0
+part 0
+viewport 0
+cull 0
+code 7
+X
 echo "== The pictures left to the scaler (PND_ES2_SCALER=1)"
 # the driver decides it in its direct path (mf_direct.c), which needs NEON: on a PC without it (x86) every picture
 # is drawn, so there is nothing to check
