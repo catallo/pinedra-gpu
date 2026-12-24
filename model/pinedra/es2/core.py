@@ -60,7 +60,7 @@ def narrow(i):
     and w the other: only one of the two is written, or both are the same"""
     if i['kind'] in (LOOP, ENDLOOP) or i['kind'] == SCL and i['op'] == FRC:
         return True
-    if i['kind'] not in (ALU, END) or i['kind'] == END and i['wmask'] != 9:
+    if i['kind'] not in (ALU, END) or i['kind'] == END and i['wmask'] != 9 or not i['wmask']:  # 0: a vertex program's output
         return False
     ops = [i['a'], i['c']] + ([] if i['one'] else [i['b']])
     if i['kind'] == END:  # r, g and b are one: x's
@@ -106,12 +106,13 @@ def result(i, regs, uni, ubase, p=0):
     return [f24.lane(i['op'], i['sat'], ops[0][k], ops[1][k], ops[2][k]) for k in range(4)]
 
 
-def quad(prog, pc, uni, ubase, regs, cov, texture, full=False):
+def quad(prog, pc, uni, ubase, regs, cov, texture, full=False, out=None):
     """Run a program for four pixels. Returns (alive, colours, instructions run).
 
     regs: 4 pixels x 16 registers x 4, changed in place.
     texture: called as texture(samp, [(s, t)] * 4), returns 4 x 4 bytes.
-    full: called as texture(samp, the four results, bias) instead, for cube maps and level bias (ES2 §5)."""
+    full: called as texture(samp, the four results, bias) instead, for cube maps and level bias (ES2 §5).
+    out: of a vertex program (ES2 §4.1), 4 vertices x 16 outputs x 4: an ALU instruction with wmask 0, and END, write there."""
     run, alive, cnt, lpc, steps = [True] * 4, list(cov), 0, 0, 0
     while True:
         i = prog[pc]
@@ -136,6 +137,12 @@ def quad(prog, pc, uni, ubase, regs, cov, texture, full=False):
                 [conv.u8_to_f24(x) for x in t]
                 for t in texture(i['samp'], [(conv.f24_to_s18(v[0]), conv.f24_to_s18(v[1])) for v in res])
             ]
+        if out is not None:
+            assert k not in (TEX, KILL), "ES2 §4.1"
+            if k == END or k == ALU and not i['wmask']:
+                for p in range(4):
+                    if run[p]:
+                        out[p][i['dst']] = res[p]
         if k in (ALU, SCL, TEX):
             for p in range(4):
                 if run[p]:

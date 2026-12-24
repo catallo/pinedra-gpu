@@ -173,6 +173,31 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
   asks for them. gl_FragCoord: the pixel's centre with y down, depth as z / 2^24 rounded as above, and 1/w.
   gl_FrontFacing: 1.0 or -1.0 in x. The driver sends gl_PointCoord as a varying.
 
+### 4.1 Vertex programs (level 11)
+
+`VERTS` computes vertices of the layout above with a program, for the `DRAW`s behind it. Opcode 0x0A, 7 words:
+
+| Word | Content |
+|---|---|
+| 0 | `[31:24]` 0x0A; `[23:8]` the components of input registers 0 to 7, minus 1, two bits each, register 0 lowest; `[6:4]` the number of input registers, minus 1; `[3:0]` the number of varyings, 0 to 8; bit 7 is 0 |
+| 1 | the program's address |
+| 2 | `[9:0]` its instructions, minus 1; `[16:10]` its uniform slots; both as in `SHADER_SIZE` |
+| 3 | the uniforms' address |
+| 4 | the input's address |
+| 5 | the output's address |
+| 6 | the number of vertices, up to 65,536; 0: nothing happens |
+
+- **Input.** A vertex has its input registers one after another, each with its components as f24 in the low bits of 32-bit
+  words, filled up to 8 or 16 bytes. Input n is in register n when the program starts; a missing y or z is 0, a missing
+  w 1. What the other registers hold then is not defined.
+- **Program.** §3.2's, for four vertices in a quad's place, without `TEX`, `KILL`, `DDX` and `DDY`: the first two are
+  BAD_PROGRAM. An `ALU` instruction with wmask 0 writes all four components of its result to output `dst`, not to a
+  register, and is none of one clock. `END` writes its result to output `dst` too, and its wmask is 15.
+- **Output 0** is x, y, z and 1/w in the window: the program divides by w and applies the viewport, z times 0xFFFFFF. x and y
+  become S14.8, a half away from zero, at most 0x1FFFFF in size; z a whole number from 0 to 0xFFFFFF; 1/w a binary32.
+- **Output 1 + n** is varying n, as binary32. How many components it has says `VARYING_SIZE`, which has to be set before.
+- The packet is done when the last vertex is in memory.
+
 **The record** of a triangle in the bin heap (`CORE.md` §3.2) has 15 + 3n words for n components of varyings in all,
 0 to 32, filled up with zeros to lines of eight words. That is 2 to 14 lines. Its entry in a tile's list has the lines in
 `[3:0]` and in `[5:4]` the padding at the end, in pairs of words, which the renderer does not read.
@@ -377,6 +402,8 @@ warning. The model used there is the C version in `model/es2_c/`.
 Sections 1 to 8 are in RTL. On a MiSTer the core has run random scenes (`tools/core/run_es2.py`), with the memory equal
 to the model's in every word. The Mesa driver of §9 runs on it too, with
 results equal to the model's in every byte of its 62 test scenes.
+- Vertex programs on the shader core (§4.1), for draws whose buffers do not change: in the models and the driver, not in RTL.
+  `ES2_VERTEX.md` has the reasons, the estimates and when to stop.
 
 ## 12. Decisions log
 

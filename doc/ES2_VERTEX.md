@@ -1,0 +1,177 @@
+# Vertex programs on the ES2 core (proposal)
+
+In the models and, behind a switch, in the driver; not in RTL. What it is for, what it changes, what it may cost, and what has to
+hold before any RTL is written. Measured
+2026-12-23 on a DE10-Nano with the released core (level 10, 125 MHz) unless another source is named.
+
+## 1. Why
+
+The driver computes vertices and culls triangles on one ARM core. The GPU is idle for most of the frame.
+
+| | Frame | GPU draws | Driver time in draws the GPU could take | Frame without those draws |
+|---|---|---|---|---|
+| Celeste, title | 26.4 ms | 6.2 ms | 22.1 of 25.0 ms | 16.7 ms (the game's 60 Hz) |
+| Celeste, chapter select | 30 ms | 5.7 ms | 15.8 of 28.8 ms | 16.7 ms (the same) |
+| Neverball, first level | 14.9 ms | 8.9 ms | about 12.5 of 15 ms | 5.8 ms |
+| Celeste, six rooms of chapters 1 and 3 | | | none of 1.6 to 3.2 ms | |
+
+"Could take" means: vertex and index buffers unchanged for two pictures, and no triangle that needs clipping. The last
+column leaves out all draws with unchanged buffers, clipped ones too: a limit, not a forecast. Games that write their
+vertices anew each frame (Celeste's rooms, most 2D) gain nothing.
+
+What does not work, measured before: the GPU culling triangles whose vertices the ARM still computes (1 to 2 ms slower), and
+smaller pieces of a draw on the ARM (5 to 9 ms slower).
+
+## 2. What changes for a program
+
+Nothing. The driver takes this path for a draw if all of these hold, and the old one otherwise:
+
+- a core of level 11 or later;
+- vertex and index buffers with the same generation (`mf_resource.gen`) for two pictures;
+- a vertex program that fits §3, whose clip position is a matrix times at most 8 components of attributes plus a constant. The
+  compiler finds this out from the program (`affine()` in `mf_compile.c`);
+- a box around the positions that is inside all clip planes, or the guard band at the sides. From the clip positions of the box's
+  middle and one more point for each component come the slopes of each plane, and from them the least and the most in each box.
+  Boxes that are wholly beyond a plane are left out.
+
+Boxes are kept with the buffers. Share of the triangles with unchanged buffers whose box passes:
+
+| One box for | Title | Chapter select | Neverball |
+|---|---|---|---|
+| the draw | 100 % | 0 to 13 % | 87 % |
+| 1,024 triangles | 100 % | 54 to 63 % | 87 % |
+| 256 triangles | 100 % | 72 % | 87 % |
+| 64 triangles | 100 % | 87 % | 87 % |
+
+So 256 triangles a box, and neighbours that pass go as one draw. Where a box fails, the ARM draws those 256, in their place in
+the order. It takes the whole draw if more than half of the boxes fail, and strips and fans if one does. The two paths
+round differently, so an edge between them can differ by 1/256 pixel or so (§6).
+
+## 3. The packet and the program
+
+`SPEC_ES2.md` §4.1 has the packet `VERTS`. `vtx_fetch`, `setup_unit` and `binner` stay as they are: a `DRAW` reads the result as it
+reads the ARM's vertices today.
+
+The driver (`mf_verts.c`) copies an unchanged buffer into the GPU's memory once, each vertex once and only the components that
+the program reads, as f24: so the core needs no vertex formats. `mf_compile.c` makes the program from the vertex shader for the
+varyings of one fragment program, and adds the division by w and the viewport.
+
+Celeste's vertex programs have 9 or 10 TGSI instructions; written by hand for this core about 16, with division and viewport.
+
+## 4. In the core
+
+The vertex unit takes the whole shader core between two records of a tile, or while no frame is drawn: the renderer finishes the
+quads it has, hands over, forgets what the program banks hold and goes on after the batch. This costs the programs' reload, once or
+twice a frame for each `VERTS`. The alternative, a fifth state slot beside the pixels', touches the slot number everywhere and shares
+the banks.
+
+As built (`rtl/es2/vert_unit.sv`, states `S_VWAIT` and `S_VRUN` of `rtl/es2/tile_renderer.sv`):
+
+- `vert_in` asks for four vertices in one burst and makes a register of every one or two words. They go through the queue of
+  `quad_inputs`, each for one pixel of a row. So an input register begins with 8 bytes, which the packet says (`SPEC_ES2.md` §4.1).
+- The program is loaded by the loader of the pixels' programs, at the start of the banks, up to 1,024 instructions.
+- `vert_out` keeps the results by quad, output and row, converts two components a clock and writes through the FIFO and the write
+  engine of the tile's resolve.
+- `cmd_proc` goes on behind a `VERTS`. A `DRAW`, a `FENCE`, a frame's end and the words of the next `VERTS` wait until it is done.
+
+| Block | What | ALMs (estimate) |
+|---|---|---|
+| `cmd_proc` | the packet and its registers | 120 |
+| `vert_in` | a linear burst reader, four vertices turned into rows of a quad | 200 |
+| `sh_core`'s input | a choice between `quad_inputs` and `vert_in`, 192 bits | 110 |
+| handover | drain, hand over, load program and uniforms, forget the banks | 240 |
+| `vert_out` | results by quad and output in 5 memory blocks, the writer | 250 |
+| conversion | f24 to S14.8, U24 and binary32, one component a clock | 130 |
+| **All** | | **1,050 (900 to 1,400)** |
+
+These are estimates from the sizes of like modules (`vtx_fetch` 296, `tile_fetch` 592, `sh_banks` 110 each), not from
+synthesis. No DSP blocks. Memory blocks: 536 of 553 are in use, so 5 fit.
+
+Room: with the smaller PLL block (`fpga/own/ip/pll_one.sh`) five seeds take 38,862 to 40,983 of 41,910 ALMs, and three of the
+five meet 125 MHz, the best by 0.080 ns. Without it four of five did, the best by 0.082 ns. The device has the ALMs; whether it
+still meets 125 MHz only a build can say.
+
+## 5. Time
+
+The title's frame, 31,900 triangles and 38,500 vertices, in the simulation of the whole core (`sim/es2_top`, 125 MHz, one frame
+after the other), and the vertex programs by calculation:
+
+| | All triangles sent | The same, varyings read only for those that are drawn |
+|---|---|---|
+| Vertex programs: 9,640 quads of 16 instructions, two clocks each (calculated) | 2.5 ms | 2.5 ms |
+| Fetch, setup, culling and binning (simulated) | 12.7 ms | 9.4 ms (lower bound: vertices of 16 bytes) |
+| Together, beside the drawing of the frame before | **15.2 ms** | **11.9 ms** |
+
+Measured with the unit in RTL (step 2 of §7), each vertex 40 bytes in, 32 out, 16 instructions: 13.6 ms for the front end, vertex
+programs included; 13.8 ms from one frame to the next with the drawing of the frame before beside it. The vertex programs take the 2.6 ms
+above. The rest is 1.8 ms shorter than in the table: `vtx_fetch` read the next 32 indices only when all vertex reads had come back, and
+now asks for them behind those reads.
+
+The two large draws of the frame do not overlap yet: a draw of 57 indices between them waits for `vtx_fetch`, and the second
+`VERTS` stands behind it. Up to 1.9 ms more could be had there.
+
+Before that, by calculation: Drawing takes 4 to 6 ms and gives up the shader core for the 2.5 ms: no limit here. The front end is. 15.2 ms leaves 1.5 ms of a
+60 Hz frame, too little to rely on. The second column needs a change in `vtx_fetch` and `setup_unit` (read x, y, z first, the
+varyings when the triangle has passed), which is not in §4's estimate. A cheaper help: the driver leaves out boxes that are
+outside the view or whose triangles all face away.
+
+Memory traffic for that frame: 1.5 MB read and 1.2 MB written by the vertex unit, 3.2 MB read by `vtx_fetch`: 5.9 MB, 350 MB/s at
+60 frames a second.
+
+## 6. Precision
+
+The shader core has 17 significant bits. Against the driver's binary32:
+
+- Celeste's vertices on a 320 x 180 screen: 99.95 % within 1/256 pixel, the worst 0.016 pixel off; depth 2 to 7 millionths of the
+  range off on average, the worst 0.00011.
+- The driver's 62 scenes with vertex programs in 17 bits: none visibly different; `cube` has 0.02 % of its pixels more than 16
+  levels off.
+- Three game frames with that error added to every vertex: 0.02 to 0.05 % of the pixels more than 16 levels off, 0.07 to 0.15 %
+  with four times the error.
+- Not looked at: screens wider than 640. At x = 1,920 an f24 has steps of 1/64 pixel.
+
+A draw that must match another's depth exactly (`GL_EQUAL`, several passes) has to take the same path as the other. From the first
+draw with `GL_EQUAL` on the driver leaves all of a context's vertices to the ARM; the frame it is in can be wrong. Several passes with
+`GL_LEQUAL` are not looked for.
+
+The driver on the C model, with this path against without:
+
+- the 62 scenes, drawn from buffer objects: 55 have draws with the GPU's vertices, 789 in all. The most pixels off by more than 16
+  levels has `cube`, 0.02 %;
+- 36 pictures of a landscape with a moving camera, where draws are shared between the GPU and the ARM (`tests/verts.c`): at most
+  0.02 %.
+
+Lost on this path: fragment programs chosen by the values of a draw's vertices, for white sprites, coordinates that stay inside
+a texture, and areas of one colour. Those draws take the general program, with more work for each pixel. On the DE10-Nano, with the
+vertex programs computed by the C model on the ARM and everything else drawn by the core of level 10, that is 0.3 to 0.4 ms of the GPU's
+time a frame (title 6.4 against 6.0 ms, chapter select 6.0 against 5.7, Neverball 9.3 against 8.9), and Neverball's picture looks the same.
+
+## 7. The order of work, and when to stop
+
+1. *Done, and within the limits (§8):* the packet in the Python and the C model, the path in the driver. The 62 scenes must stay within §6. On the
+   DE10-Nano, with the vertices left out as in §1's last column, the driver's own part (boxes, packets) must stay under 2 ms.
+2. *Done, and within the limit (§5):* the vertex unit in RTL against the model, and the title's frame in `sim/es2_top`: at most 14 ms for the front end. If it takes
+   longer, the change to `vtx_fetch` comes first.
+3. Synthesis: at most 1,400 ALMs more. Five seeds: at least two meet 125 MHz.
+4. On the DE10-Nano: the title in at most 18 ms a frame, and no picture that differs beyond §6.
+
+If a step fails and has no cheap repair, the work stops there.
+
+## 8. The driver's part on the DE10-Nano
+
+2026-12-23, core of level 10, a driver that does all of the path's work and then leaves the packets `VERTS` and their `DRAW` out. So the
+frame times have the driver's cost in them, but not what the GPU would need for these vertices and triangles (§5): a limit, not a
+forecast. "Own" is the look-up of programs and buffers, the boxes, uniforms and packets, for all draws, also those it then refuses.
+
+| | Own, mean (most over 32 pictures) | Frame, path off | Frame, packets left out |
+|---|---|---|---|
+| Celeste, title | 0.71 ms (0.91) | 26.9 ms | 16.7 ms (the game's 60 Hz) |
+| Celeste, chapter select | 0.75 ms (0.96) | 30.4 ms | 18.0 ms |
+| Neverball, 640 x 480 | 1.47 ms (1.76) | 17.0 ms | 12.6 ms |
+
+- Copies are made while a scene loads, none in the title or the chapter select once they stand. The longest took 60 ms, once.
+- At 1,024 x 768 Neverball gains little: the GPU's drawing, 20.4 ms, is the limit there.
+- Chapter select keeps one draw of 10,595 triangles on the ARM, 10 ms, because over half of its boxes are across a plane. Giving the
+  GPU the other boxes of it is slower: 19.4 ms a frame. So the limit of one half stays.
+- Neverball (an older build than §1's) keeps 41 draws of 2,320 triangles on the ARM, 5 ms: their programs read 5 input registers, and the
+  packet had room for 4 then. It has room for 8 now.
