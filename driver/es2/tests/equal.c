@@ -8,6 +8,7 @@
  *   shared  A and B in one buffer, the second pass with a list of its own, the same triangles in another order
  *   copies  the second pass from a copy of A's vertices: nothing says whose depth it wants, so all are the CPU's
  *   alone   a GL_EQUAL draw with no depth of its own in the picture, from the first picture on: the same
+ *   back    as copies, but only in the first two pictures: some pictures later the GPU has both sheets again
  * Writes OUT_DIR/fNN.rgba, 320 x 240; run.sh compares them with those of the CPU's vertices. */
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
@@ -114,11 +115,11 @@ int main(int argc, char **argv)
         if (!CASE("alone"))
             draw(base, M, one ? b[3] : b[0], 0, e, 0);
         draw(base, M, one ? b[3] : b[1], 0, e, one);
-        if (!CASE("none") && (f >= 4 || !CASE("late"))) {
+        if (!CASE("none") && (f >= 4 || !CASE("late")) && (f < 2 || !CASE("back"))) {
             glDepthFunc(GL_EQUAL);
             glDepthMask(0);
             glEnable(GL_BLEND);
-            draw(light, M, one ? b[3] : CASE("copies") ? b[2] : b[0], 0, e, one ? 2 : 0);
+            draw(light, M, one ? b[3] : CASE("copies") || CASE("back") ? b[2] : b[0], 0, e, one ? 2 : 0);
         }
         glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, px);
         char name[512];

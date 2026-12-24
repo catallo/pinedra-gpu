@@ -112,6 +112,7 @@ late f04 16 17
 shared f00 12 13
 copies f00 1 2
 alone - 1 2
+back f00 8 14
 X
 echo "== The pictures left to the scaler (PND_ES2_SCALER=1)"
 # the driver decides it in its direct path (mf_direct.c), which needs NEON: on a PC without it (x86) every picture

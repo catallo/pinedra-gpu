@@ -138,7 +138,7 @@ A draw that must match another's depth exactly (`GL_EQUAL`, several passes) has 
 which bytes of the vertex buffers each draw that writes depth reads (`mf_equal_note()`). A draw with `GL_EQUAL` is the ARM's and marks its
 own bytes, and draws that read marked bytes are the ARM's from then on; the others stay with the GPU. The frame of the first such draw can
 be wrong. If no draw of that picture wrote depth from the same bytes, nothing says which draws have to agree, and all of the context's
-vertices are the ARM's from there on. Several passes with `GL_LEQUAL` are not looked for.
+vertices are the ARM's from there on, until no such draw has come for 240 pictures (twice as many each time it happens again). Several passes with `GL_LEQUAL` are not looked for.
 
 The driver on the C model, with this path against without:
 

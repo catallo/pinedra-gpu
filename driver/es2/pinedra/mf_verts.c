@@ -190,15 +190,29 @@ corners(const struct source *f, const struct pipe_draw_info *info,
 enum {
    MARKS = 256,
    FORGET = 3600, /* pictures without a GL_EQUAL draw that reads them */
+   AGAIN = 240,   /* pictures without a reason for all_cpu() before it ends */
    WROTES = 1 << 14
 };
+/* pictures, and frames where a test shows none */
+static uint64_t
+moment(const struct mf_context *c)
+{
+   return c->screen->verts > 1 ? c->seq : c->screen->shown;
+}
+/* Until no draw has given a reason for some time: 240 pictures, twice as many each
+   time it comes back, as the first picture then can be wrong again */
 static void
 all_cpu(struct mf_context *c, const char *why)
 {
-   if (!c->exact && c->screen->stats)
-      fprintf(stderr, "pinedra: all vertices are the CPU's from picture %llu on: %s\n",
-              (unsigned long long)c->screen->shown, why);
+   if (!c->exact) {
+      if (c->screen->stats)
+         fprintf(stderr, "pinedra: all vertices are the CPU's from picture %llu on: %s\n",
+                 (unsigned long long)c->screen->shown, why);
+      c->exact_wait = c->exact_wait ? MIN2(2 * c->exact_wait, FORGET)
+                                    : c->screen->verts > 1 ? 4 : AGAIN;
+   }
    c->exact = true;
+   c->exact_at = moment(c);
 }
 /* Read with GL_EQUAL. Marks that overlap become one */
 static void
@@ -289,7 +303,7 @@ range(const struct pipe_draw_info *info,
    picture. One with GL_EQUAL marks its own, so that draws which read them are the
    CPU's from now on. If none of this picture's draws has read them, its depth
    comes from other buffers or an earlier picture, and nothing says from which
-   draws: then the CPU takes all */
+   draws: then the CPU takes all, until such draws have stayed away */
 void
 mf_equal_note(struct mf_context *c, const struct mf_still *s,
               const struct pipe_draw_info *info,
@@ -297,9 +311,14 @@ mf_equal_note(struct mf_context *c, const struct mf_still *s,
 {
    struct mf_equal *q = &c->equal;
    const struct pipe_depth_stencil_alpha_state *z = c->zsa;
-   if (!c->screen->verts || c->screen->large || c->exact || !z || !z->depth_enabled ||
-       !c->fb.zsbuf)
+   if (!c->screen->verts || c->screen->large || !z || !z->depth_enabled || !c->fb.zsbuf)
       return;
+   if (c->exact && moment(c) > c->exact_at + c->exact_wait) {
+      c->exact = false; /* what GL_EQUAL draws have read since then is marked */
+      if (c->screen->stats)
+         fprintf(stderr, "pinedra: vertices are the GPU's again from picture %llu on\n",
+                 (unsigned long long)c->screen->shown);
+   }
    const bool equal = z->depth_func == PIPE_FUNC_EQUAL;
    if (!equal && !z->depth_writemask)
       return;

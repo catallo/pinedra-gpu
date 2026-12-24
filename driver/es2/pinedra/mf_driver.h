@@ -439,9 +439,12 @@ struct mf_context {
    struct mf_stills *stills;
    const struct mf_reach *reach; /* of a draw whose vertices the GPU makes */
    /* vertices on the GPU. exact: a draw wanted the same depth as another and it
-    * is not known which one, so all are the CPU's from then on. split: in a part
-    * of a draw that is left to the CPU */
+    * is not known which one, so all are the CPU's until exact_wait pictures after
+    * the last such draw, exact_at. split: in a part of a draw that is left to the
+    * CPU */
    bool exact, split;
+   uint64_t exact_at;
+   unsigned exact_wait;
    struct mf_equal equal;
    uint8_t *way;
    unsigned way_room;
