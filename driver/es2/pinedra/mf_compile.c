@@ -16,7 +16,8 @@
 #include "tgsi/tgsi_strings.h"
 #include "util/u_math.h"
 
-enum { ALU, SCL, TEX, KILL, LOOP, BRK, ENDLOOP, END };
+enum { ALU, SCL, TEX, KILL, LOOP, BRK, ENDLOOP, END, OUT_ };
+/* OUT_: a vertex program's ALU that writes output n, not a register */
 enum { MAD, MIN_, MAX_, SEL, SLT, SGE, FLR, MUL };
 enum {
    RCP,
@@ -30,7 +31,7 @@ enum {
 }; /* DDX, DDY: a * b + c as MAD, but a of the right or lower pixel and c of the
       left or upper one. DP3: of a.xyz and b.xyz, if key->dot.
       FRC: a.x * b.x + c.x less its floor, if key->narrow */
-enum { R_IN = 0, R_OUT = 32, R_TEMP = 40, MAXR = 8192, MAXI = 8192 };
+enum { R_IN = 0, R_OUT = 32, R_TEMP = 41, MAXR = 8192, MAXI = 8192 };
 
 /* A source: a register, or four scalars. A scalar's key is its float bits, or of
  * a uniform's component that, 1 << 63 and index and component << 40: the bits
@@ -71,10 +72,12 @@ struct cc {
    float (*imm)[4];
    int nimm;
    const struct mf_key *key;
+   const struct mf_vkey *vkey; /* NULL: a fragment program */
    int pred[32];
    int npred;
    int *where;
    int in_reg[PIPE_MAX_SHADER_INPUTS], out_reg[PIPE_MAX_SHADER_OUTPUTS];
+   uint8_t wrote[PIPE_MAX_SHADER_OUTPUTS]; /* the components it writes */
    struct level lv[32];
    int nreal;     /* registers that have shadows: inputs, outputs, temporaries */
    bool noshadow; /* a loop inside a branch: each write is selected at once */
@@ -1831,7 +1834,7 @@ optimise(struct cc *c, uint8_t *live, uint8_t *any)
       if (i.dst >= 0) {
          unsigned want = i.dst == R_OUT ? i.mask
                          : i.dst > R_OUT && i.dst < R_TEMP
-                            ? 0
+                            ? (c->vkey ? i.mask : 0)
                             : i.mask & (loops ? any : live)[i.dst];
          if (want != i.mask)
             changed = true;
@@ -2410,6 +2413,10 @@ finish(struct cc *c, int inputs)
          s[k] = (uint32_t)a->k << 14 | (a->k ? 0 : place[a->reg]) << 10 |
                 sw << 2 | a->neg << 1 | a->abs;
       }
+      if (i->kind == OUT_) {
+         mask = 0;
+         dst = i->n;
+      }
       if (i->kind == END && c->key->grey) {
          bool grey = true;
          for (int k = 0; k < 3; k++) {
@@ -2424,7 +2431,8 @@ finish(struct cc *c, int inputs)
       lo = s[0] | (uint64_t)s[1] << 15 | (uint64_t)s[2] << 30 |
            (uint64_t)(i->kind == LOOP ? i->n : u) << 45 | (uint64_t)mask << 53 |
            (uint64_t)dst << 57 | (uint64_t)i->sat << 61 | (uint64_t)i->op << 62;
-      hi = i->op >> 2 | i->samp << 1 | one1 << 4 | i->kind << 5 | i->bias << 8;
+      hi = i->op >> 2 | i->samp << 1 | one1 << 4 |
+           (i->kind == OUT_ ? ALU : i->kind) << 5 | i->bias << 8;
       p->code[n][0] = lo;
       p->code[n][1] = lo >> 32;
       p->code[n][2] = hi;
@@ -2435,11 +2443,11 @@ finish(struct cc *c, int inputs)
       for (int n = 0, loop = 0; n < c->n - 1; n++) {
          if (c->i[n].kind == LOOP)
             loop = n + 1;
-         if (narrow(p->code[n + 1]) &&
+         if (c->i[n + 1].kind != OUT_ && narrow(p->code[n + 1]) &&
              (c->i[n].kind != ENDLOOP || narrow(p->code[loop])))
             p->code[n][2] |= 1 << 9;
       }
-      p->narrow = narrow(p->code[0]);
+      p->narrow = c->i[0].kind != OUT_ && narrow(p->code[0]);
    }
    /* The inputs' registers and the program take turns at the registers' memory:
     * measured, glmark2's texture has 160 frames a second with one instruction
@@ -2879,18 +2887,170 @@ mf_coords(const struct tgsi_token *tokens, struct mf_coord coord[8])
    tgsi_parse_free(&t);
 }
 
-bool
-mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,
-           struct mf_prog *p)
+/* ---- vertex programs ----
+   What the clip position depends on, and whether it is a matrix times that plus
+   a constant: then the corners of a box around vertices bound their positions */
+struct dep {
+   uint64_t on;
+   bool bent;
+};
+static struct dep
+join(struct dep a, struct dep b, bool product)
 {
-   struct cc c = {.p = p, .key = key};
+   return (struct dep){a.on | b.on,
+                       a.bent || b.bent || (product && a.on && b.on)};
+}
+static void
+affine(struct cc *c, int pos)
+{
+   struct mf_prog *p = c->p;
+   struct dep(*d)[4] = calloc(c->regs, sizeof *d);
+   if (!d) {
+      BAD(c, "memory");
+      return;
+   }
+   for (unsigned r = 0; r < p->varyings; r++)
+      for (int x = 0; x < 4; x++)
+         d[r][x].on = 1ull << (4 * p->var[r].index + x);
+   p->affine = true;
+   for (int n = 0; n < c->n; n++) {
+      const Ins *i = &c->i[n];
+      struct dep o[4] = {{0}};
+      if (flow(i)) { /* a round's values reach the next: not followed */
+         p->affine = false;
+         p->on = ~0ull;
+      }
+      if (i->dst < 0)
+         continue;
+      for (int x = 0; x < 4; x++) {
+         struct dep s[3][3] = {{{0}}}; /* of a dot product, three pairs */
+         const int terms = dot(i) ? 3 : 1;
+         if (!(i->mask >> x & 1))
+            continue;
+         for (int k = 0; k < 3; k++)
+            for (int t = 0; t < terms; t++) {
+               const Src *a = &i->s[k];
+               if (!a->on || a->k)
+                  continue;
+               s[k][t] = d[a->reg][a->sw[lanes(i) ? x : t]];
+               s[k][t].bent |= a->abs && s[k][t].on;
+            }
+         for (int t = 0; t < terms; t++)
+            o[x] = join(o[x], join(s[0][t], s[1][t],
+                                   !(i->op == MAX_ && i->dup && lanes(i))),
+                        false);
+         o[x] = join(o[x], s[2][0], false);
+         const bool sum = dot(i) || (i->kind == ALU &&
+                                     (i->op == MUL || i->op == MAD ||
+                                      (i->op == MAX_ && i->dup)));
+         o[x].bent |= o[x].on && (!sum || i->sat);
+      }
+      for (int x = 0; x < 4; x++)
+         if (i->mask >> x & 1) /* or, in a branch, what it was */
+            d[i->dst][x] = o[x];
+   }
+   for (int x = 0; x < 4; x++) {
+      p->on |= d[pos][x].on;
+      p->affine &= !d[pos][x].bent;
+   }
+   free(d);
+}
+
+/* The varyings from the shader's outputs, and the position in the window: x, y in
+   pixels, z up to 0xFFFFFF, and 1/w */
+static void
+outputs(struct cc *c)
+{
+   const struct mf_vkey *v = c->vkey;
+   const Src P = reg(c->out_reg[v->pos]);
+   if (c->wrote[v->pos] != 15)
+      BAD(c, "an incomplete position");
+   for (int k = 0; k < v->varyings; k++)
+      for (unsigned x = 0, done = 0; x < v->comps[k]; x++) {
+         const int o = v->from[k][x] >> 2;
+         unsigned m = 0, zero = 0;
+         Src s = reg(c->out_reg[o]);
+         for (unsigned y = x; y < v->comps[k]; y++) {
+            const int q = v->from[k][y] & 3;
+            if (v->from[k][y] >> 2 != o || done >> y & 1)
+               continue;
+            if (c->wrote[o] >> q & 1) {
+               m |= 1 << y;
+               s.sw[y] = q;
+            } else
+               zero |= 1 << y;
+         }
+         if (m)
+            mov(c, R_OUT + 1 + k, m, s);
+         if (zero)
+            mov(c, R_OUT + 1 + k, zero, lit(0));
+         done |= m | zero;
+      }
+   const int r = tmp(c);
+   Src scale = lit(1), at = lit(0);
+   for (int x = 0; x < 3; x++) {
+      const K view = (K)1 << 63 | (K)(MF_VIEW << 2 | x) << 40;
+      scale.c[x] = view | imm(x == 2 ? 16777215 : 1);
+      at.c[x] = (view + ((K)4 << 40)) | imm(x == 2 ? 16777215 : 1);
+   }
+   put(c, SCL, RCP, r, 8, one(P, 3), none, none);
+   put(c, ALU, MUL, r, 7, P, swz(reg(r), 3, 3, 3, 3), none);
+   put(c, ALU, MAD, R_OUT, 15, reg(r), scale, at);
+}
+
+/* After optimise(): what writes a whole output by itself does so directly, else
+   a copy. The position's is the last, END */
+static void
+write_out(struct cc *c)
+{
+   for (int o = c->vkey->varyings; o >= 0; o--) {
+      const unsigned m = o ? (1u << c->vkey->comps[o - 1]) - 1 : 15;
+      const int r = R_OUT + o;
+      int at = -1, writers = 0;
+      bool read = false;
+      for (int n = 0; n < c->n; n++) {
+         if (c->i[n].dst == r) {
+            at = n;
+            writers++;
+         }
+         for (int k = 0; k < 3; k++)
+            read |= reads(&c->i[n], k) && c->i[n].s[k].reg == r;
+      }
+      bool own = writers == 1 && !read && c->i[at].kind == ALU &&
+                 c->i[at].mask == m;
+      for (int n = at + 1; !o && own && n < c->n; n++)
+         for (int k = 0; k < 3; k++)
+            own &= !reads(&c->i[at], k) || c->i[n].dst != c->i[at].s[k].reg;
+      if (!own) {
+         Ins *e = put(c, o ? OUT_ : END, MAX_, -1, m, reg(r), reg(r), none);
+         e->dup = true;
+         e->n = o;
+         continue;
+      }
+      Ins e = c->i[at];
+      e.kind = o ? OUT_ : END;
+      e.dst = -1;
+      e.n = o;
+      if (!o) {
+         memmove(&c->i[at], &c->i[at + 1], (c->n - at - 1) * sizeof e);
+         at = c->n - 1;
+      }
+      c->i[at] = e;
+   }
+}
+
+static bool
+compile(const struct tgsi_token *tokens, const struct mf_key *key,
+        const struct mf_vkey *vkey, struct mf_prog *p)
+{
+   struct cc c = {.p = p, .key = key, .vkey = vkey};
    struct tgsi_shader_info info;
    struct tgsi_parse_context t;
    int inputs = 0, blk = 0, depth[32] = {0}, nd = 0;
    memset(p, 0, sizeof *p);
    tgsi_scan_shader(tokens, &info);
    c.ntemp = info.file_max[TGSI_FILE_TEMPORARY] + 1;
-   c.regs = c.nreal = R_TEMP + c.ntemp;
+   c.regs = c.nreal = R_TEMP + c.ntemp + (vkey ? info.num_outputs : 0);
    c.nimm = info.immediate_count;
    if (c.regs > MAXR / 2) {
       BAD(&c, "too many temporaries");
@@ -2906,7 +3066,8 @@ mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,
    for (int pass = 0; pass < 3; pass++)
       for (unsigned k = 0; k < info.num_inputs; k++) {
          int s = info.input_semantic_name[k],
-             cls = s == TGSI_SEMANTIC_POSITION ? 1
+             cls = vkey                        ? 0
+                   : s == TGSI_SEMANTIC_POSITION ? 1
                    : s == TGSI_SEMANTIC_FACE   ? 2
                                                : 0;
          if (cls != pass)
@@ -2928,14 +3089,17 @@ mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,
          }
          unsigned m = info.input_usage_mask[k];
          p->var[p->varyings++] =
-            (struct mf_varying){s, info.input_semantic_index[k],
+            (struct mf_varying){vkey ? TGSI_SEMANTIC_GENERIC : s,
+                                vkey ? k : info.input_semantic_index[k],
                                 m & 8   ? 4
                                 : m & 4 ? 3
                                 : m & 2 ? 2
                                         : 1,
                                 {0}, {0, 1, 2, 3}};
       }
-   for (unsigned k = 0; k < info.num_outputs;
+   for (unsigned k = 0; k < info.num_outputs && vkey; k++)
+      c.out_reg[k] = R_TEMP + c.ntemp + k;
+   for (unsigned k = 0; k < info.num_outputs && !vkey;
         k++) { /* colours past the first have nowhere to go */
       c.out_reg[k] =
          R_OUT + (info.output_semantic_name[k] == TGSI_SEMANTIC_COLOR
@@ -2979,9 +3143,13 @@ mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,
          for (int k = 0; k < i->Instruction.NumSrcRegs; k++)
             note(&c, i->Src[k].Register.File, i->Src[k].Register.Index,
                  depth[nd]);
-         for (int k = 0; k < i->Instruction.NumDstRegs; k++)
+         for (int k = 0; k < i->Instruction.NumDstRegs; k++) {
             note(&c, i->Dst[k].Register.File, i->Dst[k].Register.Index,
                  depth[nd]);
+            if (i->Dst[k].Register.File == TGSI_FILE_OUTPUT)
+               c.wrote[i->Dst[k].Register.Index] |=
+                  i->Dst[k].Register.WriteMask;
+         }
          if (op == TGSI_OPCODE_IF || op == TGSI_OPCODE_UIF) {
             if (nd == 31)
                BAD(&c, "branches too deep");
@@ -2990,6 +3158,13 @@ mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,
          }
       }
       tgsi_parse_free(&t);
+   }
+   for (int n = 0; n < c.n && vkey; n++)
+      if (c.i[n].kind == TEX || c.i[n].kind == KILL)
+         BAD(&c, "a texture or KILL");
+   if (vkey && !c.fail) {
+      affine(&c, c.out_reg[vkey->pos]);
+      outputs(&c);
    }
    if (!c.fail)
       unroll(&c);
@@ -3003,7 +3178,10 @@ mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,
       free(any);
       Ins *e =
          c.n ? &c.i[c.n - 1] : NULL; /* the last instruction gives the colour */
-      if (e && e->kind == ALU && e->dst == R_OUT && e->mask == 15) {
+      if (vkey) {
+         write_out(&c);
+         e = &c.i[c.n - 1];
+      } else if (e && e->kind == ALU && e->dst == R_OUT && e->mask == 15) {
          e->kind = END;
          e->dst = -1;
       } else if (two_parts(&c))
@@ -3013,7 +3191,7 @@ mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,
          e = put(&c, END, MAX_, -1, 15, o, o, none);
          e->dup = true;
       }
-      if (c.n > 1 && e->op == MAX_ && e->dup && !e->sat && !e->s[0].k &&
+      if (!vkey && c.n > 1 && e->op == MAX_ && e->dup && !e->sat && !e->s[0].k &&
           !e->s[0].neg && !e->s[0].abs) { /* which may be the one before */
          Ins *q = e - 1;
          const uint8_t *w = e->s[0].sw;
@@ -3075,6 +3253,8 @@ mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,
          early(&c);
       if (!c.fail)
          finish(&c, inputs);
+      if (vkey && !c.fail && !p->varyings)
+         BAD(&c, "no inputs");
    }
    free(c.i);
    free(c.where);
@@ -3091,6 +3271,20 @@ mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,
       memcpy(p->error, e, 96);
    }
    return !c.fail;
+}
+
+bool
+mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,
+           struct mf_prog *p)
+{
+   return compile(tokens, key, NULL, p);
+}
+bool
+mf_compile_vertex(const struct tgsi_token *tokens, const struct mf_key *like,
+                  const struct mf_vkey *vkey, struct mf_prog *p)
+{
+   struct mf_key key = {.dot = like->dot, .narrow = like->narrow, .pack = true};
+   return compile(tokens, &key, vkey, p);
 }
 
 void

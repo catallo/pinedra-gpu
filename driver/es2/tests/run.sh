@@ -13,6 +13,8 @@
 # 2. The scenes: scenes.c draws each scene with the driver on the C model of the core (PND_ES2_GPU=model); each
 #    picture must have its recorded SHA-256 (check_scenes.py, goldens.json; without NEON, goldens_nodirect.json over
 #    it). The same scenes drawn by softpipe are compared with them for information (compare.py).
+#    With PND_ES2_VERTS=2 (vertices shaded by the GPU, mf_verts.c) the scenes, drawn from buffer objects, and those of
+#    verts.c, a camera moving through a landscape, are the same but for a few pixels.
 # 3. The pictures left to the scaler, depth and stencil loaded and kept, the alpha of RGB textures, the names that the
 #    extension string must not have (extensions.c), and Pinedra's
 #    performance overlay at the swap (overlay.c, check_overlay.py): the program's next frame as without it, the panel
@@ -43,6 +45,8 @@ echo "== The same with varyings that have equal and constant components, for a c
 python3 -B $T/test_compiler.py $H/mf_compile_test --random=$N --folds=$N --dot --early --grey --link || bad=1
 echo "== The same for a core of level 9 (varyings share registers, one also with the coordinates of a texel)"
 python3 -B $T/test_compiler.py $H/mf_compile_test --random=$N --folds=$N --dot --early --grey --pack --link || bad=1
+echo "== Vertex shaders as programs of the core (level 11)"
+python3 -B $T/test_vertex_compiler.py $H/mf_compile_test $N || bad=1
 echo "== The scenes: the driver on the C model against their goldens"
 export LD_LIBRARY_PATH=$H/lib LIBGL_DRIVERS_PATH=$H/lib/dri EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1
 for d in pinedra softpipe; do
@@ -55,6 +59,19 @@ echo "== The same with the work on the vertices in pieces, the last first (PND_E
 O=/w/es2/scenes/pieces; rm -rf $O; mkdir -p $O
 GALLIUM_DRIVER=pinedra PND_ES2_GPU=model PND_ES2_HELP=2 $H/scenes $O > $O.log 2>&1 || { tail $O.log; bad=1; }
 python3 -B $T/check_scenes.py $O || bad=1
+echo "== Vertices shaded by the GPU (PND_ES2_VERTS=2): the pictures of the CPU, but for 0.1 % of the pixels"
+O=/w/es2/scenes/verts; rm -rf $O; mkdir -p $O/cpu $O/gpu $O/cam_cpu $O/cam_gpu
+export GALLIUM_DRIVER=pinedra PND_ES2_GPU=model BUFFERS=1
+$H/scenes $O/cpu > $O/cpu.log 2>&1 && PND_ES2_VERTS=2 $H/scenes $O/gpu > $O/gpu.log 2>&1 || bad=1
+$H/verts $O/cam_cpu > $O/cam_cpu.log 2>&1 && PND_ES2_VERTS=2 $H/verts $O/cam_gpu > $O/cam_gpu.log 2>&1 || bad=1
+unset GALLIUM_DRIVER PND_ES2_GPU BUFFERS
+python3 -B $T/check_scenes.py $O/cpu || bad=1
+for k in "" cam_; do
+    python3 -B $T/compare.py $O/${k}cpu $O/${k}gpu > $O/$k.txt || bad=1
+    awk "/over 16/ && \$8 > 0.1 { print \"too many pixels differ: \" \$0; b = 1 } END { exit b }" $O/$k.txt || bad=1
+    # some of the triangles, or nothing was tested; the camera also has some outside and some that are clipped
+    grep "draws shaded by the GPU" $O/${k}gpu.log | awk -v k="$k" "{ d += \$2; o += \$12; a += \$15 } END { print d, \"draws,\", o, \"triangles outside,\", a, \"left to the CPU\"; exit !(d > 0 && (k == \"\" || (o > 0 && a > 0))) }" || bad=1
+done
 echo "== The pictures left to the scaler (PND_ES2_SCALER=1)"
 # the driver decides it in its direct path (mf_direct.c), which needs NEON: on a PC without it (x86) every picture
 # is drawn, so there is nothing to check

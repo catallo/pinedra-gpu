@@ -17,6 +17,8 @@ int main(void)
     size_t n = 0;
     bool on = false;
     struct mf_key key = {0};
+    struct mf_vkey vkey = {0}; /* "VKEY pos n", then for each varying its components and where they come from: vertex programs */
+    bool vertex = false;
     for (int i = 0; i < 8; i++)
         for (int k = 0; k < 4; k++)
             key.swz[i][k] = k;
@@ -54,7 +56,19 @@ int main(void)
             key.ones = atoi(line + 5);
             continue;
         }
-        if (!strcmp(line, "FRAG\n")) {
+        if (!strncmp(line, "VKEY", 4)) {
+            char *e = line + 4;
+            vertex = true;
+            vkey.pos = strtoul(e, &e, 10);
+            vkey.varyings = strtoul(e, &e, 10);
+            for (int k = 0; k < vkey.varyings; k++) {
+                vkey.comps[k] = strtoul(e, &e, 10);
+                for (int x = 0; x < vkey.comps[k]; x++)
+                    vkey.from[k][x] = strtoul(e, &e, 10);
+            }
+            continue;
+        }
+        if (!strcmp(line, "FRAG\n") || !strcmp(line, "VERT\n")) {
             on = true;
             n = 0;
         }
@@ -70,7 +84,7 @@ int main(void)
             printf("bad text\n");
             continue;
         }
-        if (!mf_compile(tok, &key, &p)) {
+        if (!(vertex ? mf_compile_vertex(tok, &key, &vkey, &p) : mf_compile(tok, &key, &p))) {
             printf("error %s\n", p.error);
             continue;
         }
@@ -102,7 +116,9 @@ int main(void)
         if (p.narrow)
             printf(" N");
         struct mf_link l;
-        if (mf_links(tok, &l, 1))
+        if (vertex)
+            printf(" A%d %llx", p.affine, (unsigned long long)p.on);
+        else if (mf_links(tok, &l, 1))
             printf(" L%x", l.link);
         printf("\n");
         mf_prog_free(&p);

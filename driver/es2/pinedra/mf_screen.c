@@ -254,7 +254,7 @@ spoil(struct mf_screen
 uint32_t
 mf_give(struct mf_context *c, bool last)
 {
-   static const uint8_t len[10] = {1, 2, 4, 1, 1, 3, 9, 4, 2, 3};
+   static const uint8_t len[11] = {1, 2, 4, 1, 1, 3, 9, 4, 2, 3, 7};
    struct mf_screen *s = c->screen;
    mtx_lock(&s->lock);
    if (s->partial != c)
@@ -935,6 +935,9 @@ mf_create_screen(struct sw_winsys *w)
                (!s->hw || i.level >= 8); /* one clock a quad for an instruction
                                             that writes one component or two */
    s->grey = s->narrow && (!s->hw || i.level >= 10); /* and for a grey END */
+   s->verts = !s->hw || i.level >= 11
+                 ? debug_get_num_option("PND_ES2_VERTS", 0)
+                 : 0; /* vertex programs on the GPU */
    s->parts = debug_get_num_option(
       "PND_ES2_PARTS",
       !s->hw || i.level >= 3

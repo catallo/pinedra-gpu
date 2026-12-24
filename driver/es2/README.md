@@ -77,6 +77,7 @@ results.
 | `PND_ES2_SIGS=0` | No signatures in the clear maps: the core writes a tile out that memory holds already, but for the clear map's colour (cores of level 6) |
 | `PND_ES2_CMAP=0` | No clear maps (SPEC_ES2 §7): the core writes every tile out, also one that holds the clear's colour in memory already (cores of level 5) |
 | `PND_ES2_PARTS=n` | Give the core a frame in parts of at least n triangles, so that it starts drawing sooner (200 from level 3 on; 0: whole frames) |
+| `PND_ES2_VERTS=1` | Draws whose buffers have not changed for two pictures: their vertices are shaded by the GPU (`mf_verts.c`). Only the models can do it, no core yet (level 11); off without it. 2, for tests: from the first picture on and for small draws too, with a line at the end that counts them |
 | `PND_ES2_HELP=0` | A large draw's vertices on the program's CPU alone; without it a second thread takes pieces of them when its CPU is free (`mf_help.c`) |
 | `PND_ES2_LINK=0` | Send a varying's components also where they are equal or constant |
 | `PND_ES2_PACK=0`, `PND_ES2_NARROW=0` | Each varying in a register of its own, also on a core of level 9; no instructions of one clock (level 8, for a grey colour level 10) |

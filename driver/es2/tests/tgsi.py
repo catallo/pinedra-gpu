@@ -65,8 +65,9 @@ def div(a, b):
     return a / b if b else math.copysign(1.8e19, a)
 
 
-def run(sh, inp, const, texture, maxsteps=200000):
-    """One pixel. inp: input vectors; const(index, component); texture(samp, s, t) -> 4 floats. Returns (killed, colour)"""
+def run(sh, inp, const, texture, maxsteps=200000, whole=False):
+    """One pixel. inp: input vectors; const(index, component); texture(samp, s, t) -> 4 floats. Returns (killed, colour); whole:
+    all outputs by number"""
     T, O, pc, steps = {}, {0: [0.0] * 4}, 0, 0
     code = sh.code
     stack = []
@@ -135,7 +136,7 @@ def run(sh, inp, const, texture, maxsteps=200000):
             raise RuntimeError("endless loop")
         pc += 1
         if op == "END":
-            return False, O[0]
+            return O if whole else (False, O[0])
         if op in ("IF", "UIF"):
             if not rd(src[0])[0]:
                 pc = match[pc - 1] + 1

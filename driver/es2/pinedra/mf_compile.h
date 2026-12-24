@@ -67,10 +67,27 @@ struct mf_prog {
    unsigned inputs;
    struct mf_varying
       all[8]; /* the shader's, the same for every key */
+   /* vertex programs: var are the vertices' inputs, all's index the attribute.
+    * affine: the clip position is a matrix times attributes, plus a constant;
+    * on: the attributes' components it takes, bit 4 * index + component */
+   bool affine;
+   uint64_t on;
    char error[96];
 };
 bool mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,
                 struct mf_prog *p);
+/* A vertex shader as a program of the core's (SPEC_ES2 4.1): what it writes are
+ * the varyings of one fragment program. varyings: how many, with comps
+ * components, of which each is an output of the shader * 4 + component; pos: the
+ * output that is the position. The program divides by w and applies the viewport,
+ * whose scale and translation are the uniforms MF_VIEW and MF_VIEW + 1 */
+#define MF_VIEW 0xFFF0
+struct mf_vkey {
+   uint8_t varyings, pos, comps[8], from[8][4];
+};
+bool mf_compile_vertex(const struct tgsi_token *tokens,
+                       const struct mf_key *key, const struct mf_vkey *vkey,
+                       struct mf_prog *p);
 /* A vertex shader's outputs: link as in mf_key, of up to n of them. Gives their
  * number, 0 if it has branches */
 struct mf_link {

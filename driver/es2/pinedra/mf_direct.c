@@ -539,8 +539,8 @@ mf_direct_light(struct mf_context *c, const uint16_t *t, unsigned tris)
  * its draws (c->guard), as far as the GPU's guard band takes positions
  * (±8192 pixels, SPEC F3), less the margin set_viewport() keeps; else up to the
  * viewport's edge. The plane is x <= w / g (and y, with the other axis's) */
-static float
-guard(const struct mf_context *c, int axis)
+float
+mf_direct_guard(const struct mf_context *c, int axis)
 {
    const float s = fabsf(c->viewport.scale[axis]),
                t = fabsf(c->viewport.translate[axis]);
@@ -868,7 +868,7 @@ shade_part(void *data, unsigned from, unsigned to, unsigned who)
                      magic = vdupq_n_f32(12582912);
    const int32x4_t mbits = vdupq_n_s32(0x4B400000);
    const bool half = r->clip_halfz;
-   const float32x4_t gx = vdupq_n_f32(guard(c, 0)), gy = vdupq_n_f32(guard(c, 1));
+   const float32x4_t gx = vdupq_n_f32(mf_direct_guard(c, 0)), gy = vdupq_n_f32(mf_direct_guard(c, 1));
    const unsigned ucp = r->clip_plane_enable;
    float32x4_t up[2][4];
    for (unsigned k = 0; k < 2; k++)
@@ -984,12 +984,44 @@ shade_part(void *data, unsigned from, unsigned to, unsigned who)
 }
 
 /* Fills c->batch. False: the draw module's turn, nothing has been done */
+const char *
+mf_direct_plain(const struct mf_context *c, const struct pipe_draw_info *info)
+{
+   const struct pipe_rasterizer_state *r = &c->rast->draw;
+   const struct tgsi_shader_info *s = &c->vs->draw->info;
+   const unsigned size = info->index_size;
+   if (!mf_triangles(info->mode, 12))
+      return "points and lines";
+   if (info->instance_count != 1 || info->view_mask ||
+       (size && info->primitive_restart))
+      return "instances and restarted strips";
+   if (r->fill_front != PIPE_POLYGON_MODE_FILL ||
+       r->fill_back != PIPE_POLYGON_MODE_FILL || r->flatshade ||
+       r->flatshade_first || r->poly_stipple_enable || r->clamp_vertex_color)
+      return "unfilled or flat polygons";
+   /* GL's user clip planes on the position (glClipPlane: Neverball's
+    * reflections), the first two: bits 6 and 7 of a vertex's mask, as the draw
+    * module's */
+   if (r->clip_plane_enable & ~3u)
+      return "more than two clip planes";
+   if (!r->depth_clip_near || !r->depth_clip_far ||
+       s->num_written_clipdistance || s->num_written_culldistance ||
+       s->writes_clipvertex || s->writes_edgeflag || s->writes_viewport_index)
+      return "special clipping";
+   if (c->draw->identity_viewport ||
+       s->properties[TGSI_PROPERTY_VS_WINDOW_SPACE_POSITION])
+      return "window coordinates";
+   const float *sc = c->viewport.scale, *tr = c->viewport.translate;
+   if (!(fabsf(sc[0]) + fabsf(tr[0]) < 16000 &&
+         fabsf(sc[1]) + fabsf(tr[1]) < 16000))
+      return "a huge viewport";
+   return NULL;
+}
 bool
 mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
                 const struct pipe_draw_start_count_bias *d)
 {
    struct mf_batch *b = &c->batch;
-   const struct pipe_rasterizer_state *r = &c->rast->draw;
    const struct draw_context *draw = c->draw;
    const struct tgsi_shader_info *s = &c->vs->draw->info;
    struct mf_attr *const at = b->at;
@@ -1005,29 +1037,10 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
       b->tris = 0;
       return true;
    }
-   if (info->instance_count != 1 || info->view_mask ||
-       (size && info->primitive_restart))
-      return no(c, "instances and restarted strips");
-   if (r->fill_front != PIPE_POLYGON_MODE_FILL ||
-       r->fill_back != PIPE_POLYGON_MODE_FILL || r->flatshade ||
-       r->flatshade_first || r->poly_stipple_enable || r->clamp_vertex_color)
-      return no(c, "unfilled or flat polygons");
-   /* GL's user clip planes on the position (glClipPlane: Neverball's
-    * reflections), the first two: bits 6 and 7 of a vertex's mask, as the draw
-    * module's */
-   if (r->clip_plane_enable & ~3u)
-      return no(c, "more than two clip planes");
-   if (!r->depth_clip_near || !r->depth_clip_far ||
-       s->num_written_clipdistance || s->num_written_culldistance ||
-       s->writes_clipvertex || s->writes_edgeflag || s->writes_viewport_index)
-      return no(c, "special clipping");
-   if (draw->identity_viewport ||
-       s->properties[TGSI_PROPERTY_VS_WINDOW_SPACE_POSITION])
-      return no(c, "window coordinates");
+   const char *const why = mf_direct_plain(c, info);
+   if (why)
+      return no(c, why);
    const float *sc = c->viewport.scale, *tr = c->viewport.translate;
-   if (!(fabsf(sc[0]) + fabsf(tr[0]) < 16000 &&
-         fabsf(sc[1]) + fabsf(tr[1]) < 16000))
-      return no(c, "a huge viewport");
    if (!mf_vs_ready(c->vs, c->cb[0].size))
       return no(c, "an interpreted shader");
    const unsigned nin = s->num_inputs, nout = s->num_outputs;
@@ -1148,7 +1161,8 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
       if ((uint64_t)first + n > limit)
          return no(c, "vertices beyond the buffer");
       b->nin = nin;
-      const unsigned u = c->screen->dedup && info->mode == PIPE_PRIM_TRIANGLES &&
+      const unsigned u = c->screen->dedup && !c->split &&
+                               info->mode == PIPE_PRIM_TRIANGLES &&
                                count >= DEDUP_MIN
                             ? dedup(c, gen, first, count)
                             : 0;
@@ -1711,7 +1725,7 @@ mf_direct_clip(struct mf_context *c, const uint16_t *tri, unsigned n)
    struct draw_context *draw = c->draw;
    const bool half = c->rast->draw.clip_halfz;
    const float *sc = c->viewport.scale, *tr = c->viewport.translate;
-   const float gx = guard(c, 0), gy = guard(c, 1); /* as mf_direct_shade() */
+   const float gx = mf_direct_guard(c, 0), gy = mf_direct_guard(c, 1); /* as mf_direct_shade() */
    const float plane[6][4] = {{-gx, 0, 0, 1}, {gx, 0, 0, 1},
                               {0, -gy, 0, 1}, {0, gy, 0, 1},
                               {0, 0, 1, 1},   {0, 0, -1, 1}};
@@ -1777,6 +1791,16 @@ mf_direct_clip(struct mf_context *c, const uint16_t *tri, unsigned n)
    memcpy(draw->plane, kept, sizeof kept);
 }
 #else
+const char *
+mf_direct_plain(const struct mf_context *c, const struct pipe_draw_info *info)
+{
+   return "no NEON";
+}
+float
+mf_direct_guard(const struct mf_context *c, int axis)
+{
+   return 1;
+}
 bool
 mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
                 const struct pipe_draw_start_count_bias *d)

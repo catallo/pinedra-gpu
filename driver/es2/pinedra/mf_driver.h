@@ -37,6 +37,24 @@ mf_depth24(float z)
    return (int32_t)(uint32_t)(m + .5f);
 }
 
+/* the GPU's numbers: 7 bits of exponent, 16 of mantissa */
+static inline uint32_t
+mf_f24(float x)
+{
+   uint32_t u;
+   memcpy(&u, &x, 4);
+   const uint32_t s = u >> 8 & 0x800000;
+   int e = (int)(u >> 23 & 255) - 127 + 63;
+   uint32_t m = (u & 0x7FFFFF) + 0x40; /* to nearest: 23 to 16 bits */
+   if (!(u << 1))
+      return 0;
+   if (m >> 23) {
+      m = 0;
+      e++;
+   }
+   return e <= 0 ? 0 : e > 127 ? s | 0x7FFFFF : s | e << 16 | m >> 7;
+}
+
 enum {
    MF_UNITS = 8,
    MF_MAX_SIZE = 4096,
@@ -83,6 +101,8 @@ struct mf_screen {
    struct pnd_es2 *gpu;
    struct mf_hw *hw;
    bool debug, stats, sync, overflow, dot, early, narrow, grey, pack, link, astc, minmax;
+   int verts; /* PND_ES2_VERTS: vertex programs on the GPU (level 11). 2: for tests,
+                 of every draw, and from the first picture on */
    int parts, trace, less, direct, plain, dump, scaler, dedup, help;
    int ahead;      /* PND_ES2_AHEAD: pictures the program may be ahead of the GPU by
                       without vertical sync, 1 or 2: screen() */
@@ -191,6 +211,50 @@ struct mf_fs {
    struct mf_link in[8]; /* its varyings, in the order of mf_prog.all */
    unsigned nin;
 };
+/* vertex programs on the GPU, mf_verts.c */
+enum {
+   MF_DEPS = 8, /* components of attributes a position may depend on */
+   MF_BOX = 256 /* triangles in a box */
+};
+enum { MF_OUT, MF_IN, MF_ACROSS };
+struct mf_vdep {
+   uint8_t attr, comp, word;
+};
+struct mf_vprog {
+   struct mf_vkey key;
+   struct mf_prog p;
+   uint32_t addr;
+   bool ok;
+   unsigned deps, words; /* a vertex's in the GPU's memory, before padding */
+   struct mf_vdep dep[MF_DEPS];
+   struct mf_vprog *next;
+};
+struct mf_box {
+   float lo[MF_DEPS], hi[MF_DEPS];
+   uint16_t first, last; /* vertices its triangles have */
+};
+/* a draw with the same buffers, unchanged, and the same inputs of its program */
+struct mf_still_key {
+   struct {
+      const uint8_t *p;
+      uint32_t gen, stride, f, zero;
+   } at[16];
+   const uint8_t *elts;
+   uint64_t on;
+   uint32_t gen, start, count, mode, size, bias;
+   uint8_t comps[8], from[8][4];
+};
+struct mf_still {
+   struct mf_still *next;
+   struct mf_still_key key;
+   uint64_t since, picture, seq; /* first and last seen; the frame that reads it */
+   bool no;                      /* not to be had */
+   uint32_t va, ia, vbytes, ibytes;
+   unsigned n, tris, boxes;
+   struct mf_box *box;
+   float mid[MF_DEPS], half[MF_DEPS];
+};
+struct mf_stills;
 struct mf_vs_code; /* a vertex shader as ARM code, mf_vs.c */
 struct mf_vs {
    struct tgsi_token *tokens;
@@ -198,6 +262,7 @@ struct mf_vs {
    struct mf_vs_code *code, *lean;
    struct mf_link link[PIPE_MAX_SHADER_OUTPUTS];
    unsigned links;
+   struct mf_vprog *progs;
 }; /* lean: gives the position only. NULL if that saves little */
 bool mf_vs_ready(struct mf_vs *, unsigned const_bytes);
 float *mf_vs_places(struct mf_vs *, bool lean,
@@ -336,6 +401,16 @@ struct mf_context {
    char note[32768]; /* PND_ES2_TRACE: a frame's draws, some hundred */
    unsigned noted;
    struct mf_batch batch;
+   struct mf_stills *stills;
+   /* vertices on the GPU. exact: a draw wanted the same depth as another, which
+    * the CPU's and the GPU's positions do not give. split: in a part of a draw
+    * that is left to the CPU */
+   bool exact, split;
+   uint8_t *way;
+   unsigned way_room;
+   struct {
+      unsigned long long draws, tris, out, across, verts, built;
+   } gv;
    /* the frame, or part of one, being collected */
    uint32_t *cmd;
    unsigned ncmd, cmd_room;
@@ -534,7 +609,20 @@ struct pipe_context *mf_create_context(struct pipe_screen *, void *priv,
 void mf_flush(struct mf_context *);
 void mf_forget(struct mf_context *); /* the open frame is not drawn */
 void mf_turn(struct mf_resource *);
+/* mf_verts.c */
+struct mf_vprog *mf_vprog(struct mf_context *, const struct mf_prog *);
+void mf_vprogs_free(struct mf_context *, struct mf_vs *);
+struct mf_still *mf_still(struct mf_context *, const struct mf_vprog *,
+                          const struct pipe_draw_info *,
+                          const struct pipe_draw_start_count_bias *);
+unsigned mf_still_ways(struct mf_context *, const struct mf_still *,
+                       const struct mf_vprog *, uint8_t *way);
+void mf_stills_free(struct mf_context *);
 /* mf_direct.c */
+/* why a draw is none for mf_direct_shade(), NULL if it is */
+const char *mf_direct_plain(const struct mf_context *,
+                            const struct pipe_draw_info *);
+float mf_direct_guard(const struct mf_context *, int axis);
 bool mf_direct_shade(struct mf_context *, const struct pipe_draw_info *,
                      const struct pipe_draw_start_count_bias *);
 void mf_direct_triangles(struct mf_context *, uint16_t *t, unsigned cull,
