@@ -197,6 +197,19 @@ the identity "PNDR".
 - `ports/tools/sdl_es2_test.c` checks the three kinds of context, the swap
   intervals, a resized window and the 2D renderer.
 
+## On a core without OpenGL (2026-12-23)
+
+SDL takes a core by its interface level (`doc/CORE.md` §6, "Levels"), so it
+also starts on Pinedra GPU SPEC VR2 (identity "PVR2") from that core's level 2
+on, and on any later core that writes the word at 0xC0.
+
+- **What works:** the "pinedra" video driver with its window and display
+  modes, keyboard, mouse, game controllers and sound, as on the GL core. The
+  program sends its frames to the core itself.
+- **What does not:** OpenGL (a window with `SDL_WINDOW_OPENGL` gives the error
+  "The loaded Pinedra core has no OpenGL"), and what SDL draws with it: its 2D
+  renderer ("Couldn't find matching render driver") and a window's surface.
+
 ## Switches for comparisons
 
 | Environment | Effect |
