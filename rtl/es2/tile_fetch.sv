@@ -2,7 +2,7 @@
 // sequencer, on a DDR master of its own. The commands and words that it gives are those of rtl/core/rec_fetch.sv:
 //
 //   TILE  a tile with records starts (its position)
-//   REC   a record: its groups of three words follow in the word FIFO
+//   REC   a record: its groups follow in the word FIFO, two words (header; a plane each) or three (the edges, twice)
 //   TEND  the tile's last record was the one before
 //   DONE  the frame's last tile was the one before
 //
@@ -13,13 +13,13 @@
 //   records  the entries of the oldest place, a read for each. A list's further chunks (15 records each) are read into the
 //            same place, and waited for
 //
-// The answers come in the order of the reads; a tag says what each is. A triangle's record is 15 words and three for each
+// The answers come in the order of the reads; a tag says what each is. A triangle's record is 12 words and two for each
 // component that its header names; what the last line has beyond them is not read, as far as the entry says, or dropped.
 //
 // State snapshots (doc/CORE.md §4) are read here as well: a record whose snapshot index differs from the record's before it
 // has its snapshot read as soon as its header is in, into a FIFO of its own.
 module tile_fetch #(
-    parameter int GD = 128,                 // record groups buffered (a power of two), 3 words each
+    parameter int GD = 128,                 // record groups buffered (a power of two), 3 words at most
     parameter int RO = 4,                   // reads out when a record's may follow
     parameter int AO = 8,                   // ... when one of the table or of a list may
     parameter int SNAP_GROUPS = 19,         // groups of three words read of a state snapshot, 21 at most
@@ -44,7 +44,7 @@ module tile_fetch #(
     output logic [1:0]  c_kind,
     output logic [6:0]  c_tx, c_ty,
     output logic [3:0]  c_lines,
-    // record words, a group of three at a time: word 3g in [63:0], 3g + 1, 3g + 2 above it
+    // record words, a group at a time, the first word in [63:0]: 0 and 1, 2 to 4, 5 to 7, then two of a plane each
     output logic        d_v,
     input  logic        d_pop,
     output logic [191:0] d_out,
@@ -55,7 +55,7 @@ module tile_fetch #(
 );
     localparam logic [1:0] K_TILE = 2'd0, K_REC = 2'd1, K_TEND = 2'd2, K_DONE = 2'd3;
     localparam logic [1:0] T_REC = 2'd0, T_SNAP = 2'd1, T_LIST = 2'd2, T_TABLE = 2'd3;
-    localparam int RW = $clog2(3 * GD + 1);
+    localparam int RW = $clog2(GD + 1);
 
     // ------------------------------------------------------------------ FIFOs of commands and of read tags
     logic        cq_wr;
@@ -73,28 +73,24 @@ module tile_fetch #(
 
     // ------------------------------------------------------------------ beats in: records and snapshots into groups
     logic [6:0]  ub;                        // beat of the current read
-    logic [6:0]  nw;                        // words of the record being received
     logic [1:0]  gm;                        // place of the next word in its group
     logic [127:0] gb;                       // the group's words so far
     wire         rec_beat = m_dout_ready && tag.kind == T_REC;
     wire         snap_beat = m_dout_ready && tag.kind == T_SNAP;
     wire         header = rec_beat && ub == 7'd0;
     wire         is_clr = m_dout[3:0] == 4'd1;
-    wire  [6:0]  nw0 = is_clr ? 7'd1 : 7'd15 + 7'(m_dout[62:57]) + 7'({m_dout[62:57], 1'b0});
-    wire  [6:0]  ncur = (ub == 7'd0) ? nw0 : nw;
-    wire         keep = (rec_beat && (ub < ncur)) || snap_beat;
-    wire         gend = keep && (gm == 2'd2 || (rec_beat && ub + 7'd1 == ncur));
+    logic        clr;                       // the record being received is one: its first word is all of it
+    wire         keep = (rec_beat && !(clr && ub != 7'd0)) || snap_beat;
+    wire         gend = keep && (snap_beat ? gm == 2'd2 : ub == 7'd0 ? is_clr :
+                                 ub[6:3] != 4'd0 ? ub[0] : ub == 7'd1 || ub == 7'd4 || ub == 7'd7);
     wire [191:0] dq_din = (gm == 2'd0) ? {128'd0, m_dout} : (gm == 2'd1) ? {64'd0, m_dout, gb[63:0]} : {m_dout, gb};
-    // the words reserved for the read and not kept, as the groups count them: a clear's group counts three
-    logic [6:0]  hrel;
     always_ff @(posedge clk) begin
-        hrel <= !header ? 7'd0 : tag.beats - (is_clr ? 7'd3 : nw0);
-        if (header) nw <= nw0;
+        if (header) clr <= is_clr;
         if (keep) begin
             if (gend) gm <= 2'd0;
             else begin gm <= gm + 2'd1; gb[64*gm +: 64] <= m_dout; end
         end
-        if (rst) begin gm <= 2'd0; hrel <= 7'd0; end
+        if (rst) gm <= 2'd0;
     end
     sync_fifo #(.W(192), .DEPTH(GD)) u_dq (.clk, .rst, .wr(gend && rec_beat), .din(dq_din), .pop(d_pop),
         .dout(d_out), .dvalid(d_v), .count());
@@ -153,12 +149,14 @@ module tile_fetch #(
     logic [3:0]  k;                         // entry of the chunk
     logic [31:0] e; logic e0;               // it; it is 0; the beats of its record
     logic [6:0]  eb;
-    logic [RW-1:0] res;                     // words reserved: in the FIFO (3 a group) or on the way
+    // its groups: 12 + 2n words are 5 + n, and the four that are read of a clear are one
+    wire  [5:0]  eg = eb[6:1] - 6'd1;
+    logic [RW-1:0] res;                     // groups reserved: in the FIFO or on the way
     wire  [31:0] ew = k[0] ? lq[63:32] : lq[31:0];
     assign la = {pr, k[3:1]};
     // a command is pushed two clocks before the count shows it: every push waits below 12 of 16
     wire         cq_room = (cq_count < 5'd12);
-    wire         room = ({1'b0, res} + (RW+1)'(eb) <= (RW+1)'(3 * GD));
+    wire         room = ({1'b0, res} + (RW+1)'(eg) <= (RW+1)'(GD));
 
     // one read a time: a snapshot's, then a list's or the table's, which are short, then a record's, only while every header
     // on its way still finds a place for its snapshot request
@@ -244,7 +242,7 @@ module tile_fetch #(
             ta <= ta + 29'(tb_n); tb_left <= tb_left - 14'(tb_n);
         end
         tb_res <= tb_res + (t_issue ? 6'(tb_n) : 6'd0) - 6'(tb_pop);
-        res <= res + (r_issue ? RW'(eb) : '0) - RW'(hrel) - ((d_pop && d_v) ? RW'(3) : '0);
+        res <= res + (r_issue ? RW'(eg) : '0) - RW'(d_pop && d_v);
         // a snapshot read: 3 SNAP_GROUPS words at state_base + SNAP_BYTES * index
         if (s_issue) begin
             sa = state_base + {sr_idx, {$clog2(SNAP_BYTES){1'b0}}};

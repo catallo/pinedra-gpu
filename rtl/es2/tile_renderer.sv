@@ -153,7 +153,7 @@ module tile_renderer #(
     logic [31:0] tile_row_base;              // fb_base + tile_y0 * stride
     logic [31:0] row_addr;                   // byte address of the current row of the tile
     logic [11:0] q_a, q_b, q_c, q_d;         // record box clipped to the tile (first step of the quad range)
-    // received record groups (three words, rec_fetch.sv), registered with their place (stage R0) before use (R1):
+    // received record groups (two or three words, tile_fetch.sv), registered with their place (stage R0) before use (R1):
     // group 0 words 0-2 (header), 1 the edges' values, 2 their slopes (one item a clock: the group stays three clocks),
     // 3 depth, 4 1/w, 5 and later the components
     logic        rg_v;
@@ -208,8 +208,8 @@ module tile_renderer #(
     logic [NB-1:0] ez_inc;                     // per buffer: a record of its tile may raise the depth
     logic signed [64:0] z_kbox;
     // the walker's depth bound, summed and saturated here: 24 bits to the walker instead of two
-    // 65-bit values (2026-11-17); z_p0 is record_prep's fourth item and z_kbox comes from words 2
-    // and 11, both settled long before the record loads
+    // 65-bit values (2026-11-17); z_p0 is plane_prep's fourth item and z_kbox comes from the
+    // depth's slopes; the record loads once both have settled (zb_seen)
     logic [23:0] z_bnd;
     always_ff @(posedge clk) begin
         logic signed [65:0] zs;
@@ -669,7 +669,7 @@ module tile_renderer #(
     assign out_offscreen = offscreen;
 
     always_ff @(posedge clk) begin
-        done <= 1'b0; prep_start <= 1'b0; rf_start <= 1'b0; item_valid <= 1'b0; rec_load <= 1'b0; st_wr <= 1'b0;
+        done <= 1'b0; prep_start <= 1'b0; rf_start <= 1'b0; rec_load <= 1'b0; st_wr <= 1'b0;
         v_done <= 1'b0; v_go <= 1'b0; v_flush <= 1'b0; vi_ack <= 1'b0;
         if (v_start) v_req <= 1'b1;
         if (v_we && v_i == 3'd5) v_dst <= v_w[31:3];
@@ -920,7 +920,7 @@ module tile_renderer #(
                 state <= S_REC;
             end
         end
-        // ---- receive a record, a group of three words a clock; stream its items into record_prep ----
+        // ---- receive a record, a group a clock; stream its items into record_prep ----
         S_REC: begin
             if (rg_v) begin
                 logic [63:0] w0, w1, w2, w;
@@ -951,17 +951,8 @@ module tile_renderer #(
                     6'd2: begin
                         r_dedx[es] <= w[23:0];
                         r_dedy[es] <= w[55:32];
-                        item_valid <= 1'b1; item_idx <= 6'(es);
-                        item_c0 <= 48'(r_e[es]);
-                        item_c1 <= 48'($signed(w[31:0]));
-                        item_c2 <= 48'($signed(w[63:32]));
                     end
-                    default: begin
-                        item_valid <= 1'b1; item_idx <= rg_k; item_e <= w0[55:48];
-                        item_var <= rg_var; item_comp <= rg_comp;
-                        if (rg_k == 6'd3) begin r_zc1 <= w1[47:0]; r_zc2 <= w2[47:0]; end
-                        item_c0 <= w0[47:0]; item_c1 <= w1[47:0]; item_c2 <= w2[47:0];
-                    end
+                    default: ;                 // planes: into coef_fix
                 endcase
             end
             // the header's group gives the record's length: a clear is that group alone, a
@@ -1252,7 +1243,7 @@ module tile_renderer #(
         if (rst) begin
             v_req <= 1'b0; vm <= 1'b0; v_done <= 1'b0; v_go <= 1'b0; v_flush <= 1'b0; vi_ack <= 1'b0;
             state <= S_IDLE; done <= 1'b0; ddr_rd <= 1'b0; cm_on <= 1'b0; cm_we <= 1'b0; ddr_we <= 1'b0; rx_left <= 8'd0; rx_busy <= 1'b0; r_snap <= 1'b0;
-            prep_start <= 1'b0; item_valid <= 1'b0; rec_load <= 1'b0; st_wr <= 1'b0; dir_mode <= 1'b0;
+            prep_start <= 1'b0; rec_load <= 1'b0; st_wr <= 1'b0; dir_mode <= 1'b0;
             rb_wr <= 1'b0; loaded <= 1'b0; sg_busy <= 1'b0; q_push <= 1'b0; rb_commit <= 1'b0; rb_drop <= 1'b0;
             sig_we <= 2'b00;
             ez_inc <= '0;
@@ -1284,6 +1275,24 @@ module tile_renderer #(
         end
         if (state == S_ENTRY) begin g_k <= 6'd0; nx_var <= 3'd0; nx_comp <= 2'd0; nx_wrap <= 1'b0; end
         if (rst) rg_v <= 1'b0;
+    end
+
+    // The items of a record: the edges from their registers, a plane through coef_fix. Three clocks from a group to its item
+    typedef struct packed { logic v, z, plane; logic [5:0] i; logic [2:0] n; logic [1:0] c; logic signed [7:0] e; } item_t;
+    item_t       it [0:2];
+    logic signed [47:0] fx [3];
+    assign it[0] = {rg_v && rg_k >= 6'd2, rg_k == 6'd3, rg_k != 6'd2, rg_k == 6'd2 ? 6'(es) : rg_k, rg_var, rg_comp, rg[103:96]};
+    coef_fix u_c0 (.clk, .v(rg[95:64]), .z(it[0].z), .c(fx[0]));
+    coef_fix u_c1 (.clk, .v(rg[31:0]),  .z(it[0].z), .c(fx[1]));
+    coef_fix u_c2 (.clk, .v(rg[63:32]), .z(it[0].z), .c(fx[2]));
+    always_ff @(posedge clk) begin
+        it[1] <= it[0]; it[2] <= it[1];
+        item_valid <= it[2].v; item_idx <= it[2].i; item_var <= it[2].n; item_comp <= it[2].c; item_e <= it[2].e;
+        item_c0 <= it[2].plane ? fx[0] : 48'(r_e[it[2].i[1:0]]);
+        item_c1 <= it[2].plane ? fx[1] : 48'(r_dedx[it[2].i[1:0]]);
+        item_c2 <= it[2].plane ? fx[2] : 48'(r_dedy[it[2].i[1:0]]);
+        if (it[2].v && it[2].z) begin r_zc1 <= fx[1]; r_zc2 <= fx[2]; end
+        if (rst) begin it[1].v <= 1'b0; it[2].v <= 1'b0; item_valid <= 1'b0; end
     end
 
     // ==================================================================

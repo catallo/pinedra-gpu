@@ -302,3 +302,22 @@ Two ways to save them were measured and left out:
 - Draws in another order: a tile sees nearly each of its states once already. With all draws that write depth sorted by state, 3,847 changes over
   all tiles would remain of 3,886.
 - Snapshots without texture units 2 to 7, 30 words for 57: 2.2 % for Neverball at most, nothing for the others.
+
+## 13. Records with planes of two words
+
+A plane was three words of 48 bits, made from three binary32. The record now keeps the binary32, two words a plane with the exponent, and
+`coef_fix` in front of the renderer makes the fixed point (SPEC_ES2 §4). The zero word 2 is gone too: 12 + 2n words for n components in place
+of 15 + 3n, for two components 16, two lines in place of three. No bit of a picture changes, and the driver does not see it.
+
+`sim/es2_top`, frames that overlap, `+busy=10 +lat=14 +tlat=14 +cmd=8`, the mean without the first two and the last:
+
+| Frame | Before | After | |
+|---|---|---|---|
+| Neverball, 1,024 x 768 | 21.18 ms | 20.28 ms | -4.2 % |
+| glmark2 `build`, 1,920 x 1,080 | 2.47 ms | 2.34 ms | -5.2 % |
+| `shading`, 1,920 x 1,080 | 4.73 ms | 4.53 ms | -4.2 % |
+| `build`, `shading`, 640 x 480 | 2.71, 5.76 ms | 2.68, 5.71 ms | -0.8 % |
+| `texture`, 1,920 x 1,080; `bump`; Celeste's title | 3.14, 16.60, 11.80 ms | 3.13, 16.59, 11.77 ms | up to -0.4 % |
+
+Other seeds of the bench change these by 0.1 %. The last frame of a run must be left out: nothing waits behind it, and work of the vertex unit
+moves between its time and that of the frame before. Synthesis estimates 238 ALMs more. The fit and the DE10-Nano: to do.

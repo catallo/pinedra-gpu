@@ -24,7 +24,7 @@ SAMPLE_OFFSETS_2X = ((64, 64), (192, 192))      # (-4,-4), (4,4) in 1/16 px arou
 
 
 class Plane:
-    __slots__ = ("c0", "c1", "c2")
+    __slots__ = ("c0", "c1", "c2", "f")
 
     def __init__(self, c0, c1, c2):
         self.c0, self.c1, self.c2 = c0, c1, c2
@@ -60,7 +60,9 @@ def plane_f32(u, p, q, inv_area):
 
 def make_plane(u, p, q, inv_area, frac):
     c0, c1, c2 = plane_f32(u, p, q, inv_area)
-    return Plane(quantize(c0, frac), quantize(c1, frac), quantize(c2, frac))
+    p = Plane(quantize(c0, frac), quantize(c1, frac), quantize(c2, frac))
+    p.f = (c0, c1, c2)  # what a record of the ES2 profile keeps
+    return p
 
 
 def setup_triangle(v, state, fb_w, fb_h, flags, tex_enabled):

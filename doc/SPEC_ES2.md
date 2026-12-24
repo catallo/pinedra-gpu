@@ -198,22 +198,22 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
 - **Output 1 + n** is varying n, as binary32. How many components it has says `VARYING_SIZE`, which has to be set before.
 - The packet is done when the last vertex is in memory.
 
-**The record** of a triangle in the bin heap (`CORE.md` §3.2) has 15 + 3n words for n components of varyings in all,
-0 to 32, filled up with zeros to lines of eight words. That is 2 to 14 lines. Its entry in a tile's list has the lines in
+**The record** of a triangle in the bin heap (`CORE.md` §3.2) has 12 + 2n words for n components of varyings in all,
+0 to 32, filled up with zeros to lines of eight words. That is 2 to 10 lines. Its entry in a tile's list has the lines in
 `[3:0]` and in `[5:4]` the padding at the end, in pairs of words, which the renderer does not read.
 
 | Word | Content |
 |---|---|
 | 0 | as `CORE.md` §3.1, but bits 8 and 9 are 0, `[56]` is 1 for a front face, and `[62:57]` is n |
 | 1 | `[11:0]` and `[23:12]` as in the GL core, the rest 0 |
-| 2 | 0 |
-| 3 to 8 | the edges, as in the GL core |
-| 9 to 11 | Z: C0, C1, C2 |
-| 12 to 14 | 1/w |
-| 15 + 3c to 17 + 3c | component c, the varyings' components counted through |
+| 2 to 7 | the edges, as in words 3 to 8 of the GL core |
+| 8, 9 | Z |
+| 10, 11 | 1/w |
+| 12 + 2c, 13 + 2c | component c, the varyings' components counted through |
 
-A coefficient has its 48 bits in `[47:0]`. C0 of 1/w and of a component has the exponent in `[55:48]`. The other bits
-are 0, without the sign extension of the GL core. Where a varying begins says `VARYING_SIZE` in the state.
+A plane's first word is C1 in `[31:0]` and C2 in `[63:32]`, the second C0 in `[31:0]` and, for 1/w and a component, the
+exponent in `[39:32]`; the other bits are 0. A coefficient is the binary32 that setup computed. The renderer makes its 48
+bits of fixed point (SPEC §9.3.7) when it takes the record, so no bit of a picture depends on the format. Where a varying begins says `VARYING_SIZE` in the state.
 
 ## 5. Textures (built)
 
