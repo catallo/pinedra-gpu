@@ -2052,9 +2052,10 @@ on_gpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
    for (unsigned k = 0; k < v->p.varyings; k++)
       bytes += 4 * v->p.var[k].comps;
    bytes = align(bytes, 8);
-   const unsigned n = last - first + 1, slots = g->p.slots;
-   if (kinds >> MF_IN & 1 &&
-       n * bytes + slots * 16 + 8192 > c->arena_size)
+   /* a skinned model's groups have uniforms each */
+   const unsigned n = last - first + 1, slots = g->p.slots, groups = MAX2(t->groups, 1),
+                  uniforms = MAX2(slots, 1) * 16 * groups;
+   if (kinds >> MF_IN & 1 && n * bytes + uniforms + 8192 > c->arena_size)
       return false;
    uint64_t seq = 0;
    uint32_t to = 0;
@@ -2062,7 +2063,7 @@ on_gpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
       const uint8_t way = c->way[b];
       for (e = b + 1; e < t->boxes && c->way[e] == way; e++)
          ;
-      const unsigned tris = MIN2(t->tris, e * MF_BOX) - b * MF_BOX;
+      const unsigned tris = t->groups ? t->tris : MIN2(t->tris, e * MF_BOX) - b * MF_BOX;
       if (way == MF_OUT) {
          c->gv.out += tris;
          continue;
@@ -2078,15 +2079,22 @@ on_gpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
          c->gv.across += tris;
          continue;
       }
-      if (!state(c, n * bytes + slots * 16 + 512))
+      if (!state(c, n * bytes + uniforms + 512))
          break;
       if (seq != c->seq) { /* once for a frame */
-         const uint32_t u = arena(c, MAX2(slots, 1) * 16);
-         uint32_t *o = (uint32_t *)(c->screen->mem + u), sizes = 0;
+         const uint32_t u = arena(c, uniforms);
+         uint32_t own[128 * 4], sizes = 0;
+         uint16_t picked[128 * 4];
+         unsigned npicked = 0;
          for (unsigned k = 0; k < slots * 4; k++) {
             const struct mf_scalar *x = &g->p.slot[k / 4][k % 4];
             const unsigned at = x->index * 4 + x->comp;
-            *o++ = mf_f24(
+            if (!x->imm && t->groups && x->index >= MF_BONE &&
+                x->index < MF_BONE + 1024 * MF_ADDRS) {
+               picked[npicked++] = k;
+               continue;
+            }
+            own[k] = mf_f24(
                x->imm ? x->value
                : x->index == MF_VIEW
                   ? c->viewport.scale[x->comp] * x->value
@@ -2095,17 +2103,30 @@ on_gpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
                : at < c->cb[0].size / 4 ? c->cb[0].data[at] * x->value
                                         : 0);
          }
+         for (unsigned q = 0; q < groups; q++) {
+            for (unsigned j = 0; j < npicked; j++) {
+               const unsigned k = picked[j];
+               const struct mf_scalar *x = &g->p.slot[k / 4][k % 4];
+               const unsigned pick = x->index - MF_BONE,
+                              at = (t->group[q].at[pick >> 10] + (pick & 1023)) * 4 + x->comp;
+               own[k] = mf_f24(at < c->cb[0].size / 4 ? c->cb[0].data[at] * x->value : 0);
+            }
+            memcpy(c->screen->mem + u + q * slots * 16, own, slots * 16);
+         }
          for (unsigned k = 0; k < g->p.varyings; k++)
             sizes |= (g->p.var[k].comps - 1) << 2 * k;
          to = arena(c, n * bytes) - first * bytes;
-         word(c, P_VERTS << 24 | sizes << 8 | (g->p.varyings - 1) << 4 |
-                    v->p.varyings);
-         word(c, g->addr);
-         word(c, (g->p.n - 1) | slots << 10);
-         word(c, u);
-         word(c, t->va + first * align(g->words, 2) * 4);
-         word(c, to + first * bytes);
-         word(c, n);
+         for (unsigned q = 0; q < groups; q++) {
+            const unsigned at = t->groups ? t->group[q].first : first;
+            word(c, P_VERTS << 24 | sizes << 8 | (g->p.varyings - 1) << 4 |
+                       v->p.varyings);
+            word(c, g->addr);
+            word(c, (g->p.n - 1) | slots << 10);
+            word(c, u + q * slots * 16);
+            word(c, t->va + at * align(g->words, 2) * 4);
+            word(c, to + at * bytes);
+            word(c, t->groups ? t->group[q].n : n);
+         }
          seq = t->seq = c->seq;
          c->gv.verts += n;
       }

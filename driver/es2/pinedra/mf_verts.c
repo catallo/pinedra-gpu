@@ -21,6 +21,8 @@ enum {
    KEEP = 240,       /* pictures a draw that no longer comes is kept */
    MOST = 24 << 20,  /* bytes of the GPU's memory for all */
    LEAST = 96,       /* corners: fewer are the CPU's */
+   GROUPS = 64, FEW = 4, /* skinned models: the most groups, and the vertices
+                            they must have on average */
    RANGE = 1 << 20   /* vertices between the first and the last */
 };
 
@@ -114,6 +116,7 @@ drop(struct mf_context *c, struct mf_still *s)
       mf_free(c->screen, s->ia, s->ibytes);
    c->stills->bytes -= s->vbytes + s->ibytes;
    FREE(s->box);
+   FREE(s->group);
    FREE(s);
 }
 static void
@@ -394,6 +397,72 @@ mf_equal_note(struct mf_context *c, const struct mf_still *s,
       mark(c, at[j].lo, at[j].hi);
 }
 
+static int
+by_number(const void *a, const void *b)
+{
+   const uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+   return x < y ? -1 : x > y;
+}
+/* A skinned model: its vertices sorted by their addresses, which are behind the
+   words of each in vert, the attributes they come from behind them. vert is
+   then as the GPU takes it */
+static bool
+group(struct mf_context *c, struct mf_still *s, const struct mf_vprog *v,
+      uint32_t **vert, unsigned have, uint16_t *idx, unsigned n)
+{
+   const unsigned words = align(v->words, 2), addrs = v->p.addrs, wide = words + 2 * addrs;
+   uint64_t *order = MALLOC(have * sizeof *order);
+   uint16_t *to = MALLOC(have * sizeof *to);
+   uint32_t *out = MALLOC(have * words * 4);
+   bool ok = order && to && out && (s->group = CALLOC(GROUPS, sizeof *s->group));
+   for (unsigned k = 0; ok && k < have; k++) {
+      const uint32_t *const w = *vert + k * wide + words;
+      order[k] = (uint64_t)(w[0] << 16 | (addrs > 1 ? w[1] : 0)) << 32 | k;
+   }
+   if (ok)
+      qsort(order, have, sizeof *order, by_number);
+   struct mf_group *g = NULL;
+   for (unsigned k = 0; ok && k < have; k++) {
+      const uint32_t *const w = *vert + (uint32_t)order[k] * wide;
+      if (!k || order[k] >> 32 != order[k - 1] >> 32) {
+         if (s->groups == GROUPS) {
+            ok = false;
+            break;
+         }
+         g = &s->group[s->groups++];
+         g->first = k;
+         for (unsigned a = 0; a < addrs; a++) {
+            g->at[a] = w[words + a];
+            memcpy(&g->raw[a], &w[words + addrs + a], 4);
+         }
+         for (unsigned i = 0; i < v->deps; i++) {
+            g->lo[i] = INFINITY;
+            g->hi[i] = -INFINITY;
+         }
+      }
+      g->n++;
+      for (unsigned i = 0; i < v->deps; i++) {
+         const float p = float_of(w[v->dep[i].word]);
+         g->lo[i] = MIN2(g->lo[i], p);
+         g->hi[i] = MAX2(g->hi[i], p);
+         ok &= isfinite(p);
+      }
+      memcpy(out + k * words, w, words * 4);
+      to[(uint32_t)order[k]] = k;
+   }
+   ok &= c->screen->verts > 1 || have >= FEW * s->groups;
+   for (unsigned k = 0; ok && k < n; k++)
+      idx[k] = to[idx[k]];
+   FREE(order);
+   FREE(to);
+   if (ok) {
+      FREE(*vert);
+      *vert = out;
+   } else
+      FREE(out);
+   return ok;
+}
+
 /* Each vertex once, as the program reads it, the triangles and their boxes */
 static bool
 build(struct mf_context *c, struct mf_still *s, const struct mf_vprog *v,
@@ -401,7 +470,7 @@ build(struct mf_context *c, struct mf_still *s, const struct mf_vprog *v,
       const struct pipe_draw_start_count_bias *d)
 {
    const unsigned tris = mf_triangles(info->mode, d->count), n = 3 * tris,
-                  words = align(v->words, 2);
+                  addrs = v->p.addrs, words = align(v->words, 2) + 2 * addrs;
    unsigned room = 2;
    while (room < 2 * n)
       room *= 2;
@@ -412,7 +481,7 @@ build(struct mf_context *c, struct mf_still *s, const struct mf_vprog *v,
    bool ok = list && table && vert && idx && corners(f, info, d, list, n, &lo, &hi) &&
              (map = CALLOC(hi - lo + 1, 4));
    for (unsigned k = 0; ok && k < n; k++) {
-      uint32_t *m = &map[list[k] - lo], w[32] = {0};
+      uint32_t *m = &map[list[k] - lo], w[32 + 2 * MF_ADDRS] = {0};
       if (!*m) {
          float a[16][4];
          uint32_t got = 0, h;
@@ -424,6 +493,19 @@ build(struct mf_context *c, struct mf_still *s, const struct mf_vprog *v,
                got |= 1u << i;
                w[j] = mf_f24(a[i][v->p.var[r].sel[x]]);
             }
+         for (unsigned q = 0; q < addrs; q++) { /* as the CPU's shader has them */
+            const unsigned i = v->p.addr[q].bit >> 2;
+            if (!(got >> i & 1))
+               f->at[i].fetch(a[i], f->at[i].p + (size_t)list[k] * f->at[i].stride, 0, 0);
+            got |= 1u << i;
+            const float raw = a[i][v->p.addr[q].bit & 3],
+                        at = floorf(raw * s->key.scale[q] + v->p.addr[q].add);
+            ok &= at >= 0 && at < 1024;
+            w[words - 2 * addrs + q] = ok ? at : 0;
+            memcpy(&w[words - addrs + q], &raw, 4);
+         }
+         if (!ok)
+            break;
          h = _mesa_hash_data(w, words * 4) & (room - 1);
          while (table[h] && memcmp(vert + (table[h] - 1) * words, w, words * 4))
             h = (h + 1) & (room - 1);
@@ -441,19 +523,23 @@ build(struct mf_context *c, struct mf_still *s, const struct mf_vprog *v,
    }
    s->n = have;
    s->tris = tris;
-   for (unsigned j = 0; ok && j < words; j++) {
+   if (addrs && ok)
+      ok = group(c, s, v, &vert, have, idx, n);
+   for (unsigned j = 0; ok && j < words - 2 * addrs; j++) {
       s->lo[j] = INFINITY;
       s->hi[j] = -INFINITY;
       for (unsigned k = 0; k < have; k++) {
-         const float p = float_of(vert[k * words + j]);
+         const float p = float_of(vert[k * (words - 2 * addrs) + j]);
          s->lo[j] = MIN2(s->lo[j], p);
          s->hi[j] = MAX2(s->hi[j], p);
       }
    }
-   s->boxes = DIV_ROUND_UP(tris, MF_BOX);
+   s->boxes = addrs ? 1 : DIV_ROUND_UP(tris, MF_BOX);
    s->box = ok ? MALLOC(s->boxes * sizeof *s->box) : NULL;
    ok &= s->box != NULL;
-   if (ok) {
+   if (ok && addrs)
+      s->box[0] = (struct mf_box){.first = 0, .last = have - 1};
+   else if (ok) {
       float all[2][MF_DEPS];
       for (unsigned b = 0; b < s->boxes; b++) {
          struct mf_box *x = &s->box[b];
@@ -486,7 +572,8 @@ build(struct mf_context *c, struct mf_still *s, const struct mf_vprog *v,
       }
    }
    if (ok) {
-      const uint32_t vb = align(have * words * 4, 64), ib = align(n * 2, 64);
+      const unsigned size = (words - 2 * addrs) * 4;
+      const uint32_t vb = align(have * size, 64), ib = align(n * 2, 64);
       if (c->stills->bytes + vb + ib > MOST)
          sweep(c, 2);
       ok = c->stills->bytes + vb + ib <= MOST;
@@ -498,7 +585,7 @@ build(struct mf_context *c, struct mf_still *s, const struct mf_vprog *v,
          s->va = 0;
       }
       if (ok) {
-         memcpy(c->screen->mem + s->va, vert, have * words * 4);
+         memcpy(c->screen->mem + s->va, vert, have * size);
          memcpy(c->screen->mem + s->ia, idx, n * 2);
          s->vbytes = vb;
          s->ibytes = ib;
@@ -568,37 +655,41 @@ mf_still(struct mf_context *c, const struct mf_vprog *v,
    if (!c->stills && !(c->stills = CALLOC_STRUCT(mf_stills)))
       return NULL;
    memset(&key, 0, sizeof key);
+   uint32_t attrs = 0;
    for (unsigned r = 0; r < v->p.varyings; r++) {
       key.comps[r] = v->p.var[r].comps;
       for (unsigned x = 0; x < v->p.var[r].comps; x++) {
          const unsigned i = v->p.all[v->p.var[r].from[x]].index;
          key.from[r][x] = i << 2 | v->p.var[r].sel[x];
-         if (f.at[i].p)
-            continue;
-         if (i >= c->velems->count)
-            return NULL;
-         const struct pipe_vertex_element *e = &c->velems->v[i];
-         const struct pipe_vertex_buffer *b = &c->vb[e->vertex_buffer_index];
-         if (e->vertex_buffer_index >= c->vbs || e->instance_divisor ||
-             b->is_user_buffer || !b->buffer.resource)
-            return NULL;
-         const struct mf_resource *m = mf_resource(b->buffer.resource);
-         const unsigned from = b->buffer_offset + e->src_offset,
-                        bytes = util_format_get_blocksize(e->src_format),
-                        size = m->base.width0;
-         if (!m->data || m->store->persistent || from > size || bytes > size - from)
-            return NULL;
-         if (b->stride)
-            f.limit = MIN2(f.limit, (size - from - bytes) / b->stride + 1);
-         store[i] = m->store;
-         f.at[i] = (struct mf_attr){m->data + from, b->stride, e->src_format,
-                                    util_format_fetch_rgba_func(e->src_format)};
-         if (!f.at[i].fetch)
-            return NULL;
-         key.at[i].p = f.at[i].p;
-         key.at[i].stride = b->stride;
-         key.at[i].f = e->src_format;
+         attrs |= 1u << i;
       }
+   }
+   for (unsigned a = 0; a < v->p.addrs; a++) /* not in the record */
+      attrs |= 1u << (v->p.addr[a].bit >> 2);
+   u_foreach_bit (i, attrs) {
+      if (i >= c->velems->count)
+         return NULL;
+      const struct pipe_vertex_element *e = &c->velems->v[i];
+      const struct pipe_vertex_buffer *b = &c->vb[e->vertex_buffer_index];
+      if (e->vertex_buffer_index >= c->vbs || e->instance_divisor ||
+          b->is_user_buffer || !b->buffer.resource)
+         return NULL;
+      const struct mf_resource *m = mf_resource(b->buffer.resource);
+      const unsigned from = b->buffer_offset + e->src_offset,
+                     bytes = util_format_get_blocksize(e->src_format),
+                     size = m->base.width0;
+      if (!m->data || m->store->persistent || from > size || bytes > size - from)
+         return NULL;
+      if (b->stride)
+         f.limit = MIN2(f.limit, (size - from - bytes) / b->stride + 1);
+      store[i] = m->store;
+      f.at[i] = (struct mf_attr){m->data + from, b->stride, e->src_format,
+                                 util_format_fetch_rgba_func(e->src_format)};
+      if (!f.at[i].fetch)
+         return NULL;
+      key.at[i].p = f.at[i].p;
+      key.at[i].stride = b->stride;
+      key.at[i].f = e->src_format;
    }
    if (info->index_size) {
       const struct mf_resource *m =
@@ -612,6 +703,11 @@ mf_still(struct mf_context *c, const struct mf_vprog *v,
       key.bias = d->index_bias;
    } else
       key.start = d->start;
+   for (unsigned a = 0; a < v->p.addrs; a++) {
+      const unsigned at = v->p.addr[a].scale;
+      key.scale[a] = v->p.addr[a].mul *
+                     (at == 0xFFFF ? 1 : at < c->cb[0].size / 4 ? c->cb[0].data[at] : 0);
+   }
    key.on = v->p.on;
    key.count = d->count;
    key.mode = info->mode;
@@ -715,6 +811,9 @@ mf_still_reach(struct mf_context *c, const struct mf_still *s,
    if (need) /* an input that is not in the record */
       return;
    float *const a = mf_vs_places(c->vs, false, 0);
+   for (unsigned q = 0; q < v->p.addrs; q++) /* nothing here depends on them */
+      for (unsigned l = 0; l < 4; l++)
+         a[16 * (v->p.addr[q].bit >> 2) + 4 * (v->p.addr[q].bit & 3) + l] = s->group[0].raw[q];
    for (unsigned p = 0; p <= n; p += 4) {
       for (unsigned l = 0; l < 4; l++)
          for (unsigned i = 0; i < n; i++)
@@ -743,6 +842,123 @@ mf_still_reach(struct mf_context *c, const struct mf_still *s,
          }
 }
 
+/* How far a clip position is inside each plane: the first *clips are the GPU's,
+   which it cannot cross, the others the sides of the viewport */
+static unsigned
+planes_of(const struct mf_context *c, float plane[12][4], unsigned *clips)
+{
+   const struct pipe_rasterizer_state *r = &c->rast->draw;
+   const float gx = mf_direct_guard(c, 0), gy = mf_direct_guard(c, 1);
+   unsigned n = 0;
+#define PLANE(X, Y, Z, W) memcpy(plane[n++], (const float[4]){X, Y, Z, W}, 16)
+   PLANE(-gx, 0, 0, 1);
+   PLANE(gx, 0, 0, 1);
+   PLANE(0, -gy, 0, 1);
+   PLANE(0, gy, 0, 1);
+   PLANE(0, 0, 1, r->clip_halfz ? 0 : 1);
+   PLANE(0, 0, -1, 1);
+   for (unsigned k = 0; k < 2; k++)
+      if (r->clip_plane_enable >> k & 1) {
+         const float *u = c->clip.ucp[k];
+         PLANE(u[0], u[1], u[2], u[3]);
+      }
+   *clips = n;
+   PLANE(-1, 0, 0, 1);
+   PLANE(1, 0, 0, 1);
+   PLANE(0, -1, 0, 1);
+   PLANE(0, 1, 0, 1);
+#undef PLANE
+   return n;
+}
+/* does a program with mf_prog.guard give one of these its point behind the eye */
+static bool
+lost(const struct mf_context *c, const struct mf_vprog *v, const float (*clip)[4], unsigned n)
+{
+   bool o = v->p.guard && c->rast->draw.clip_plane_enable;
+   for (unsigned i = 0; v->p.guard && i < n; i++)
+      o |= clip[i][0] == 0 && clip[i][1] == 0 && clip[i][3] < 0;
+   return o;
+}
+
+/* Where a skinned model is, as a whole: MF_OUT if all its groups are beyond the
+   same plane, so that no triangle comes back, MF_IN if they are all inside all.
+   With its addresses given the position is of degree 1 in each component it
+   takes, so the least and the most of a plane's distance are in corners of a
+   group's box: for each corner of the weights a matrix times the rest */
+static unsigned
+where(struct mf_context *c, const struct mf_still *s, const struct mf_vprog *v)
+{
+   PIPE_ALIGN_VAR(16) float out[16 * PIPE_MAX_SHADER_OUTPUTS];
+   float plane[12][4];
+   unsigned clips, beyond = ~0u;
+   const unsigned planes = planes_of(c, plane, &clips);
+   uint32_t reads;
+   const bool lean = mf_vs_lean(c->vs, &reads);
+   float *const in = mf_vs_places(c->vs, lean, 0);
+   bool inside = true;
+   for (unsigned k = 0; k < s->groups; k++) {
+      const struct mf_group *const g = &s->group[k];
+      unsigned rest[MF_DEPS], weight[MF_DEPS], nr = 0, nw = 0, all = ~0u;
+      for (unsigned a = 0; a < v->p.addrs; a++)
+         for (unsigned l = 0; l < 4; l++)
+            in[16 * (v->p.addr[a].bit >> 2) + 4 * (v->p.addr[a].bit & 3) + l] = g->raw[a];
+      for (unsigned i = 0; i < v->deps; i++) {
+         float *const x = &in[16 * v->dep[i].attr + 4 * v->dep[i].comp];
+         if (!(g->lo[i] < g->hi[i]))
+            x[0] = x[1] = x[2] = x[3] = g->lo[i];
+         else if (v->p.weigh >> (4 * v->dep[i].attr + v->dep[i].comp) & 1)
+            weight[nw++] = i;
+         else
+            rest[nr++] = i;
+      }
+      if (nw > 2)
+         return MF_ACROSS;
+      for (unsigned e = 0; e < 1u << nw; e++) {
+         float clip[MF_DEPS + 1][4];
+         for (unsigned j = 0; j < nw; j++) {
+            const unsigned i = weight[j];
+            float *const x = &in[16 * v->dep[i].attr + 4 * v->dep[i].comp];
+            x[0] = x[1] = x[2] = x[3] = e >> j & 1 ? g->hi[i] : g->lo[i];
+         }
+         for (unsigned p = 0; p <= nr; p += 4) {
+            for (unsigned j = 0; j < nr; j++) {
+               const unsigned i = rest[j];
+               for (unsigned l = 0; l < 4; l++)
+                  in[16 * v->dep[i].attr + 4 * v->dep[i].comp + l] =
+                     p + l == j + 1 ? g->hi[i] : .5f * g->lo[i] + .5f * g->hi[i];
+            }
+            mf_vs_four(c->vs, lean, 0, c->cb[0].data, c->cb[0].size, out);
+            for (unsigned l = 0; l < 4 && p + l <= nr; l++)
+               for (int x = 0; x < 4; x++)
+                  clip[p + l][x] = out[16 * v->key.pos + 4 * x + l];
+         }
+         if (lost(c, v, clip, nr + 1))
+            return MF_ACROSS;
+         for (unsigned p = 0; p < planes; p++) {
+            float base = 0, far = 0;
+            for (unsigned i = 0; i <= nr; i++) {
+               float f = 0;
+               for (int x = 0; x < 4; x++)
+                  f += clip[i][x] * plane[p][x];
+               if (!i)
+                  base = f;
+               else
+                  far += fabsf(f - base);
+            }
+            const float margin = (fabsf(base) + far) * (1 / 4096.f);
+            if (!(base + far < -margin))
+               all &= ~(1u << p);
+            if (p < clips && !(base - far > margin)) /* or not a number */
+               inside = false;
+         }
+      }
+      beyond &= all;
+      if (!inside && !beyond)
+         return MF_ACROSS;
+   }
+   return beyond & ((1u << planes) - 1) ? MF_OUT : inside ? MF_IN : MF_ACROSS;
+}
+
 /* Where each box is, into way: MF_OUT beyond a plane or a side of the viewport,
    MF_IN inside all planes, else MF_ACROSS. The sides are no planes to clip at:
    the GPU's guard band is wider, and what is between them is drawn as it is.
@@ -756,13 +972,14 @@ mf_still_ways(struct mf_context *c, const struct mf_still *s,
               const struct mf_vprog *v, uint8_t *way)
 {
    PIPE_ALIGN_VAR(16) float out[16 * PIPE_MAX_SHADER_OUTPUTS];
-   float clip[MF_DEPS + 1][4], base[12], slope[12][MF_DEPS];
+   float clip[MF_DEPS + 1][4], base[12], slope[12][MF_DEPS], plane[12][4];
    uint32_t reads;
    const bool lean = mf_vs_lean(c->vs, &reads);
    float *const in = mf_vs_places(c->vs, lean, 0);
-   const struct pipe_rasterizer_state *r = &c->rast->draw;
-   const float gx = mf_direct_guard(c, 0), gy = mf_direct_guard(c, 1);
-   unsigned planes = 0, kinds = 0;
+   unsigned clips, kinds = 0;
+   const unsigned planes = planes_of(c, plane, &clips);
+   if (s->groups)
+      return 1 << (way[0] = where(c, s, v));
    for (unsigned p = 0; p <= v->deps; p += 4) {
       for (unsigned l = 0; l < 4; l++)
          for (unsigned i = 0; i < v->deps; i++)
@@ -776,42 +993,19 @@ mf_still_ways(struct mf_context *c, const struct mf_still *s,
    /* Where w is 0 the program gives a point behind the eye instead (mf_prog.guard).
       That is out of what any of the planes keeps, and inside them all w is more
       than 0, so the boxes hold. But the slopes do not if a point here has it */
-   bool lost = v->p.guard && r->clip_plane_enable;
-   for (unsigned i = 0; v->p.guard && i <= v->deps; i++)
-      lost |= clip[i][0] == 0 && clip[i][1] == 0 && clip[i][3] < 0;
-   if (lost) {
+   if (lost(c, v, clip, v->deps + 1)) {
       memset(way, MF_ACROSS, s->boxes);
       return 1 << MF_ACROSS;
    }
-#define PLANE(X, Y, Z, W)                                                      \
-   do {                                                                        \
-      for (unsigned i = 0; i <= v->deps; i++) {                                \
-         const float *q = clip[i],                                             \
-                     f = q[0] * (X) + q[1] * (Y) + q[2] * (Z) + q[3] * (W);    \
-         if (!i)                                                               \
-            base[planes] = f;                                                  \
-         else                                                                  \
-            slope[planes][i - 1] = f - base[planes];                           \
-      }                                                                        \
-      planes++;                                                                \
-   } while (0)
-   PLANE(-gx, 0, 0, 1);
-   PLANE(gx, 0, 0, 1);
-   PLANE(0, -gy, 0, 1);
-   PLANE(0, gy, 0, 1);
-   PLANE(0, 0, 1, r->clip_halfz ? 0 : 1);
-   PLANE(0, 0, -1, 1);
-   for (unsigned k = 0; k < 2; k++)
-      if (r->clip_plane_enable >> k & 1) {
-         const float *u = c->clip.ucp[k];
-         PLANE(u[0], u[1], u[2], u[3]);
+   for (unsigned p = 0; p < planes; p++)
+      for (unsigned i = 0; i <= v->deps; i++) {
+         const float *const q = clip[i], *const e = plane[p],
+                     f = q[0] * e[0] + q[1] * e[1] + q[2] * e[2] + q[3] * e[3];
+         if (!i)
+            base[p] = f;
+         else
+            slope[p][i - 1] = f - base[p];
       }
-   const unsigned clips = planes;
-   PLANE(-1, 0, 0, 1);
-   PLANE(1, 0, 0, 1);
-   PLANE(0, -1, 0, 1);
-   PLANE(0, 1, 0, 1);
-#undef PLANE
    for (unsigned b = 0; b < s->boxes; b++) {
       const struct mf_box *x = &s->box[b];
       unsigned w = MF_IN;

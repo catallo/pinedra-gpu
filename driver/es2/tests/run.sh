@@ -78,6 +78,20 @@ for k in "" cam_ end_; do
     # some of the triangles, or nothing was tested; the camera also has some outside and some that are clipped
     grep "draws shaded by the GPU" $O/${k}gpu.log | awk -v k="$k" -v need=$need "{ d += \$2; o += \$12; a += \$15 } END { print d, \"draws,\", o, \"triangles outside,\", a, \"left to the CPU\"; exit need && !(d > 0 && (k == \"\" || (o > 0 && a > 0))) }" || bad=1
 done
+echo "== Skinned models, whose vertices the GPU takes sorted by their bones"
+# at most 0.1 % of the pixels differ; more pairs of bones than the GPU takes stay with the CPU, every byte the same
+for k in one many far; do
+    O=/w/es2/scenes/skin/$k; rm -rf $O; mkdir -p $O/cpu $O/gpu
+    export GALLIUM_DRIVER=pinedra PND_ES2_GPU=model PND_ES2_STATS=1
+    PND_ES2_VERTS=0 $H/skin $O/cpu $k > $O/cpu.log 2>&1 & PND_ES2_VERTS=2 $H/skin $O/gpu $k > $O/gpu.log 2>&1 || { echo "$k: failed"; bad=1; }
+    wait $! || { echo "$k: failed"; bad=1; }
+    unset GALLIUM_DRIVER PND_ES2_GPU PND_ES2_STATS
+    python3 -B $T/compare.py $O/cpu $O/gpu > $O/diff.txt || bad=1
+    awk "/over 16/ && \$8 > 0.1 { print \"too many pixels differ: \" \$0; b = 1 } END { exit b }" $O/diff.txt || bad=1
+    n=$(sed -nE "s/.* ([0-9]+) draws shaded by the GPU.*/\1/p" $O/gpu.log | tail -1)
+    case $(uname -m) in aarch64 | arm*) [ $k = many ] && want=0 || want=45; [ "${n:-0}" = $want ] || { echo "$k: $n draws by the GPU, expected $want"; bad=1; } ;; esac
+    echo "$k: ${n:-0} draws by the GPU"
+done
 echo "== Buffers that change in part, vertices shaded by the GPU: every picture as with those of the CPU"
 for t in 0 1; do for c in still sub other edge index map whole; do
     O=/w/es2/scenes/pages/$t$c; rm -rf $O; mkdir -p $O/cpu $O/gpu

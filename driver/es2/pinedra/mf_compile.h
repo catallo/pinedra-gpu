@@ -51,6 +51,14 @@ struct mf_scalar {
 struct mf_varying {
    uint8_t name, index, comps, from[4], sel[4];
 }; /* TGSI semantic. comps are sent, each component sel of all[from] */
+/* a vertex program's address register: floor(component bit of the attributes, as
+ * in mf_prog.on, * the uniform scalar `scale` (~0: 1) * mul + add) */
+enum { MF_ADDRS = 2 };
+struct mf_addr {
+   uint8_t bit;
+   uint16_t scale;
+   float mul, add;
+};
 struct mf_prog {
    uint32_t (*code)[4];
    struct mf_scalar (*slot)[4]; /* free() both */
@@ -75,6 +83,14 @@ struct mf_prog {
                   0 for x and y (OpenCE's programs end so) */
    uint64_t from[8][4]; /* and the same of each varying's components, ~0: no matrix */
    uint64_t on;
+   /* Uniforms that addresses pick (skinned models): index MF_BONE + 1024 * the
+    * address + what is added to it. Vertices whose addresses are the same are run
+    * together, with the uniforms these give. Then affine: the position is of
+    * degree 1 in each component of `on`, and a matrix times them while those of
+    * `weigh` stay the same */
+   unsigned addrs;
+   struct mf_addr addr[MF_ADDRS];
+   uint64_t weigh;
    char error[96];
 };
 bool mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,
@@ -85,6 +101,7 @@ bool mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,
  * output that is the position. The program divides by w and applies the viewport,
  * whose scale and translation are the uniforms MF_VIEW and MF_VIEW + 1 */
 #define MF_VIEW 0xFFF0
+#define MF_BONE 0xE000
 struct mf_vkey {
    uint8_t varyings, pos, comps[8], from[8][4];
 };

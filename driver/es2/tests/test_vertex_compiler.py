@@ -145,6 +145,38 @@ ENDS = [  # how a program ends, and what the compiler says: a matrix where w is 
     ("a square of an input", [f"SNE TEMP[1].x, {W}, IMM[0].xxxx", "MUL TEMP[0].x, IN[0].xxxx, IN[0].yyyy", f"CMP OUT[0], -TEMP[1].xxxx, TEMP[0], {FAR}"], 1, 0),
 ]
 
+BONE = lambda x, i, n: [f"ADD TEMP[1].x, TEMP[2].{x}, {i}", "ARL ADDR[0].x, TEMP[1].xxxx", f"MOV TEMP[{n}], CONST[0][ADDR[0].x]"]
+NUMBER = "MAD TEMP[2].xy, IN[1].xyyy, CONST[0][4].wwww, IMM[0].wwww"
+SKINS = [  # programs with uniforms that an address picks: the addresses the compiler finds, NULL: it must refuse
+    ("a number of an input", [NUMBER, "FLR TEMP[2].xy, TEMP[2].xyyy", "TRUNC TEMP[2].xy, TEMP[2].xyyy"] + BONE("xxxx", "IMM[1].xxxx", 0), 1),
+    ("two of them", [NUMBER, "FLR TEMP[2].xy, TEMP[2].xyyy"] + BONE("xxxx", "IMM[1].xxxx", 0) + BONE("yyyy", "IMM[1].xxxx", 1) + ["ADD TEMP[0], TEMP[0], TEMP[1]"], 2),
+    ("a sum of two inputs", ["ADD TEMP[2].xy, IN[1].xyyy, IN[1].yxxx", "FLR TEMP[2].xy, TEMP[2].xyyy"] + BONE("xxxx", "IMM[1].xxxx", 0), None),
+    ("a rounded product", ["TRUNC TEMP[2].xy, IN[1].xyyy"] + BONE("xxxx", "IMM[1].xxxx", 0), None),
+    ("half a row", ["FLR TEMP[2].xy, IN[1].xyyy"] + BONE("xxxx", "IMM[0].wwww", 0), None),
+    ("a number from a branch", [NUMBER, "FLR TEMP[2].xy, TEMP[2].xyyy", "IF IN[1].zzzz :0", "MOV TEMP[2].x, IMM[0].zzzz", "ENDIF"] + BONE("xxxx", "IMM[1].xxxx", 0), None),
+    ("three of them", [NUMBER, "FLR TEMP[2].xy, TEMP[2].xyyy"] + BONE("xxxx", "IMM[1].xxxx", 0) + BONE("yyyy", "IMM[1].xxxx", 1)
+     + ["ADD TEMP[0], TEMP[0], TEMP[1]", "FLR TEMP[2].x, IN[1].zzzz"] + BONE("xxxx", "IMM[1].xxxx", 1) + ["ADD TEMP[0], TEMP[0], TEMP[1]"], None),
+]
+
+
+def skins(run):
+    """The uniforms that a program takes by an address: 0xE000 + 1024 * the address + what is added"""
+    head = "VERT\nDCL IN[0]\nDCL IN[1]\nDCL OUT[0], POSITION\nDCL OUT[1], GENERIC[0]\nDCL CONST[0][0..31]\nDCL TEMP[0..2]\nDCL ADDR[0]\n"
+    head += "IMM[0] FLT32 { 0.0000, -1.0000, 1.0000, 0.5000}\nIMM[1] FLT32 { 7.0000, 8.0000, 9.0000, 0.0000}\n"
+    text = "DOT 1\nNARROW 2\nVKEY 0 1 4 4 5 6 7\n"
+    for _, e, _ in SKINS:
+        text += head + "".join(f"  {n}: {x}\n" for n, x in enumerate(e + ["ADD OUT[0], TEMP[0], IN[0]", "MOV OUT[1], IN[0]", "END"]))
+    o = subprocess.run(shlex.split(run), input=text, capture_output=True, text=True)
+    L, bad = o.stdout.splitlines(), 0
+    assert len(L) == len(SKINS), (len(L), o.returncode, o.stderr[-500:], o.stdout[-500:])
+    for (name, _, want), l in zip(SKINS, L):
+        got = {int(x) for x in re.findall(r" c(\d+)\.", l) if 0xE000 <= int(x) < 0xF000}
+        if (l.startswith("ok"), got) != (want is not None, {0xE000 + 1024 * k + 7 for k in range(want or 0)}):
+            bad += 1
+            print(f"wrong: {name}: {sorted(got)}: {l[:80]}")
+    print(len(SKINS), "programs with addresses,", bad, "wrong")
+    return bad
+
 
 def ends(run):
     """What the compiler says of the ends above. A branch may be taken or not, but only with the guard"""
@@ -170,7 +202,7 @@ def ends(run):
 
 def main():
     R = K.R = random.Random(5)
-    wrong = ends(sys.argv[1])
+    wrong = ends(sys.argv[1]) + skins(sys.argv[1])
     n = int(sys.argv[2]) if len(sys.argv) > 2 else 300
     T, keys, tot = [shader(R) for _ in range(n)], [key(R) for _ in range(n)], collections.Counter()
     say = lambda v: f"VKEY 0 {len(v)} " + " ".join(f"{len(x)} {' '.join(map(str, x))}" for x in v)

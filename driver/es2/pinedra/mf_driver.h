@@ -241,6 +241,13 @@ struct mf_box {
    float lo[MF_DEPS], hi[MF_DEPS];
    uint16_t first, last; /* vertices its triangles have */
 };
+/* the vertices of a skinned model that have the same addresses (mf_prog.addr),
+   and the least and the most of what their position takes */
+struct mf_group {
+   uint16_t first, n, at[MF_ADDRS];
+   float raw[MF_ADDRS]; /* attributes that give these addresses */
+   float lo[MF_DEPS], hi[MF_DEPS];
+};
 /* a draw with the same buffers, unchanged, and the same inputs of its program */
 struct mf_still_key {
    struct {
@@ -250,6 +257,7 @@ struct mf_still_key {
    const uint8_t *elts;
    uint64_t on;
    uint32_t start, count, mode, size, bias;
+   float scale[MF_ADDRS]; /* mf_addr's scale * mul now */
    uint8_t comps[8], from[8][4];
 };
 struct mf_still {
@@ -266,6 +274,8 @@ struct mf_still {
    uint32_t va, ia, vbytes, ibytes;
    unsigned n, tris, boxes;
    struct mf_box *box;
+   unsigned groups; /* 0: no addresses. Else there is one box, for all */
+   struct mf_group *group;
    float mid[MF_DEPS], half[MF_DEPS];
    float lo[32], hi[32]; /* of each word of its vertices */
 };

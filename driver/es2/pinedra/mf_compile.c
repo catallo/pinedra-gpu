@@ -59,6 +59,14 @@ struct level {
    int *s[2];     /* the shadow of each register in each part, 0: none */
    uint8_t *w[2]; /* its components written there */
 };
+/* What a temporary's component is, as far as an address can be made of it: x =
+   an input's component * scale * mul + add, or floor(x) + plus if whole */
+struct form {
+   bool on, whole;
+   uint8_t bit;
+   uint16_t scale;
+   float mul, add, plus;
+};
 struct cc {
    Ins *i;
    int n, regs, ntemp, loops, early;
@@ -81,6 +89,9 @@ struct cc {
    struct level lv[32];
    int nreal;     /* registers that have shadows: inputs, outputs, temporaries */
    bool noshadow; /* a loop inside a branch: each write is selected at once */
+   struct form (*form)[4]; /* vertex programs: of each temporary */
+   int picked, plus; /* mf_prog.addr's that the address register has, plus 1, and
+                        what is added; 0: something else */
 };
 
 static const uint8_t XYZW[4] = {0, 1, 2, 3};
@@ -328,7 +339,10 @@ operand(struct cc *c, const struct tgsi_full_src_register *r, unsigned m)
    const int i = r->Register.Index,
              sw[4] = {r->Register.SwizzleX, r->Register.SwizzleY,
                       r->Register.SwizzleZ, r->Register.SwizzleW};
-   if (r->Register.Indirect)
+   if (r->Register.Indirect &&
+       (r->Register.File != TGSI_FILE_CONSTANT || !c->picked ||
+        r->Indirect.File != TGSI_FILE_ADDRESS || r->Indirect.Index ||
+        r->Indirect.Swizzle || i + c->plus < 0 || i + c->plus > 1023))
       BAD(c, "indirect register");
    switch (r->Register.File) {
    case TGSI_FILE_TEMPORARY:
@@ -348,6 +362,12 @@ operand(struct cc *c, const struct tgsi_full_src_register *r, unsigned m)
    case TGSI_FILE_CONSTANT:
       s = lit(0);
       for (int k = 0; k < 4; k++) {
+         if (r->Register.Indirect) {
+            s.c[k] = (K)1 << 63 |
+                     (K)((MF_BONE + 1024 * (c->picked - 1) + i + c->plus) << 2 | k) << 40 |
+                     imm(1);
+            continue;
+         }
          s.c[k] = (K)1 << 63 | (K)(i << 2 | k) << 40 | imm(1);
          for (int f = 0; f < MF_FLAGS; f++)
             if (c->key->flag[f].at == (i << 2 | k) + 1)
@@ -598,9 +618,131 @@ merge_all(struct cc *c) /* before a loop or a break: every register as it is */
       merge(c, L);
 }
 
+static struct form
+form_of(const struct cc *c, const struct tgsi_full_src_register *r, int x)
+{
+   const struct tgsi_src_register *s = &r->Register;
+   const int q = tgsi_util_get_full_src_register_swizzle(r, x);
+   if (s->Indirect || s->Negate || s->Absolute || s->Dimension)
+      return (struct form){0};
+   if (s->File == TGSI_FILE_INPUT && s->Index < 16)
+      return (struct form){.on = true, .bit = s->Index << 2 | q, .scale = 0xFFFF, .mul = 1};
+   return s->File == TGSI_FILE_TEMPORARY ? c->form[s->Index][q] : (struct form){0};
+}
+static bool
+literal(const struct cc *c, const struct tgsi_full_src_register *r, int x, float *f)
+{
+   if (r->Register.File != TGSI_FILE_IMMEDIATE || r->Register.Indirect)
+      return false;
+   *f = c->imm[r->Register.Index][tgsi_util_get_full_src_register_swizzle(r, x)];
+   if (r->Register.Absolute)
+      *f = fabsf(*f);
+   if (r->Register.Negate)
+      *f = -*f;
+   return true;
+}
+static struct form
+times(const struct cc *c, const struct tgsi_full_instruction *t, int x)
+{
+   for (int k = 0; k < 2; k++) {
+      const struct tgsi_full_src_register *const b = &t->Src[1 - k];
+      struct form f = form_of(c, &t->Src[k], x);
+      float v;
+      if (!f.on || f.whole || f.add != 0)
+         continue;
+      if (literal(c, b, x, &v)) {
+         f.mul *= v;
+         return f;
+      }
+      if (b->Register.File == TGSI_FILE_CONSTANT && f.scale == 0xFFFF &&
+          !b->Register.Indirect && !b->Register.Negate && !b->Register.Absolute &&
+          !(b->Register.Dimension && b->Dimension.Index)) {
+         f.scale = b->Register.Index << 2 | tgsi_util_get_full_src_register_swizzle(b, x);
+         return f;
+      }
+   }
+   return (struct form){0};
+}
+static struct form
+plus(struct form f, bool known, float v)
+{
+   if (!known)
+      f.on = false;
+   *(f.whole ? &f.plus : &f.add) += v;
+   return f;
+}
+/* Follows the forms through one instruction. True: it was an address, which
+   gives the program nothing itself */
+static bool
+address(struct cc *c, const struct tgsi_full_instruction *t)
+{
+   const int op = t->Instruction.Opcode;
+   const struct tgsi_dst_register *const o = &t->Dst[0].Register;
+   struct form f[4] = {{0}};
+   if (!t->Instruction.NumDstRegs)
+      return false;
+   for (int x = 0; x < 4 && !c->npred && !c->loops && !t->Instruction.Saturate; x++) {
+      float v = 0;
+      if (!(o->WriteMask >> x & 1))
+         continue;
+      switch (op) {
+      case TGSI_OPCODE_MOV:
+         f[x] = form_of(c, &t->Src[0], x);
+         break;
+      case TGSI_OPCODE_MUL:
+         f[x] = times(c, t, x);
+         break;
+      case TGSI_OPCODE_MAD: {
+         const bool known = literal(c, &t->Src[2], x, &v);
+         f[x] = plus(times(c, t, x), known, v);
+         break;
+      }
+      case TGSI_OPCODE_ADD:
+         for (int k = 0; k < 2 && !f[x].on; k++) {
+            const bool known = literal(c, &t->Src[1 - k], x, &v);
+            f[x] = plus(form_of(c, &t->Src[k], x), known, v);
+         }
+         break;
+      case TGSI_OPCODE_TRUNC: /* of whole numbers */
+      case TGSI_OPCODE_FLR:
+      case TGSI_OPCODE_ARL:
+         f[x] = form_of(c, &t->Src[0], x);
+         f[x].on &= op != TGSI_OPCODE_TRUNC || f[x].whole;
+         f[x].on &= f[x].plus == floorf(f[x].plus);
+         f[x].whole = true;
+         break;
+      }
+   }
+   if (o->File == TGSI_FILE_ADDRESS) {
+      const struct form *const a = &f[0];
+      c->picked = 0;
+      if (!c->vkey || op != TGSI_OPCODE_ARL || o->Index || o->WriteMask != 1)
+         BAD(c, "destination ADDR");
+      else if (a->on && fabsf(a->plus) < 1024) {
+         struct mf_prog *const p = c->p;
+         unsigned k = 0;
+         while (k < p->addrs && (p->addr[k].bit != a->bit || p->addr[k].scale != a->scale ||
+                                 p->addr[k].mul != a->mul || p->addr[k].add != a->add))
+            k++;
+         if (k == p->addrs && k < MF_ADDRS)
+            p->addr[p->addrs++] = (struct mf_addr){a->bit, a->scale, a->mul, a->add};
+         c->picked = k < p->addrs ? k + 1 : 0;
+         c->plus = a->plus;
+      }
+      return true;
+   }
+   if (o->File == TGSI_FILE_TEMPORARY)
+      for (int x = 0; x < 4; x++)
+         if (o->WriteMask >> x & 1)
+            c->form[o->Index][x] = f[x];
+   return false;
+}
+
 static void
 instruction(struct cc *c, const struct tgsi_full_instruction *t)
 {
+   if (c->vkey && address(c, t))
+      return;
    const int op = t->Instruction.Opcode;
    const bool sat = t->Instruction.Saturate;
    Src a = none, b = none, d = none, P = none;
@@ -2895,17 +3037,65 @@ mf_coords(const struct tgsi_token *tokens, struct mf_coord coord[8])
    and else 0; 2, the other way round. guard: the value is `arm`, or bent if
    armbent, where the value `guard` is not 0, and the constant `other` where it is */
 struct dep {
-   uint64_t on;
+   uint64_t on, pairs, armpairs; /* pairs: products of inputs in it, see pair */
    bool bent, armbent;
+   bool bone; /* takes uniforms that an address picks */
    uint8_t test;
    int id, of, guard, arm;
    float other;
 };
+/* products of two values that take different inputs: of degree 1 in each */
+struct pairs {
+   uint64_t on[64][2];
+   int n;
+};
 static struct dep
-join(struct dep a, struct dep b, bool product)
+join(struct pairs *l, struct dep a, struct dep b, bool product)
 {
-   return (struct dep){.on = a.on | b.on,
-                       .bent = a.bent || b.bent || (product && a.on && b.on)};
+   struct dep o = {.on = a.on | b.on, .pairs = a.pairs | b.pairs,
+                   .bent = a.bent || b.bent, .bone = a.bone || b.bone};
+   if (product && a.on && b.on) {
+      int k = 0;
+      while (k < l->n && !(l->on[k][0] == a.on && l->on[k][1] == b.on) &&
+             !(l->on[k][0] == b.on && l->on[k][1] == a.on))
+         k++;
+      if (a.on & b.on || k == 64)
+         o.bent = true;
+      else {
+         if (k == l->n) {
+            l->on[k][0] = a.on;
+            l->on[k][1] = b.on;
+            l->n++;
+         }
+         o.pairs |= 1ull << k;
+      }
+   }
+   return o;
+}
+/* The fewest inputs which, while they stay the same, leave a matrix times the
+   others: one side of each product. ~0: not found */
+static uint64_t
+weights(const struct pairs *l, uint64_t pairs)
+{
+   uint64_t best = ~0ull;
+   if (!pairs)
+      return 0;
+   for (int a = 0; a < 2 * l->n; a++)
+      for (int b = a; b < 2 * l->n; b++) {
+         const uint64_t w = l->on[a / 2][a % 2] | l->on[b / 2][b % 2];
+         bool ok = (best == ~0ull || util_bitcount64(w) < util_bitcount64(best));
+         for (int k = 0; ok && k < l->n; k++)
+            ok = !(pairs >> k & 1) || !(l->on[k][0] & ~w) || !(l->on[k][1] & ~w);
+         if (ok)
+            best = w;
+      }
+   return best;
+}
+static bool
+bone(const Src *a, int x)
+{
+   const unsigned i = a->on && a->k && !is_imm(a->c[x]) ? a->c[x] >> 42 & 0xFFFF : 0;
+   return i >= MF_BONE && i < MF_BONE + 1024 * MF_ADDRS;
 }
 /* a source's component as it is, its sign and absolute value left out */
 static struct dep
@@ -2948,6 +3138,7 @@ follow(const struct dep (*d)[4], const Ins *i, int x, struct dep *o)
          o->guard = t.of;
          o->arm = a.id;
          o->armbent = a.bent;
+         o->armpairs = a.pairs;
          o->other = f;
       }
    }
@@ -2957,6 +3148,7 @@ affine(struct cc *c, int pos)
 {
    struct mf_prog *p = c->p;
    struct dep(*d)[4] = calloc(c->regs, sizeof *d);
+   struct pairs list = {.n = 0};
    int ids = 0;
    if (!d) {
       BAD(c, "memory");
@@ -2987,16 +3179,19 @@ affine(struct cc *c, int pos)
          for (int k = 0; k < 3; k++)
             for (int t = 0; t < terms; t++) {
                const Src *a = &i->s[k];
-               if (!a->on || a->k)
+               if (!a->on || a->k) {
+                  s[k][t].bone = bone(a, lanes(i) ? x : t);
                   continue;
+               }
                s[k][t] = d[a->reg][a->sw[lanes(i) ? x : t]];
                s[k][t].bent |= a->abs && s[k][t].on;
             }
          for (int t = 0; t < terms; t++)
-            o[x] = join(o[x], join(s[0][t], s[1][t],
-                                   !(i->op == MAX_ && i->dup && lanes(i))),
+            o[x] = join(&list, o[x],
+                        join(&list, s[0][t], s[1][t],
+                             !(i->op == MAX_ && i->dup && lanes(i))),
                         false);
-         o[x] = join(o[x], s[2][0], false);
+         o[x] = join(&list, o[x], s[2][0], false);
          const bool sum = dot(i) || (i->kind == ALU &&
                                      (i->op == MUL || i->op == MAD ||
                                       (i->op == MAX_ && i->dup)));
@@ -3011,17 +3206,22 @@ affine(struct cc *c, int pos)
    const struct dep *const o = d[pos];
    p->guard = !branches && o[3].guard && o[3].arm == o[3].guard && o[3].other < 0 &&
               o[0].other == 0 && o[1].other == 0;
+   uint64_t pairs = 0;
    for (int x = 0; x < 4; x++)
       p->guard &= o[x].guard == o[3].guard;
    for (int x = 0; x < 4; x++) {
       p->on |= o[x].on;
       p->affine &= !(p->guard ? o[x].armbent : o[x].bent);
+      pairs |= p->guard ? o[x].armpairs : o[x].pairs;
    }
+   /* products of inputs are for skinned models alone (mf_verts.c) */
+   p->weigh = weights(&list, pairs);
+   p->affine &= p->weigh != ~0ull && (p->addrs || !p->weigh);
    const struct mf_vkey *v = c->vkey;
    for (unsigned k = 0; k < v->varyings; k++)
       for (unsigned x = 0; x < v->comps[k]; x++) {
          const struct dep *o = &d[c->out_reg[v->from[k][x] >> 2]][v->from[k][x] & 3];
-         p->from[k][x] = branches || o->bent ? ~0ull : o->on;
+         p->from[k][x] = branches || o->bent || o->pairs || o->bone ? ~0ull : o->on;
       }
    free(d);
 }
@@ -3128,6 +3328,7 @@ compile(const struct tgsi_token *tokens, const struct mf_key *key,
    }
    c.i = malloc(MAXI * sizeof *c.i);
    c.where = malloc((c.ntemp + 1) * sizeof(int));
+   c.form = calloc(c.ntemp + 1, sizeof *c.form);
    c.imm = calloc(c.nimm + 1, sizeof *c.imm);
    for (int k = 0; k <= c.ntemp; k++)
       c.where[k] = -1;
@@ -3328,6 +3529,7 @@ compile(const struct tgsi_token *tokens, const struct mf_key *key,
    }
    free(c.i);
    free(c.where);
+   free(c.form);
    free(c.imm);
    for (int L = 0; L < 32; L++)
       for (int k = 0; k < 2; k++) {
