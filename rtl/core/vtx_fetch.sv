@@ -126,8 +126,8 @@ module vtx_fetch #(
             // all reads issued; the draw ends when the words are out
             if (tg_count == 5'd0 && !tg_v && !bf_v && bf_count == 7'd0 && inflight == 7'd0) busy <= 1'b0;
         end else if (settled && need_idx) begin
-            // index burst: wait until no vertex read is in flight
-            if (!ib_pending && tg_count == 5'd0 && !tg_v) begin
+            // index burst. With COMPS behind the vertex reads in flight, whose words setup takes meanwhile; else once there are none
+            if (!ib_pending && (VC ? tg_count < 5'd14 : tg_count == 5'd0 && !tg_v)) begin
                 m_rd <= 1'b1; m_addr <= {iaddr[31:6], 3'd0}; m_bcnt <= 8'd8;
                 ib_beat <= {iaddr[31:6], 3'd0};
                 ib_pending <= 1'b1; ib_valid <= 1'b0; ib_k <= 3'd0;
