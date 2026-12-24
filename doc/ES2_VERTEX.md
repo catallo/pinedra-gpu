@@ -323,7 +323,7 @@ Other seeds of the bench change these by 0.1 %. The last frame of a run must be 
 moves between its time and that of the frame before. The fits have 38,949 to 39,025 ALMs, about 450 more.
 
 On the DE10-Nano, both cores in turn with the same driver, the build of seed 11 (0.020 ns short of a hold at -40 C); "before" is the core
-of section 9, without the smaller texture cache and `tex_request`:
+of section 9 (seed 9 of the second column, without the smaller `tex_request`):
 
 | | Before | After | |
 |---|---|---|---|
