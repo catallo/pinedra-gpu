@@ -66,11 +66,15 @@ PND_ES2_VERTS=0 $H/scenes $O/cpu > $O/cpu.log 2>&1 && PND_ES2_VERTS=2 $H/scenes 
 PND_ES2_VERTS=0 $H/verts $O/cam_cpu > $O/cam_cpu.log 2>&1 && PND_ES2_VERTS=2 $H/verts $O/cam_gpu > $O/cam_gpu.log 2>&1 || bad=1
 unset GALLIUM_DRIVER PND_ES2_GPU BUFFERS
 python3 -B $T/check_scenes.py $O/cpu || bad=1
+# only draws that the direct path could take go there (mf_direct.c), which needs NEON: on a PC without it (x86) the CPU
+# shades all vertices, and only the pictures are checked
+case $(uname -m) in aarch64 | arm*) need=1 ;;
+*) need=0; echo "no draws to count: no direct path in a build for $(uname -m) (NEON only)" ;; esac
 for k in "" cam_; do
     python3 -B $T/compare.py $O/${k}cpu $O/${k}gpu > $O/$k.txt || bad=1
     awk "/over 16/ && \$8 > 0.1 { print \"too many pixels differ: \" \$0; b = 1 } END { exit b }" $O/$k.txt || bad=1
     # some of the triangles, or nothing was tested; the camera also has some outside and some that are clipped
-    grep "draws shaded by the GPU" $O/${k}gpu.log | awk -v k="$k" "{ d += \$2; o += \$12; a += \$15 } END { print d, \"draws,\", o, \"triangles outside,\", a, \"left to the CPU\"; exit !(d > 0 && (k == \"\" || (o > 0 && a > 0))) }" || bad=1
+    grep "draws shaded by the GPU" $O/${k}gpu.log | awk -v k="$k" -v need=$need "{ d += \$2; o += \$12; a += \$15 } END { print d, \"draws,\", o, \"triangles outside,\", a, \"left to the CPU\"; exit need && !(d > 0 && (k == \"\" || (o > 0 && a > 0))) }" || bad=1
 done
 echo "== The pictures left to the scaler (PND_ES2_SCALER=1)"
 # the driver decides it in its direct path (mf_direct.c), which needs NEON: on a PC without it (x86) every picture
