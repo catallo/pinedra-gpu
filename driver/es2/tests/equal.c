@@ -9,6 +9,8 @@
  *   copies  the second pass from a copy of A's vertices: nothing says whose depth it wants, so all are the CPU's
  *   alone   a GL_EQUAL draw with no depth of its own in the picture, from the first picture on: the same
  *   back    as copies, but only in the first two pictures: some pictures later the GPU has both sheets again
+ *   places  300 small triangles in front, from a buffer of their own, each with a second pass of its own: more places than
+ *           the driver notes one by one. A and B stay the GPU's
  * Writes OUT_DIR/fNN.rgba, 320 x 240; run.sh compares them with those of the CPU's vertices. */
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
@@ -57,7 +59,7 @@ int main(int argc, char **argv)
     EGLDisplay d = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     EGLConfig g;
     EGLint n;
-    GLuint b[4], e;
+    GLuint b[5], e;
     if (argc < 3 || !eglInitialize(d, 0, 0) || !eglChooseConfig(d, ca, &g, 1, &n) || !n)
         return 1;
     const char *const way = argv[1];
@@ -95,6 +97,21 @@ int main(int argc, char **argv)
     }
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, e);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof idx, idx, GL_STATIC_DRAW);
+    static float small[4 * 300][5]; /* the fourth of each is not used: the places do not touch */
+    static unsigned short corner[I];
+    for (int k = 0; k < 300; k++)
+        for (int j = 0; j < 3; j++) {
+            const float v[5] = {(k % 20) / 10.f - 0.95f + 0.07f * (j == 1), (k / 20) / 7.5f - 0.95f + 0.09f * (j == 2), 0.8f, j / 2.f, k / 300.f};
+            memcpy(small[4 * k + j], v, sizeof v);
+            corner[3 * k + j] = 4 * k + j;
+        }
+    GLuint few;
+    glGenBuffers(1, b + 4);
+    glBindBuffer(GL_ARRAY_BUFFER, b[4]);
+    glBufferData(GL_ARRAY_BUFFER, sizeof small, small, GL_STATIC_DRAW);
+    glGenBuffers(1, &few);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, few);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, sizeof corner, corner, GL_STATIC_DRAW); /* the rest: triangles without an area */
     glEnableVertexAttribArray(0);
     glEnableVertexAttribArray(1);
     glEnable(GL_DEPTH_TEST);
@@ -115,7 +132,16 @@ int main(int argc, char **argv)
         if (!CASE("alone"))
             draw(base, M, one ? b[3] : b[0], 0, e, 0);
         draw(base, M, one ? b[3] : b[1], 0, e, one);
-        if (!CASE("none") && (f >= 4 || !CASE("late")) && (f < 2 || !CASE("back"))) {
+        if (CASE("places")) {
+            draw(base, M, b[4], 0, few, 0);
+            glDepthFunc(GL_EQUAL);
+            glDepthMask(0);
+            glEnable(GL_BLEND);
+            glUseProgram(light);
+            glUniformMatrix4fv(glGetUniformLocation(light, "m"), 1, 0, M);
+            for (int k = 0; k < 300; k++)
+                glDrawArrays(GL_TRIANGLES, 4 * (k * 7 % 300), 3);
+        } else if (!CASE("none") && (f >= 4 || !CASE("late")) && (f < 2 || !CASE("back"))) {
             glDepthFunc(GL_EQUAL);
             glDepthMask(0);
             glEnable(GL_BLEND);

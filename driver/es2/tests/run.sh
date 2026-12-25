@@ -129,6 +129,7 @@ shared f00 12 13
 copies f00 1 2
 alone - 1 2
 back f00 8 14
+places f00 24 26
 X
 echo "== Passes that take the positions of the first (GL_EQUAL, mf_again.c): every byte as with PND_ES2_AGAIN=0"
 # CASE and how many draws may take them: two in each picture but the first, or none where something differs between the passes

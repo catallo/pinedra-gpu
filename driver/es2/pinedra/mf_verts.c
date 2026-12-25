@@ -225,6 +225,33 @@ all_cpu(struct mf_context *c, const char *why)
    c->exact = true;
    c->exact_at = moment(c);
 }
+static int
+by_place(const void *a, const void *b)
+{
+   const uint8_t *const x = ((const struct mf_span *)a)->lo, *const y = ((const struct mf_span *)b)->lo;
+   return x < y ? -1 : x > y;
+}
+/* No room for another mark: the neighbours with the least between them become one, a
+ * quarter of all. What lies between is the CPU's too then, which is never wrong */
+static void
+join(struct mf_equal *q)
+{
+   qsort(q->mark, q->marks, sizeof *q->mark, by_place);
+   for (const unsigned end = q->marks - q->marks / 4; q->marks > end;) {
+      unsigned at = 0;
+      size_t least = SIZE_MAX;
+      for (unsigned k = 0; k + 1 < q->marks; k++) {
+         const size_t gap = (uintptr_t)q->mark[k + 1].lo - (uintptr_t)q->mark[k].hi;
+         if (gap < least) {
+            least = gap;
+            at = k;
+         }
+      }
+      q->mark[at].hi = q->mark[at + 1].hi;
+      q->mark[at].picture = MAX2(q->mark[at].picture, q->mark[at + 1].picture);
+      memmove(q->mark + at + 1, q->mark + at + 2, (--q->marks - at - 1) * sizeof *q->mark);
+   }
+}
 /* Read with GL_EQUAL. Marks that overlap become one */
 static void
 mark(struct mf_context *c, const uint8_t *lo, const uint8_t *hi)
@@ -251,9 +278,10 @@ mark(struct mf_context *c, const uint8_t *lo, const uint8_t *hi)
    }
    q->marks = n;
    q->version++;
-   if (n == MARKS)
-      all_cpu(c, "too many places are read with GL_EQUAL");
-   else
+   if (n == MARKS) {
+      join(q);
+      mark(c, lo, hi); /* may be between two that are one now */
+   } else
       q->mark[q->marks++] = (struct mf_span){lo, hi, now};
 }
 static bool
