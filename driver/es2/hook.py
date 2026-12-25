@@ -368,7 +368,8 @@ change(
     "static inline unsigned\ncso_construct_key(",
     "/* pinedra: as cso_construct_key, the size is one of whole words (hook.py) */\n"
     "static inline bool\nmf_same_state(const void *a, const void *b, unsigned size)\n{\n"
-    "   const unsigned *x = (const unsigned *)a, *y = (const unsigned *)b;\n\n"
+    "   typedef unsigned __attribute__((may_alias)) word;\n"
+    "   const word *x = (const word *)a, *y = (const word *)b;\n\n"
     "   for (unsigned i = 0; i < size / 4; i++)\n      if (x[i] != y[i])\n         return false;\n   return true;\n}\n\n"
     "static inline unsigned\ncso_construct_key(",
 )
