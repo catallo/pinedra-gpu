@@ -12,7 +12,7 @@ the GL core's; each program's start script chooses its library by the path it se
 | `hook.py` | Adds the driver to Mesa's tree, and the changes it needs in Mesa itself: array indices without integers, a pbuffer as the screen (with the overlay at its swap), faster vertex fetching, the draw module's guard band with GL's depth range, no names of extensions that the core cannot do |
 | `build.sh` | Downloads Mesa 21.3.9 (checked against its SHA-256) and builds it with the driver in the `pinedra-arm` image, for the MiSTer and for the PC |
 | `pack.sh` | The release's zip: the core at 125 and 100 MHz, the MiSTer's libraries, the licences and `SOURCE.txt` |
-| `tests/` | The checks on the PC build: `run.sh`, the compiler against the model (`test_compiler.py`, `shaders.py`, `tgsi.py`, `mf_compile_test.c`) and the scenes (`scenes.c`, `compare.py`), the scaler (`scaler.c`), depth and stencil loaded and kept (`depth.c`), the alpha of RGB textures (`alpha.c`), the extension string (`extensions.c`) |
+| `tests/` | The checks on the PC build: `run.sh`, the compiler against the model (`test_compiler.py`, `shaders.py`, `tgsi.py`, `mf_compile_test.c`) and the scenes (`scenes.c`, `compare.py`), the scaler (`scaler.c`), depth and stencil loaded and kept (`depth.c`), the alpha of RGB textures (`alpha.c`), the extension string (`extensions.c`). `calls.c` is no check: it measures what the GL calls cost the program's thread |
 
 ## Building
 
