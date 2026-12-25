@@ -298,3 +298,49 @@ for name, size, elts in (
     line = "\n   if (mf_columns(tg, %s, %d, %s, count, vert)) return;\n" % (elts, size, "start" if not size else "0")
     if not s[j:].startswith(line):
         open(R + F, "w").write(s[:j] + line + s[j:])
+
+# Reference counts. Mesa puts a full barrier before and after every one, which is two dmb on ARMv7, about 12,000 in a picture
+# of 250 draws. Counting up needs none (whoever counts has a reference already); counting down has to be seen after what was
+# done with the object (release), and only the one who gets to 0 has to see all that (acquire), as in C++'s shared_ptr.
+# Every p_atomic_inc and p_atomic_dec_zero in what we build is a reference count, a statistic or a stamp of one thread.
+F = "src/util/u_atomic.h"
+change(
+    F,
+    "#define p_atomic_dec_zero(v) (__atomic_sub_fetch((v), 1, __ATOMIC_ACQ_REL) == 0)\n"
+    "#define p_atomic_inc(v) (void) __atomic_add_fetch((v), 1, __ATOMIC_ACQ_REL)\n",
+    "#define p_atomic_dec_zero(v) __extension__({ \\\n"
+    "   const int mf_zero = __atomic_sub_fetch((v), 1, __ATOMIC_RELEASE) == 0; \\\n"
+    "   if (mf_zero) \\\n"
+    "      __atomic_thread_fence(__ATOMIC_ACQUIRE); \\\n"
+    "   mf_zero; \\\n"
+    "})\n"
+    "#define p_atomic_inc(v) (void) __atomic_add_fetch((v), 1, __ATOMIC_RELAXED) /* pinedra: hook.py */\n",
+)
+F = "src/gallium/auxiliary/util/u_inlines.h"
+change(
+    F,
+    "         ASSERTED int count = p_atomic_inc_return(&src->count);\n         assert(count != 1); /* src had to be referenced */\n         debug_reference(src, get_desc, 1);",
+    "         p_atomic_inc(&src->count); /* pinedra: without barriers, u_atomic.h */\n         debug_reference(src, get_desc, 1);",
+)
+change(
+    F,
+    "         int count = p_atomic_dec_return(&dst->count);\n         assert(count != -1); /* dst had to be referenced */\n         debug_reference(dst, get_desc, -1);\n         if (!count)\n",
+    "         const bool last = p_atomic_dec_zero(&dst->count);\n         debug_reference(dst, get_desc, -1);\n         if (last)\n",
+)
+# and Mesa's small mutex: a barrier after taking it and one before giving it back
+F = "src/util/simple_mtx.h"
+change(
+    F,
+    "   uint32_t c;\n\n   c = __sync_val_compare_and_swap(&mtx->val, 0, 1);\n",
+    "   uint32_t c = 0;\n\n   __atomic_compare_exchange_n(&mtx->val, &c, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);\n",
+)
+change(
+    F,
+    "   c = __sync_fetch_and_sub(&mtx->val, 1);\n",
+    "   c = __atomic_fetch_sub(&mtx->val, 1, __ATOMIC_RELEASE);\n",
+)
+change(
+    F,
+    "      mtx->val = 0;\n      futex_wake(&mtx->val, 1);",
+    "      __atomic_store_n(&mtx->val, 0, __ATOMIC_RELEASE);\n      futex_wake(&mtx->val, 1);",
+)
