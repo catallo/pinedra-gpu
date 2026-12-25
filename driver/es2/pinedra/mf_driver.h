@@ -223,6 +223,11 @@ struct mf_variant {
    /* the uniforms last given to the GPU, at uni_addr in the frame uni_seq: the
       same values again keep the address, which the GPU still has in its banks */
    uint32_t *uni, uni_addr, uni_seq;
+   /* found for the vertex shader of this number (mf_vs.id), 0 none: which of its
+    * outputs the inputs are, and its program on the GPU */
+   uint32_t src_vs, prog_vs;
+   int8_t src[8];
+   struct mf_vprog *prog;
 };
 struct mf_fs {
    struct tgsi_token *tokens;
@@ -313,10 +318,13 @@ struct mf_equal {
    struct mf_span *mark, *wrote; /* read with GL_EQUAL; by draws that wrote
                                     depth in this picture */
    unsigned marks, wrotes, wrote_room, version;
+   unsigned hint; /* of wrote: the last that a GL_EQUAL draw met */
    uint64_t picture; /* of wrote */
 };
 struct mf_vs_code; /* a vertex shader as ARM code, mf_vs.c */
 struct mf_vs {
+   uint32_t id; /* from 1 on, never the same again */
+   int pos;     /* the output that is the position, or -1 */
    struct tgsi_token *tokens;
    struct draw_vertex_shader *draw;
    struct mf_vs_code *code, *lean;

@@ -392,19 +392,30 @@ mf_again_keep(struct mf_context *c, const uint16_t *t, unsigned cull)
       e->troom = e->t ? e->troom : 0;
       return;
    }
+   /* copies of the pointers: the compiler would read them again for each vertex */
    unsigned m = 0;
-   for (unsigned v = 0; n && v < b->n; v++) {
-      if (!a->number[v])
+   const unsigned all = n ? b->n : 0, step = b->step, base = b->first;
+   uint16_t *const restrict number = a->number;
+   const uint32_t *const restrict soa = (const uint32_t *)b->soa;
+   uint32_t *const restrict win = (uint32_t *)e->win;
+   const int32_t (*const restrict xy)[2] = (const int32_t (*)[2])b->xy;
+   int32_t (*const restrict to_xy)[2] = e->xy;
+   const uint8_t *const restrict mask = b->mask;
+   uint8_t *const restrict to_mask = e->mask;
+   const uint32_t *const restrict use = b->listed ? b->use : NULL;
+   uint32_t *const restrict to_use = e->use;
+   for (unsigned v = 0; v < all; v++) {
+      if (!number[v])
          continue;
-      const uint32_t *const from = (const uint32_t *)b->soa + v / 4 * b->step + v % 4;
-      uint32_t *const to = (uint32_t *)e->win + m / 4 * 16 + m % 4;
-      for (int x = 0; x < 16; x += 4)
-         to[x] = from[x];
-      e->xy[m][0] = b->xy[v][0];
-      e->xy[m][1] = b->xy[v][1];
-      e->mask[m] = b->mask[v];
-      e->use[m] = b->listed ? b->use[v] : b->first + v;
-      a->number[v] = m++;
+      const uint32_t *const from = soa + v / 4 * step + v % 4;
+      uint32_t *const to = win + m / 4 * 16 + m % 4;
+      const uint32_t x = from[0], y = from[4], z = from[8], w = from[12];
+      to[0] = x, to[4] = y, to[8] = z, to[12] = w;
+      const int32_t px = xy[v][0], py = xy[v][1];
+      to_xy[m][0] = px, to_xy[m][1] = py;
+      to_mask[m] = mask[v];
+      to_use[m] = use ? use[v] : base + v;
+      number[v] = m++;
    }
    uint16_t *o = e->t;
    for (unsigned k = 0; tris && k < b->tris; k++) {

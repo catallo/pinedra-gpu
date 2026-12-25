@@ -39,7 +39,7 @@ mf_vprog(struct mf_context *c, const struct mf_prog *f)
    struct mf_vs *vs = c->vs;
    struct mf_vkey key;
    const int nout = vs->draw->info.num_outputs,
-             pos = draw_find_shader_output(c->draw, TGSI_SEMANTIC_POSITION, 0);
+             pos = vs->pos;
    memset(&key, 0, sizeof key);
    if (pos < 0 || pos >= nout)
       return NULL;
@@ -386,9 +386,18 @@ mf_equal_note(struct mf_context *c, const struct mf_still *s,
       return;
    }
    bool found = false;
+#define MEETS(K)                                                               \
+   for (unsigned j = 0; j < n && !found; j++)                                  \
+      if (q->wrote[K].lo < at[j].hi && at[j].lo < q->wrote[K].hi) {            \
+         found = true;                                                         \
+         q->hint = K;                                                          \
+      }
+   /* a pass has its draws mostly in the order of the one before */
+   for (unsigned k = q->hint; k < MIN2(q->wrotes, q->hint + 8) && !found; k++)
+      MEETS(k)
    for (unsigned k = q->wrotes; k-- && !found;)
-      for (unsigned j = 0; j < n; j++)
-         found |= q->wrote[k].lo < at[j].hi && at[j].lo < q->wrote[k].hi;
+      MEETS(k)
+#undef MEETS
    if (!found) {
       all_cpu(c, "a GL_EQUAL draw reads vertices that no draw of this picture wrote depth with");
       return;

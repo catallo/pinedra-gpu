@@ -1046,7 +1046,7 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
    if (!mf_vs_ready(c->vs, c->cb[0].size))
       return no(c, "an interpreted shader");
    const unsigned nin = s->num_inputs, nout = s->num_outputs;
-   const int pos = draw_find_shader_output(draw, TGSI_SEMANTIC_POSITION, 0);
+   const int pos = c->vs->pos;
    if (nin > MAX_ATTR || nin > c->velems->count || pos < 0 || pos >= (int)nout)
       return no(c, "missing attributes");
 

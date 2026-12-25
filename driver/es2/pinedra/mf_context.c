@@ -4,6 +4,10 @@
  * run at the end (SPEC 7, P 7). */
 #include <math.h>
 #include <stdio.h>
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
+#include "draw/draw_vs.h"
 #include "nir/nir_to_tgsi.h"
 #include "tgsi/tgsi_dump.h"
 #include "tgsi/tgsi_parse.h"
@@ -1749,11 +1753,20 @@ direct(struct mf_context *c, const struct pipe_draw_info *info,
       mf_again_keep(c, NULL, 0);
       return true;
    }
-   for (unsigned k = 0; k < v->p.inputs; k++) {
-      src[k] =
-         draw_find_shader_output(c->draw, v->p.all[k].name, v->p.all[k].index);
-      if (src[k] >= (int)b->nout)
-         return false;
+   if (v->src_vs == c->vs->id)
+      for (unsigned k = 0; k < v->p.inputs; k++)
+         src[k] = v->src[k];
+   else {
+      bool all = true;
+      for (unsigned k = 0; k < v->p.inputs; k++) {
+         src[k] =
+            draw_find_shader_output(c->draw, v->p.all[k].name, v->p.all[k].index);
+         if (src[k] >= (int)b->nout)
+            return false;
+         v->src[k] = src[k];
+         all &= src[k] >= 0; /* else the draw module may have it another time */
+      }
+      v->src_vs = all ? c->vs->id : 0;
    }
    unsigned drawn = 0;
    const unsigned n = b->tris,
@@ -1980,6 +1993,44 @@ equal(const struct mf_context *c)
    return c->zsa && c->zsa->depth_enabled &&
           c->zsa->depth_func == PIPE_FUNC_EQUAL;
 }
+static struct mf_vprog *
+vprog(struct mf_context *c, struct mf_variant *v)
+{
+   if (v->prog_vs != c->vs->id) {
+      v->prog = mf_vprog(c, &v->p);
+      v->prog_vs = v->prog ? c->vs->id : 0;
+   }
+   return v->prog;
+}
+/* the four components of one of the uniforms that a skinned model's addresses pick */
+static bool
+bone_row(const struct mf_scalar *x)
+{
+   bool all = true;
+   for (int k = 0; k < 4; k++)
+      all &= !x[k].imm && x[k].value == 1 && x[k].comp == k && x[k].index == x->index;
+   return all && x->index >= MF_BONE && x->index < MF_BONE + 1024 * MF_ADDRS;
+}
+/* four of mf_f24() */
+static inline void
+f24x4(uint32_t *o, const float *x)
+{
+#ifdef __ARM_NEON
+   const uint32x4_t u = vreinterpretq_u32_f32(vld1q_f32(x)),
+                    s = vandq_u32(vshrq_n_u32(u, 8), vdupq_n_u32(0x800000)),
+                    /* rounded to 16 bits of mantissa, a carry goes into the exponent */
+                    r = vshrq_n_u32(vaddq_u32(vandq_u32(u, vdupq_n_u32(0x7FFFFFFF)),
+                                              vdupq_n_u32(0x40)), 7),
+                    big = vcgeq_u32(r, vdupq_n_u32(192 << 16)),
+                    some = vcgeq_u32(r, vdupq_n_u32(65 << 16));
+   uint32x4_t v = vsubq_u32(r, vdupq_n_u32(64 << 16));
+   v = vbslq_u32(big, vdupq_n_u32(0x7FFFFF), v);
+   vst1q_u32(o, vandq_u32(vorrq_u32(v, s), some));
+#else
+   for (int k = 0; k < 4; k++)
+      o[k] = mf_f24(x[k]);
+#endif
+}
 static bool
 on_gpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
        const struct pipe_draw_start_count_bias *d)
@@ -1996,7 +2047,7 @@ on_gpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
       c->gv.equal += corners;
       return false;
    }
-   struct mf_vprog *g = mf_vprog(c, &v->p);
+   struct mf_vprog *g = vprog(c, v);
    if (!g || !g->ok) {
       if (g && (!strcmp(g->p.error, "indirect register") ||
                 !strcmp(g->p.error, "destination ADDR")))
@@ -2029,7 +2080,7 @@ on_gpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
    struct mf_variant *const w = inside(c, NULL);
    c->reach = NULL;
    if (w != v) {
-      struct mf_vprog *const g2 = mf_vprog(c, &w->p);
+      struct mf_vprog *const g2 = vprog(c, w);
       struct mf_still *const t2 = g2 && g2->ok ? mf_still(c, g2, info, d, &kept) : NULL;
       if (t2) {
          c->var = v = w;
@@ -2099,10 +2150,15 @@ on_gpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
       if (seq != c->seq) { /* once for a frame */
          const uint32_t u = arena(c, uniforms);
          uint32_t own[128 * 4], sizes = 0;
-         uint16_t picked[128 * 4];
-         unsigned npicked = 0;
+         uint16_t picked[128 * 4], rows[128];
+         unsigned npicked = 0, nrows = 0;
          for (unsigned k = 0; k < slots * 4; k++) {
             const struct mf_scalar *x = &g->p.slot[k / 4][k % 4];
+            if (!(k % 4) && t->groups && bone_row(x)) {
+               rows[nrows++] = k;
+               k += 3;
+               continue;
+            }
             const unsigned at = x->index * 4 + x->comp;
             if (!x->imm && t->groups && x->index >= MF_BONE &&
                 x->index < MF_BONE + 1024 * MF_ADDRS) {
@@ -2119,6 +2175,15 @@ on_gpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
                                         : 0);
          }
          for (unsigned q = 0; q < groups; q++) {
+            for (unsigned j = 0; j < nrows; j++) {
+               const unsigned k = rows[j], pick = g->p.slot[k / 4][0].index - MF_BONE,
+                              at = (t->group[q].at[pick >> 10] + (pick & 1023)) * 4;
+               if (at + 3 < c->cb[0].size / 4)
+                  f24x4(own + k, c->cb[0].data + at);
+               else
+                  for (unsigned x = 0; x < 4; x++)
+                     own[k + x] = at + x < c->cb[0].size / 4 ? mf_f24(c->cb[0].data[at + x]) : 0;
+            }
             for (unsigned j = 0; j < npicked; j++) {
                const unsigned k = picked[j];
                const struct mf_scalar *x = &g->p.slot[k / 4][k % 4];
@@ -2383,6 +2448,13 @@ create_vs(struct pipe_context *p, const struct pipe_shader_state *t)
    mf_vs_hook(v, mf_context(p)->screen->debug);
    v->links = mf_links(v->tokens, v->link, PIPE_MAX_SHADER_OUTPUTS);
    mf_vs_place(v);
+   static uint32_t ids;
+   v->id = p_atomic_inc_return(&ids);
+   v->pos = -1;
+   for (int k = v->draw->info.num_outputs - 1; k >= 0; k--)
+      if (v->draw->info.output_semantic_name[k] == TGSI_SEMANTIC_POSITION &&
+          !v->draw->info.output_semantic_index[k])
+         v->pos = k;
    return v;
 }
 static void
@@ -2437,7 +2509,9 @@ set_views(struct pipe_context *p, enum pipe_shader_type t, unsigned start,
       } else
          pipe_sampler_view_reference(to, x);
    }
-   for (c->views = PIPE_MAX_SHADER_SAMPLER_VIEWS;
+   if (t != PIPE_SHADER_FRAGMENT)
+      return;
+   for (c->views = MAX2(c->views, start + n + trail);
         c->views && !c->view[c->views - 1]; c->views--)
       ;
 }
