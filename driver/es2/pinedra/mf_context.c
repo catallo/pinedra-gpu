@@ -1939,6 +1939,46 @@ placed(struct mf_context *c, const struct mf_kept *k, unsigned *drawn, unsigned 
    c->placed++;
    return true;
 }
+static bool equal(const struct mf_context *);
+/* PND_ES2_DIRECT=3: the time for the positions, by the draws' vertices */
+static void
+count_shade(unsigned kind, unsigned corners, unsigned n, uint64_t begun)
+{
+   static const char *const name[9] = {"taken again", "below 24", "below 96", "below 400", "more",
+                                     "EQUAL below 24", "EQUAL below 96", "EQUAL below 400", "EQUAL more"};
+   static struct {
+      unsigned long long draws, corners, n, ns;
+   } t[9];
+   static unsigned long long all, step[9][MF_STAGES + 1];
+   uint64_t at = begun;
+   const uint64_t end = os_time_get_nano(), ns = end - begun;
+   for (unsigned k = 0; k < MF_STAGES; k++)
+      if (mf_stage[k] >= at) { /* else not reached by this draw */
+         step[kind][k] += mf_stage[k] - at;
+         at = mf_stage[k];
+      }
+   step[kind][MF_STAGES] += end - at;
+   t[kind].draws++;
+   t[kind].corners += corners;
+   t[kind].n += n;
+   t[kind].ns += ns;
+   if (++all % 20000)
+      return;
+   fprintf(stderr, "pinedra positions:");
+   for (unsigned k = 0; k < 9; k++)
+      fprintf(stderr, "%s %s %llu draws, %llu corners, %llu vertices, %.2f ms", k ? ";" : "", name[k],
+              t[k].draws, t[k].corners, t[k].n, t[k].ns / 1e6);
+   fprintf(stderr, "\n");
+   for (unsigned k = 0; k < 9; k++)
+      if (t[k].draws)
+         fprintf(stderr, "pinedra steps, %s: us a draw: checks %.1f, search %.1f, indices %.1f, "
+                         "setting up %.1f, shader %.1f, rest %.1f\n", name[k],
+                 step[k][0] / 1e3 / t[k].draws, step[k][1] / 1e3 / t[k].draws,
+                 step[k][2] / 1e3 / t[k].draws, step[k][3] / 1e3 / t[k].draws,
+                 step[k][4] / 1e3 / t[k].draws, step[k][5] / 1e3 / t[k].draws);
+   memset(step, 0, sizeof step);
+   memset(t, 0, sizeof t);
+}
 static bool
 direct(struct mf_context *c, const struct pipe_draw_info *info,
        const struct pipe_draw_start_count_bias *d)
@@ -1949,8 +1989,13 @@ direct(struct mf_context *c, const struct pipe_draw_info *info,
    unsigned at = 0;
    uint32_t va[2] = {0};
    uint64_t seq[2] = {0};
+   const uint64_t begun = c->screen->direct == 3 ? os_time_get_nano() : 0;
+   const unsigned long long agains = c->agains;
    if (!mf_direct_shade(c, info, d))
       return false;
+   if (begun)
+      count_shade(c->agains != agains ? 0 : (b->n < 24 ? 1 : b->n < 96 ? 2 : b->n < 400 ? 3 : 4) + 4 * equal(c),
+                  d->count, b->tris ? b->n : 0, begun);
    if (!b->tris) {
       mf_again_keep(c, NULL, 0);
       return true;

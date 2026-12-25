@@ -336,6 +336,53 @@ mf_again_off(struct mf_context *c)
    }
 }
 
+/* PND_ES2_DIRECT=3: why a GL_EQUAL draw takes no earlier one's positions, a line for
+ * every 2,000 such draws. By the corners: up to 1,000, more. It looks through all that
+ * is kept, 50 us and more, which "pinedra steps" has in the search */
+static void
+refused(const struct mf_context *c, const struct mf_again *a, const struct key *k, const char *why)
+{
+   static struct {
+      const char *why;
+      unsigned long long draws[2], corners[2];
+   } t[16];
+   static unsigned all;
+   const struct kept *e = NULL;
+   if (c->screen->direct != 3)
+      return;
+   for (unsigned i = 0; !why && i < KEPT; i++)
+      if (a->kept[i].there && a->kept[i].key.elts == k->elts && a->kept[i].key.count == k->count &&
+          (!e || (int32_t)(a->kept[i].key.elts_gen - e->key.elts_gen) >= 0))
+         e = &a->kept[i];
+   if (!why)
+      why = !e                                              ? "no such list"
+            : e->key.elts_gen != k->elts_gen                ? "indices changed"
+            : e->key.place != k->place                      ? "other instructions"
+            : e->key.at[0].p != k->at[0].p                  ? "another place"
+            : e->key.at[0].gen != k->at[0].gen              ? "vertices changed"
+            : memcmp(e->key.at, k->at, sizeof k->at)        ? "attributes"
+            : memcmp(e->key.consts, k->consts, sizeof k->consts) ? "constants"
+            : memcmp(e->key.scale, k->scale, 24)            ? "viewport"
+            : e->key.state != k->state                      ? "state"
+            : e->key.bias != k->bias || e->key.mode != k->mode || e->key.size != k->size ? "mode"
+            : e->coarse != c->batch.coarse                  ? "rounding"
+                                                            : "else";
+   unsigned i = 0;
+   while (i < 15 && t[i].why && t[i].why != why)
+      i++;
+   t[i].why = why;
+   t[i].draws[k->count > 1000]++;
+   t[i].corners[k->count > 1000] += k->count;
+   if (++all % 2000)
+      return;
+   fprintf(stderr, "pinedra not taken again:");
+   for (i = 0; i < 16 && t[i].why; i++)
+      fprintf(stderr, "%s %s %llu draws (%llu corners), large %llu (%llu)", i ? ";" : "", t[i].why,
+              t[i].draws[0], t[i].corners[0], t[i].draws[1], t[i].corners[1]);
+   fprintf(stderr, "\n");
+   memset(t, 0, sizeof t);
+}
+
 /* Is there something for this draw? If not, but a later one could want what it finds,
  * mf_again_keep() will take it */
 const struct mf_kept *
@@ -386,8 +433,11 @@ mf_again_find(struct mf_context *c, const struct pipe_draw_info *info,
    c->batch.coarse = a->want[w].coarse;
    a->want[w].p = p;
    a->want[w].seq = c->seq;
-   if (!keyed)
+   if (!keyed) {
+      k->count = d->count;
+      refused(c, a, k, "not kept at all");
       return NULL;
+   }
    const uint32_t tag = tag_of(k);
    for (unsigned i = 0; i < KEPT; i++) {
       const unsigned at = (a->next + KEPT - 1 - i) % KEPT;
@@ -401,6 +451,7 @@ mf_again_find(struct mf_context *c, const struct pipe_draw_info *info,
          return o;
       }
    }
+   refused(c, a, k, NULL);
    return NULL;
 }
 

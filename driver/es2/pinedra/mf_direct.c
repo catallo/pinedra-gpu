@@ -15,6 +15,7 @@
 #include "draw/draw_vs.h"
 #include "util/format/u_format.h"
 #include "util/u_draw.h"
+#include "util/os_time.h"
 #include "util/u_memory.h"
 #include "mf_driver.h"
 
@@ -1030,6 +1031,12 @@ mf_direct_plain(const struct mf_context *c, const struct pipe_draw_info *info)
       return "a huge viewport";
    return NULL;
 }
+uint64_t mf_stage[MF_STAGES];
+#define STAGE(K)                                                               \
+   do {                                                                        \
+      if (c->screen->direct == 3)                                              \
+         mf_stage[K] = os_time_get_nano();                                     \
+   } while (0)
 bool
 mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
                 const struct pipe_draw_start_count_bias *d)
@@ -1094,6 +1101,7 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
          return no(c, "a format");
    }
 
+   STAGE(0);
    struct mf_kept *const kept = &b->kept;
    if (mf_again_find(c, info, d, kept) && kept->highest < limit) {
       /* an earlier pass's: only the program is left, for mf_direct_light() */
@@ -1134,6 +1142,7 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
       return true;
    }
 
+   STAGE(1);
    /* the vertices: a range of them, or a list if few of a range are used */
    unsigned first = d->start, n = count;
    bool listed = false;
@@ -1240,6 +1249,7 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
          b->base = 0;
       }
    }
+   STAGE(2);
    b->mode = info->mode;
    b->tris = mf_triangles(info->mode, count);
    b->n = n;
@@ -1266,7 +1276,9 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
       varying(b, reads, &j.g, j.in[w]);
       j.kept = flat(b, reads, j.in[w], &j.f[w]);
    }
+   STAGE(3);
    mf_share(c, n, VERTS, shade_part, &j);
+   STAGE(4);
    const uint8_t any = j.any[0] | j.any[1], every = j.every[0] & j.every[1];
    b->clipped = any != 0;
    b->edge[0] = c->guard ? tr[0] - fabsf(sc[0]) : 0;

@@ -791,6 +791,10 @@ void mf_rows_drop(struct mf_context *, const struct mf_vprog *); /* NULL: all */
 const char *mf_direct_plain(const struct mf_context *,
                             const struct pipe_draw_info *);
 float mf_direct_guard(const struct mf_context *, int axis);
+/* PND_ES2_DIRECT=3: when mf_direct_shade() was through with the checks and buffers,
+   the search for an earlier pass, the indices, the setting up, the shader */
+enum { MF_STAGES = 5 };
+extern uint64_t mf_stage[MF_STAGES];
 bool mf_direct_shade(struct mf_context *, const struct pipe_draw_info *,
                      const struct pipe_draw_start_count_bias *);
 void mf_direct_triangles(struct mf_context *, uint16_t *t, unsigned cull,
