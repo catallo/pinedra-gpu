@@ -1044,7 +1044,6 @@ mf_direct_taken(struct mf_batch *b)
    memcpy(b->xy, k->xy, n * sizeof *b->xy);
    memcpy(b->mask, k->mask, n);
 }
-uint64_t mf_stage[MF_STAGES];
 #define STAGE(K)                                                               \
    do {                                                                        \
       if (c->screen->direct == 3)                                              \
@@ -1943,6 +1942,7 @@ mf_direct_clip(struct mf_context *c, const uint16_t *tri, unsigned n)
 {
 }
 #endif
+uint64_t mf_stage[MF_STAGES];
 void
 mf_direct_free(struct mf_batch *b)
 {
