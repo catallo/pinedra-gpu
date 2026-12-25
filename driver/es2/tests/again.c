@@ -14,6 +14,7 @@
  *   indices   the indices, changed between the passes
  *   list      the same triangles from another place in the index buffer
  *   part      only some of the triangles
+ *   client    the same triangles from the program's own memory
  *   viewport  the viewport
  *   cull      which side is left out
  *   code      the position is calculated in another way
@@ -155,9 +156,12 @@ int main(int argc, char **argv)
             glViewport(3, 5, W - 20, H - 20);
         if (CASE("cull"))
             glCullFace(GL_FRONT);
+        if (CASE("client"))
+            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
         for (int k = 0; k < 2; k++)
             for (int r = 0; r < rows; r++)
-                draw(k ? glow : light, M2, k ? 0 : place, CASE("list") ? 2 * I : 0, CASE("part") ? I / 2 : I / rows, r * (N + 1) * sizeof *sheet);
+                draw(k ? glow : light, M2, k ? 0 : place, CASE("client") ? (size_t)idx : CASE("list") ? 2 * I : 0, CASE("part") ? I / 2 : I / rows, r * (N + 1) * sizeof *sheet);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, e);
         glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, px);
         char name[512];
         snprintf(name, sizeof name, "%s/f%02d.rgba", argv[2], f);

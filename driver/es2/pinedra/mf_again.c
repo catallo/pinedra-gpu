@@ -301,27 +301,36 @@ give(struct kept *e, struct mf_kept *o)
  * GPU may draw are rounded in the same way, and every draw with a depth test that reads
  * these vertices has the same ones, whoever shades it. This holds from one frame to the
  * next only: a pass before has full ones. A draw that cannot have them ends it */
-static bool
+/* The entry of the buffer that a draw's positions come from, or WANTED. Without the
+ * position's instructions it is that of any of its attributes */
+static const struct mf_store *
+vertex_store(const struct mf_context *c, unsigned attr)
+{
+   const unsigned b = attr < c->velems->count ? c->velems->v[attr].vertex_buffer_index : ~0u;
+   if (b >= c->vbs || c->vb[b].is_user_buffer || !c->vb[b].buffer.resource)
+      return NULL;
+   const struct mf_store *const p = mf_resource(c->vb[b].buffer.resource)->store;
+   return p && !p->persistent ? p : NULL;
+}
+static unsigned
 wanted(const struct mf_context *c, const struct mf_again *a)
 {
-   for (unsigned i = 0; i < c->velems->count; i++) {
-      const unsigned b = c->velems->v[i].vertex_buffer_index;
-      if (b >= c->vbs || c->vb[b].is_user_buffer || !c->vb[b].buffer.resource)
-         continue;
-      const struct mf_store *const p = mf_resource(c->vb[b].buffer.resource)->store;
+   const struct mf_vs *const v = c->vs;
+   const unsigned n = v->place ? MIN2(v->place_inputs, 1) : c->velems->count;
+   for (unsigned i = 0; i < n; i++) {
+      const struct mf_store *const p = vertex_store(c, v->place ? v->place_input[0] : i);
       for (unsigned w = 0; p && w < WANTED && a->want[w].p; w++)
          if (a->want[w].p == p && a->want[w].seq + LONG > c->seq)
-            return true;
+            return w;
    }
-   return false;
+   return WANTED;
 }
-
 void
 mf_again_off(struct mf_context *c)
 {
    struct mf_again *const a = c->again_;
    if (a && c->screen->passes && c->seq >= a->off_to && c->zsa && c->zsa->depth_enabled &&
-       (c->zsa->depth_func == PIPE_FUNC_EQUAL || wanted(c, a))) {
+       wanted(c, a) < WANTED) {
       a->off = c->seq;
       a->off_to = c->seq + LONG;
    }
@@ -347,22 +356,26 @@ mf_again_find(struct mf_context *c, const struct pipe_draw_info *info,
    if (!a && !(a = c->again_ = CALLOC_STRUCT(mf_again)))
       return NULL;
    struct key *const k = &a->key;
-   const struct mf_store *const p = key_of(c, info, d, k);
-   if (!p) {
-      mf_again_off(c);
+   const struct mf_store *const keyed = key_of(c, info, d, k),
+                         *const p = keyed || !c->screen->passes || !c->vs->place ||
+                                          !c->vs->place_inputs
+                                       ? keyed
+                                       : vertex_store(c, c->vs->place_input[0]);
+   /* also where nothing can be kept or taken, as the indices are the program's own
+      memory: what counts for the depth is the vertices */
+   const unsigned has = a && c->screen->passes ? wanted(c, a) : WANTED;
+   if (has < WANTED && !equal)
+      a->want[has].coarse = a->want[has].born < c->seq && !(a->off < c->seq && c->seq < a->off_to);
+   if (has < WANTED)
+      c->batch.coarse = a->want[has].coarse;
+   if (!p)
       return NULL;
-   }
    unsigned w = 0, old = 0;
    for (; w < WANTED && a->want[w].p != p; w++)
       if (a->want[w].seq < a->want[old].seq)
          old = w;
    if (!equal) {
-      const bool fresh = w < WANTED && a->want[w].seq + LONG > c->seq;
-      a->keep = fresh && z->depth_writemask;
-      if (fresh)
-         c->batch.coarse = a->want[w].coarse =
-            c->screen->passes && a->want[w].born < c->seq &&
-            !(a->off < c->seq && c->seq < a->off_to);
+      a->keep = keyed && w < WANTED && a->want[w].seq + LONG > c->seq && z->depth_writemask;
       return NULL;
    }
    if (w == WANTED || a->want[w].seq + LONG <= c->seq) {
@@ -373,6 +386,8 @@ mf_again_find(struct mf_context *c, const struct pipe_draw_info *info,
    c->batch.coarse = a->want[w].coarse;
    a->want[w].p = p;
    a->want[w].seq = c->seq;
+   if (!keyed)
+      return NULL;
    const uint32_t tag = tag_of(k);
    for (unsigned i = 0; i < KEPT; i++) {
       const unsigned at = (a->next + KEPT - 1 - i) % KEPT;
