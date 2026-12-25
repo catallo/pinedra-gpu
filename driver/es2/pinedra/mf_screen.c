@@ -272,6 +272,26 @@ cut(struct mf_screen *s)
    c->cut = c->again = true;
    s->partial = NULL;
 }
+/* PND_ES2_SYNC=1: waits for the frame, and adds up the core's clocks, of which it keeps
+ * only the last frame's */
+static void
+wait_alone(struct mf_screen *s, uint32_t k)
+{
+   mf_wait(s, k);
+   if (!s->hw || !s->stats)
+      return;
+   uint32_t frames, cycles;
+   const uint64_t end = os_time_get_nano() + 2000000;
+   do
+      mf_hw_status(s->hw, &frames, &cycles);
+   while (frames == s->clocks.frames && os_time_get_nano() < end);
+   if (frames != s->clocks.frames) {
+      s->clocks.sum += cycles;
+      s->clocks.most = MAX2(s->clocks.most, cycles);
+      s->clocks.n++;
+   }
+   s->clocks.frames = frames;
+}
 uint32_t
 mf_run(struct mf_screen *s, const uint32_t *w, unsigned n)
 {
@@ -282,7 +302,7 @@ mf_run(struct mf_screen *s, const uint32_t *w, unsigned n)
    const uint32_t k = s->last;
    mtx_unlock(&s->lock);
    if (s->sync)
-      mf_wait(s, k);
+      wait_alone(s, k);
    return k;
 }
 static void
@@ -345,7 +365,7 @@ mf_give(struct mf_context *c, bool last)
    const uint32_t k = s->last;
    mtx_unlock(&s->lock);
    if (last && s->sync)
-      mf_wait(s, k);
+      wait_alone(s, k);
    return k;
 }
 
@@ -772,6 +792,14 @@ finish_picture(struct mf_screen *s, struct mf_context *c,
                  "pinedra gpu %llu: %u frames finished, the last in %.2f ms\n",
                  (unsigned long long)s->shown, frames - frames0, cycles / 1e5);
          frames0 = frames;
+         if (s->clocks.n) {
+            fprintf(stderr,
+                    "pinedra gpu %llu, one part at a time: %u parts in %.2f ms, the "
+                    "longest %.2f ms\n",
+                    (unsigned long long)s->shown, s->clocks.n, s->clocks.sum / 1e5,
+                    s->clocks.most / 1e5);
+            s->clocks.sum = s->clocks.most = s->clocks.n = 0;
+         }
       }
       if (c && s->verts) {
 #define SINCE(X) (c->gv.X - c->gv_said.X)

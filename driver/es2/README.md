@@ -92,7 +92,7 @@ results.
 | `PND_ES2_MB=n` | The C model's memory, in MB (256); on a MiSTer the core's window sets it |
 | `PND_ES2_GPU=hw`, `model` | The core, or the C model (PC build only) |
 | `PND_ES2_STATS=1`, `PND_ES2_TRACE=1`, `2` | A line for each picture, on a MiSTer with a second one: how many frames the core finished since the line before, and how long the last took, and on a core of level 11 one with the draws whose vertices the GPU shaded and why others stayed with the ARM, and one with the reasons for passes over a level (`PND_ES2_PASSES`); for each frame of the core, with its draws and whether depth was loaded and kept; each draw in a frame of its own |
-| `PND_ES2_DEBUG=1`, `PND_ES2_SYNC=1`, `PND_ES2_VS=exec`, `check` | Print shaders and refused formats; wait for the core after each frame; vertex shaders interpreted, or both ways and compared |
+| `PND_ES2_DEBUG=1`, `PND_ES2_SYNC=1`, `PND_ES2_VS=exec`, `check` | Print shaders and refused formats; wait for the core after each frame (with `PND_ES2_STATS=1` on a MiSTer, a line with the time of all frames of a picture together, in units of 100,000 clocks); vertex shaders interpreted, or both ways and compared |
 | `PND_ES2_LESS=n`, `PND_ES2_DUMP=n` | Leave out parts of the core's work to see what they cost (bits in `mf_context.c`; wrong pictures); write the commands of a frame after picture n and the memory they read to `/tmp/pinedra.dump` or the file in `PND_ES2_DUMP_FILE` |
 
 ## Licences

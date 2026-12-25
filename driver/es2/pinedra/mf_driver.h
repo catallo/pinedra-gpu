@@ -137,6 +137,10 @@ struct mf_screen {
    int area;                  /* the CRT's visible area, percent (pinedra_area.h) */
    bool half, wide, portrait; /* PND_240P, PND_WIDE, PND_PORTRAIT: mf_frame() */
    uint64_t seq, runs, ns, shown, last_show;
+   struct {
+      uint64_t sum;
+      uint32_t most, n, frames;
+   } clocks; /* the core's, with sync and stats: since the last picture */
    bool threaded;
    int thread_tid;    /* PND_ES2_THREAD: the driver's thread (its CPU time: mf_overlay.c) */
    uint64_t waited_ns; /* the program's thread waiting for the GPU, the screen or
