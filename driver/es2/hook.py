@@ -382,3 +382,40 @@ change(
     "          !memcmp(templates[i], templates[last],\n                  sizeof(struct pipe_sampler_state))) {",
     "          mf_same_state(templates[i], templates[last],\n                        sizeof(struct pipe_sampler_state))) {",
 )
+
+# A program change made Mesa set the rasterizer state and the vertex arrays again, a tenth of the time of such a picture.
+# In OpenGL ES 2.0 the first depends on the programs only by whether the vertex shader writes gl_PointSize and the
+# fragment shader reads gl_PointCoord, the second only by which attributes the vertex shader reads. tests/states.c
+F = "src/mesa/state_tracker/st_context.h"
+put(F, "   unsigned last_num_vbuffers;\n", "   unsigned mf_raster_key, mf_array_key; /* pinedra: what the programs need of both (st_atom.c) */\n")
+F = "src/mesa/state_tracker/st_context.c"
+change(F, "      if (new_state & _NEW_PROGRAM)\n", "      if (new_state & _NEW_PROGRAM && ctx->API != API_OPENGLES2) /* pinedra: check_program_state() */\n")
+F = "src/mesa/state_tracker/st_atom.c"
+change(
+    F,
+    "      dirty |= ST_NEW_VIEWPORT;\n\n      if (ctx->Scissor.EnableFlags & u_bit_consecutive(0, num_viewports))\n         dirty |= ST_NEW_SCISSOR;\n   }\n",
+    """      dirty |= ST_NEW_VIEWPORT;
+
+      if (ctx->Scissor.EnableFlags & u_bit_consecutive(0, num_viewports))
+         dirty |= ST_NEW_SCISSOR;
+   }
+
+   /* pinedra (hook.py): the rasterizer and the arrays only if the programs need others than the last ones */
+   if (ctx->API == API_OPENGLES2 && !new_gp && !new_tep) {
+      const unsigned raster = 1 | (new_fp && new_fp->info.inputs_read & VARYING_BIT_PNTC ? 2 : 0) |
+                              (new_vp && new_vp->info.outputs_written & VARYING_BIT_PSIZ ? 4 : 0);
+      const unsigned arrays = new_vp ? ((struct st_vertex_program *)new_vp)->vert_attrib_mask : 0;
+
+      dirty &= ~(ST_NEW_RASTERIZER | ST_NEW_VERTEX_ARRAYS);
+      if (st->mf_raster_key != raster)
+         dirty |= ST_NEW_RASTERIZER;
+      if (st->mf_array_key != arrays)
+         dirty |= ST_NEW_VERTEX_ARRAYS;
+      st->mf_raster_key = raster;
+      st->mf_array_key = arrays;
+   } else {
+      dirty |= ST_NEW_RASTERIZER;
+      st->mf_raster_key = 0, st->mf_array_key = ~0u;
+   }
+""",
+)

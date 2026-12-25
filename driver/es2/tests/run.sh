@@ -207,6 +207,12 @@ echo "== What the core cannot do is not in the extension string"
 GALLIUM_DRIVER=pinedra PND_ES2_GPU=model $H/extensions > /tmp/ext.log 2>&1 || bad=1
 n=$(grep -cE "^case .* (absent|ok)$" /tmp/ext.log || true)
 [ "$n" = 18 ] || { grep -vE " (absent|ok)$" /tmp/ext.log; echo "the extension cases: $n of 18 ok"; bad=1; }
+echo "== What Mesa leaves out between two draws because it did not change (hook.py)"
+for t in 0 1; do
+    GALLIUM_DRIVER=pinedra PND_ES2_GPU=model PND_ES2_THREAD=$t $H/states > /tmp/states.log 2>&1 || bad=1
+    n=$(grep -c "^case .* ok$" /tmp/states.log || true)
+    [ "$n" = 52 ] || { grep -v " ok$" /tmp/states.log; echo "the state cases, thread $t: $n of 52 ok"; bad=1; }
+done
 echo "== Clear maps: tiles that hold the colour of the clear are not written again (PND_ES2_STATS=1)"
 GALLIUM_DRIVER=pinedra PND_ES2_GPU=model PND_ES2_STATS=1 $H/cmap > /tmp/cmap.log 2>&1 || bad=1
 n=$(grep -c "^case .* ok$" /tmp/cmap.log || true)
