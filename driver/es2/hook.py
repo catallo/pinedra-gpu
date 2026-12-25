@@ -419,3 +419,84 @@ change(
    }
 """,
 )
+
+# Each change of a texture made Mesa convert, look up and bind the sampler states of all units of the program, though most
+# textures of a unit are filtered alike. mf_raw is what the sampler bound to each unit of the fragment shader was made from;
+# the units whose texture has that need nothing. Not for the cases in which st_convert_sampler() uses more than that:
+# integer and rectangle textures, a border colour, shadow comparison, a LOD bias of the unit, external textures.
+F = "src/mesa/state_tracker/st_context.h"
+put(
+    F,
+    "   unsigned mf_raster_key, mf_array_key; /* pinedra: what the programs need of both (st_atom.c) */\n",
+    "   struct pipe_sampler_state mf_raw[32]; /* pinedra: st_atom_sampler.c */\n   GLbitfield mf_raw_valid;\n",
+)
+F = "src/mesa/state_tracker/st_atom_sampler.c"
+change(
+    F,
+    """/**
+ * Update the gallium driver's sampler state for fragment, vertex or
+ * geometry shader stage.
+ */
+""",
+    """/* pinedra (hook.py): the units of the fragment shader whose sampler has to be bound, since what it is made from is not
+ * what the bound one was made from; notes that. */
+static GLbitfield
+mf_samplers_changed(struct st_context *st, const struct gl_program *prog)
+{
+   const struct gl_context *ctx = st->ctx;
+   GLbitfield mask = prog->SamplersUsed, changed = 0;
+
+   if (ctx->API != API_OPENGLES2 || prog->ExternalSamplersUsed) {
+      st->mf_raw_valid = 0;
+      return mask;
+   }
+   while (mask) {
+      const int k = u_bit_scan(&mask);
+      const struct gl_texture_unit *unit = &ctx->Texture.Unit[prog->SamplerUnits[k]];
+      const struct gl_texture_object *tex = unit->_Current;
+      const struct gl_sampler_object *samp = unit->Sampler ? unit->Sampler : &tex->Sampler;
+
+      if (tex->_IsIntegerFormat || tex->Target == GL_TEXTURE_RECTANGLE_ARB || tex->Target == GL_TEXTURE_BUFFER ||
+          samp->Attrib.IsBorderColorNonZero || samp->Attrib.CompareMode == GL_COMPARE_R_TO_TEXTURE ||
+          unit->LodBiasQuantized != 0) {
+         st->mf_raw_valid &= ~(1u << k);
+         changed |= 1u << k;
+      } else if (!(st->mf_raw_valid & 1u << k) ||
+                 !mf_same_state(&st->mf_raw[k], &samp->Attrib.state, sizeof(st->mf_raw[k]))) {
+         st->mf_raw[k] = samp->Attrib.state;
+         st->mf_raw_valid |= 1u << k;
+         changed |= 1u << k;
+      }
+   }
+   return changed;
+}
+
+/**
+ * Update the gallium driver's sampler state for fragment, vertex or
+ * geometry shader stage.
+ */
+""",
+)
+change(
+    F,
+    "      return;\n   }\n\n   if (!samplers)\n      samplers = local_samplers;\n\n   num_samplers = util_last_bit(samplers_used);\n",
+    """      return;
+   }
+
+   if (!samplers)
+      samplers = local_samplers;
+
+   num_samplers = util_last_bit(samplers_used);
+
+   if (shader_stage == PIPE_SHADER_FRAGMENT) {
+      /* pinedra: a unit left out here is NULL in states and keeps its sampler */
+      samplers_used = mf_samplers_changed(st, prog);
+      if (!samplers_used) {
+         if (out_num_samplers)
+            *out_num_samplers = num_samplers;
+         return;
+      }
+      num_samplers = util_last_bit(samplers_used);
+   }
+""",
+)
