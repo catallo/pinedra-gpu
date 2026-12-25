@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 /* Draws from buffer objects that stay the same, seen by a moving camera: verts OUT_DIR. The boxes of 256 triangles that
  * vertex programs on the GPU go by (PND_ES2_VERTS, mf_verts.c) are inside, outside and across the clip planes; a buffer
- * changes now and then; indexed and not, lists, strips and fans; blended, whose order shows. Writes OUT_DIR/NAME.rgba,
+ * changes now and then; indexed and not, lists, strips and fans; blended, whose order shows; the rows of the floor as one
+ * strip, joined by triangles with a corner twice, and a draw of nothing but such triangles. Writes OUT_DIR/NAME.rgba,
  * 320 x 240, for compare.py: the pictures with the GPU's vertices are those with the CPU's but for a few pixels.
  * verts OUT_DIR w: the vertex programs end as OpenCE's do, with another position where w is 0. In every 12th picture the
  * camera stands so that the w of a row of vertices is exactly 0. */
@@ -50,7 +51,7 @@ static void mul(float *o, const float *a, const float *b)
         }
 }
 static struct v list[N * N * 6], grid[(N + 1) * (N + 1)], strip[2 * N + 2], fan[130];
-static unsigned short idx[N * N * 6];
+static unsigned short idx[N * N * 6], join[N * (2 * N + 4)], none[96];
 static unsigned char px[W * H * 4];
 static void arrays(GLuint b)
 {
@@ -75,6 +76,15 @@ static void fill(float h)
                 list[n++] = grid[c[k]];
             }
         }
+    n = 0;
+    for (int y = 0; y < N; y++) {
+        join[n++] = y * (N + 1);
+        for (int x = 0; x <= N; x++)
+            join[n++] = y * (N + 1) + x, join[n++] = (y + 1) * (N + 1) + x;
+        join[n++] = (y + 1) * (N + 1) + N;
+    }
+    for (int k = 0; k < 96; k++)
+        none[k] = k / 3 * 40 + (k % 3 == k / 3 % 3 ? 900 : 0);
     for (int x = 0; x <= N; x++) {
         strip[2 * x] = at(x, 10, h);
         strip[2 * x + 1] = at(x, 14, h);
@@ -96,7 +106,7 @@ int main(int argc, char **argv)
     EGLDisplay d = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     EGLConfig g;
     EGLint n;
-    GLuint b[5];
+    GLuint b[7];
     if (argc < 2 || !eglInitialize(d, 0, 0) || !eglChooseConfig(d, ca, &g, 1, &n) || !n)
         return 1;
     eglBindAPI(EGL_OPENGL_ES_API);
@@ -142,18 +152,18 @@ int main(int argc, char **argv)
     glBindTexture(GL_TEXTURE_2D, tx);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 24, 20, 0, GL_RGBA, GL_UNSIGNED_BYTE, texel);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    glGenBuffers(5, b);
+    glGenBuffers(7, b);
     for (int k = 0; k < 6; k++)
         glEnableVertexAttribArray(k);
     glViewport(0, 0, W, H);
-    for (int f = 0; f < 60; f++) {
-        const int way = f % 6; /* list, elements, elements with 100 left out in front, strip, fan, blended list */
+    for (int f = 0; f < 72; f++) {
+        const int way = f < 60 ? f % 6 : 6 + (f % 4 == 3); /* list, elements, elements with 100 left out in front, strip, fan, blended list; joined strip, nothing */
         if (f % 12 == 0) {     /* other contents, once in new storage and once in the old */
             fill(0.3f + f / 40.f);
-            const void *from[5] = {list, grid, strip, fan, idx};
-            const size_t size[5] = {sizeof list, sizeof grid, sizeof strip, sizeof fan, sizeof idx};
-            for (int k = 0; k < 5; k++) {
-                const GLenum t = k == 4 ? GL_ELEMENT_ARRAY_BUFFER : GL_ARRAY_BUFFER;
+            const void *from[7] = {list, grid, strip, fan, idx, join, none};
+            const size_t size[7] = {sizeof list, sizeof grid, sizeof strip, sizeof fan, sizeof idx, sizeof join, sizeof none};
+            for (int k = 0; k < 7; k++) {
+                const GLenum t = k >= 4 ? GL_ELEMENT_ARRAY_BUFFER : GL_ARRAY_BUFFER;
                 glBindBuffer(t, b[k]);
                 if (f == 12)
                     glBufferSubData(t, 0, size[k], from[k]);
@@ -186,16 +196,18 @@ int main(int argc, char **argv)
         way == 5 ? glEnable(GL_BLEND) : glDisable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         f % 5 == 4 ? glEnable(GL_CULL_FACE) : glDisable(GL_CULL_FACE);
-        arrays(way == 0 || way == 5 ? b[0] : way < 3 ? b[1] : b[way - 1]);
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, b[4]);
+        arrays(way == 0 || way == 5 ? b[0] : way < 3 || way > 5 ? b[1] : b[way - 1]);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, b[way > 5 ? way - 1 : 4]);
         if (way == 1 || way == 2)
             glDrawElements(GL_TRIANGLES, N * N * 6 - 300 * (way - 1), GL_UNSIGNED_SHORT, (void *)(size_t)(600 * (way - 1)));
+        else if (way > 5)
+            glDrawElements(way == 6 ? GL_TRIANGLE_STRIP : GL_TRIANGLES, way == 6 ? N * (2 * N + 4) : 96, GL_UNSIGNED_SHORT, (void *)0);
         else
             glDrawArrays(way == 3 ? GL_TRIANGLE_STRIP : way == 4 ? GL_TRIANGLE_FAN : GL_TRIANGLES, 0,
                          way == 3 ? 2 * N + 2 : way == 4 ? 130 : N * N * 6);
         glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, px);
         char name[512];
-        snprintf(name, sizeof name, "%s/f%02d_%s.rgba", argv[1], f, (const char *[]){"list", "elements", "part", "strip", "fan", "blend"}[way]);
+        snprintf(name, sizeof name, "%s/f%02d_%s.rgba", argv[1], f, (const char *[]){"list", "elements", "part", "strip", "fan", "blend", "joined", "none"}[way]);
         FILE *o = fopen(name, "wb");
         if (!o || fwrite(px, 1, sizeof px, o) != sizeof px || fclose(o))
             return 1;

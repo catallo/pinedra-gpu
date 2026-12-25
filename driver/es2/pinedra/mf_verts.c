@@ -478,8 +478,8 @@ build(struct mf_context *c, struct mf_still *s, const struct mf_vprog *v,
       const struct source *f, const struct pipe_draw_info *info,
       const struct pipe_draw_start_count_bias *d)
 {
-   const unsigned tris = mf_triangles(info->mode, d->count), n = 3 * tris,
-                  addrs = v->p.addrs, words = align(v->words, 2) + 2 * addrs;
+   unsigned tris = mf_triangles(info->mode, d->count), n = 3 * tris;
+   const unsigned addrs = v->p.addrs, words = align(v->words, 2) + 2 * addrs;
    unsigned room = 2;
    while (room < 2 * n)
       room *= 2;
@@ -529,6 +529,19 @@ build(struct mf_context *c, struct mf_still *s, const struct mf_vprog *v,
          *m = table[h];
       }
       idx[k] = *m - 1;
+   }
+   /* Triangles with a corner twice, which join strips, have no area. The core
+      would fetch and set up each only to drop it: in OpenCE's a10 they were
+      24,700 of 40,300 in the skinned models. One stays if there is no other */
+   if (ok) {
+      unsigned to = 0;
+      for (unsigned k = 0; k < n; k += 3)
+         if (idx[k] != idx[k + 1] && idx[k + 1] != idx[k + 2] && idx[k] != idx[k + 2]) {
+            memmove(idx + to, idx + k, 6);
+            to += 3;
+         }
+      n = MAX2(to, 3);
+      tris = n / 3;
    }
    s->n = have;
    s->tris = tris;
