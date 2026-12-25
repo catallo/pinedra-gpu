@@ -20,8 +20,8 @@
 
 enum {
    CONSTS = 16, INPUTS = 4, TEMPS = 64,
-   KEPT = 128,  /* draws */
-   WANTED = 16, /* attributes that GL_EQUAL draws read */
+   KEPT = 256,  /* draws */
+   WANTED = 64, /* buffers whose positions GL_EQUAL draws read */
    LONG = 600   /* frames until one of those is forgotten */
 };
 
@@ -215,9 +215,10 @@ struct kept {
 };
 struct mf_again {
    struct kept kept[KEPT];
+   uint32_t tag[KEPT]; /* tag_of() their keys: most are not looked at further */
    unsigned next;
    struct {
-      const uint8_t *p;
+      const struct mf_store *p;
       uint64_t seq;
    } want[WANTED];
    struct key key; /* the draw's, if keep */
@@ -226,18 +227,25 @@ struct mf_again {
    unsigned number_room;
 };
 
-static bool
+static uint32_t
+tag_of(const struct key *k)
+{
+   return (uint32_t)(uintptr_t)k->elts * 31 + k->count;
+}
+/* The buffer of the first attribute that the position takes, or NULL: nothing for this */
+static const struct mf_store *
 key_of(const struct mf_context *c, const struct pipe_draw_info *info,
        const struct pipe_draw_start_count_bias *d, struct key *k)
 {
+   const struct mf_store *first = NULL;
    const struct mf_vs *const v = c->vs;
    const struct pipe_rasterizer_state *const r = &c->rast->draw;
    if (!v->place || !v->place_inputs || !info->index_size || info->has_user_indices || c->split)
-      return false;
+      return NULL;
    memset(k, 0, sizeof *k);
    const struct mf_resource *const m = mf_resource(info->index.resource);
    if (!m || !m->data || !m->store || m->store->persistent)
-      return false;
+      return NULL;
    k->place = v->place;
    k->elts = m->data + (size_t)d->start * info->index_size;
    k->elts_gen = p_atomic_read(&m->store->gen);
@@ -247,23 +255,24 @@ key_of(const struct mf_context *c, const struct pipe_draw_info *info,
    k->mode = info->mode;
    for (unsigned i = 0; i < v->place_inputs; i++) {
       if (v->place_input[i] >= c->velems->count)
-         return false;
+         return NULL;
       const struct pipe_vertex_element *e = &c->velems->v[v->place_input[i]];
       if (e->vertex_buffer_index >= c->vbs || e->instance_divisor)
-         return false;
+         return NULL;
       const struct pipe_vertex_buffer *b = &c->vb[e->vertex_buffer_index];
       const struct mf_resource *q =
          b->is_user_buffer || !b->buffer.resource ? NULL : mf_resource(b->buffer.resource);
       if (!q || !q->data || !q->store || q->store->persistent)
-         return false;
+         return NULL;
       k->at[i].p = q->data + b->buffer_offset + e->src_offset;
       k->at[i].stride = b->stride;
       k->at[i].f = e->src_format;
       k->at[i].gen = p_atomic_read(&q->store->gen);
+      first = i ? first : q->store;
    }
    for (unsigned i = 0; i < v->place_consts; i++) {
       if ((v->place_const[i] + 1) * 16 > c->cb[0].size)
-         return false;
+         return NULL;
       for (unsigned x = 0; x < 4; x++)
          if (v->place_reads[i] >> x & 1)
             k->consts[i][x] = ((const float *)c->cb[0].data)[4 * v->place_const[i] + x];
@@ -275,7 +284,7 @@ key_of(const struct mf_context *c, const struct pipe_draw_info *info,
          memcpy(k->ucp[i], c->clip.ucp[i], 16);
    k->state = c->rast->gl.cull_face | c->rast->gl.front_ccw << 2 | r->clip_halfz << 3 |
               c->guard << 4 | r->clip_plane_enable << 8;
-   return true;
+   return first;
 }
 
 /* Is there something for this draw? If not, but a later one could want what it finds,
@@ -296,10 +305,11 @@ mf_again_find(struct mf_context *c, const struct pipe_draw_info *info,
    if (!a && !(a = c->again_ = CALLOC_STRUCT(mf_again)))
       return NULL;
    struct key *const k = &a->key;
-   if (!key_of(c, info, d, k))
+   const struct mf_store *const p = key_of(c, info, d, k);
+   if (!p)
       return NULL;
    unsigned w = 0, old = 0;
-   for (; w < WANTED && a->want[w].p != k->at[0].p; w++)
+   for (; w < WANTED && a->want[w].p != p; w++)
       if (a->want[w].seq < a->want[old].seq)
          old = w;
    if (!equal) {
@@ -307,10 +317,14 @@ mf_again_find(struct mf_context *c, const struct pipe_draw_info *info,
       return NULL;
    }
    w = w < WANTED ? w : old;
-   a->want[w].p = k->at[0].p;
+   a->want[w].p = p;
    a->want[w].seq = c->seq;
+   const uint32_t tag = tag_of(k);
    for (unsigned i = 0; i < KEPT; i++) {
-      const struct kept *const e = &a->kept[(a->next + KEPT - 1 - i) % KEPT];
+      const unsigned at = (a->next + KEPT - 1 - i) % KEPT;
+      if (a->tag[at] != tag)
+         continue;
+      const struct kept *const e = &a->kept[at];
       if (e->there && e->key.elts == k->elts && !memcmp(&e->key, k, sizeof *k)) {
          *o = (struct mf_kept){e->n, e->tris, e->lowest, e->highest, e->clipped,
                                e->use, e->win, e->xy, e->mask, e->t};
@@ -410,6 +424,7 @@ mf_again_keep(struct mf_context *c, const uint16_t *t, unsigned cull)
    e->highest = b->highest;
    e->clipped = b->clipped;
    e->there = true;
+   a->tag[a->next] = tag_of(&e->key);
    a->next = (a->next + 1) % KEPT;
 }
 void

@@ -8,6 +8,7 @@
  *   away      nothing, all of it is beside the picture
  *   place     the second program has the position as another input: it may be taken
  *   select    a selection on w at the end, and other numbers in the programs' other parts: it may be taken
+ *   many      nothing, but the sheet is 24 draws, each with a place of its own in the buffer
  *   matrix    a constant of the position
  *   vertices  the vertices, changed between the passes
  *   indices   the indices, changed between the passes
@@ -48,13 +49,13 @@ static GLuint program(const char *v, const char *f, int place)
     glLinkProgram(p);
     return p;
 }
-static void draw(GLuint p, const float *m, int place, size_t from, int count)
+static void draw(GLuint p, const float *m, int place, size_t from, int count, size_t at)
 {
     glUseProgram(p);
     glUniformMatrix4fv(glGetUniformLocation(p, "m"), 1, 0, m);
-    glVertexAttribPointer(place, 3, GL_FLOAT, 0, 32, (void *)0);
-    glVertexAttribPointer(!place, 2, GL_FLOAT, 0, 32, (void *)12);
-    glVertexAttribPointer(2, 3, GL_FLOAT, 0, 32, (void *)20);
+    glVertexAttribPointer(place, 3, GL_FLOAT, 0, 32, (void *)at);
+    glVertexAttribPointer(!place, 2, GL_FLOAT, 0, 32, (void *)(at + 12));
+    glVertexAttribPointer(2, 3, GL_FLOAT, 0, 32, (void *)(at + 20));
     glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, (void *)from);
 }
 #define IN "attribute vec3 p; attribute vec2 t; attribute vec3 n; uniform mat4 m; "
@@ -137,7 +138,9 @@ int main(int argc, char **argv)
         glDepthMask(1);
         glDisable(GL_BLEND);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        draw(base, M, 0, 0, I);
+        const int rows = CASE("many") ? N : 1;
+        for (int r = 0; r < rows; r++)
+            draw(base, M, 0, 0, I / rows, r * (N + 1) * sizeof *sheet);
         glDepthFunc(GL_EQUAL);
         glDepthMask(0);
         glEnable(GL_BLEND);
@@ -153,7 +156,8 @@ int main(int argc, char **argv)
         if (CASE("cull"))
             glCullFace(GL_FRONT);
         for (int k = 0; k < 2; k++)
-            draw(k ? glow : light, M2, k ? 0 : place, CASE("list") ? 2 * I : 0, CASE("part") ? I / 2 : I);
+            for (int r = 0; r < rows; r++)
+                draw(k ? glow : light, M2, k ? 0 : place, CASE("list") ? 2 * I : 0, CASE("part") ? I / 2 : I / rows, r * (N + 1) * sizeof *sheet);
         glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, px);
         char name[512];
         snprintf(name, sizeof name, "%s/f%02d.rgba", argv[2], f);
