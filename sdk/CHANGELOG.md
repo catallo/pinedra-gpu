@@ -25,6 +25,19 @@ documentation or examples too, so a number always names one SDK. The core has it
 listed in each release's `VERSIONS` (a new core comes with a new driver version). The driver is
 still at 0.5: version 1.0.0 is the one that freezes `pinedra.h`.
 
+## 0.5.85 (2026-12-25)
+
+For ports shipped on their own. The driver is 0.5.84's under the new number, and the core is 1.6.3, as in 0.5.84.
+
+- **The game's own names for the pad's buttons** in MiSTer's button dialog (OSD, Define buttons): "Fire" and "Jump"
+  in place of A and B. `standalone/setup.sh` takes the names as a third part of a game's line in `SHORTCUTS`. For
+  such a game it writes the menu entry as one of MiSTer's arcade kind, which is where MiSTer takes button names
+  from, and puts the core where MiSTer looks for that entry's core. `--off` removes both. A game without names
+  gets its shortcut as before.
+- `docs/08-shipping.md`, "The game's names for the buttons": the format, where your core should live so that an
+  update reaches it, a player's `[arcade]` section in `MiSTer.ini`, and why a program that reads the controllers
+  from Linux itself must not name its buttons there.
+
 ## 0.5.84 (2026-12-24)
 
 SDL and the driver for the ES2 profile's core belong together from here on. The core is 1.6.3, as in 0.5.83.

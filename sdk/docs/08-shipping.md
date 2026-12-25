@@ -89,6 +89,60 @@ and puts the OSD's screenshots in `screenshots/My Port`. Leave out `same_dir="1"
 `setup.sh --off` (over ssh) removes the boot line and the shortcuts. A player who just deletes
 your folder leaves a boot line that does nothing (it checks for the daemon first).
 
+### The game's names for the buttons
+
+MiSTer's button dialog (OSD, Define buttons) asks for A, B, X and Y. It can ask for "Fire" and
+"Jump" instead when your game's menu entry carries the names. Give them as a third part of the
+game's line in the setup's `SHORTCUTS`:
+
+```sh
+SHORTCUTS=("My Port|My Port|Fire,Jump,Map,Inventory,-,-,Enter,Menu,-,-,-,-")
+```
+
+The order is A, B, X, Y, L, R, Select, Start, L2, R2, L3, R3. A `-` is a button the game doesn't
+use, and the dialog skips it. A button left out or left empty keeps its standard name. A name has
+up to 31 characters and none of `,` `"` `&` `<` `>`.
+
+The buttons keep their places: "Fire" is still the controller's A unless the player maps it
+elsewhere, and a controller map saved before stays valid. So name each button as your program
+uses it.
+
+What the setup does for such a game:
+
+- It writes an entry of MiSTer's arcade kind, `My Port.mra`, in place of the shortcut. That is the
+  kind MiSTer takes button names from. It loads your core under your `setname` as the shortcut
+  does, so your daemon needs no change:
+
+  ```xml
+  <misterromdescription>
+    <setname>My Port</setname>
+    <rbf>MyPort</rbf>
+    <buttons names="Fire,Jump,Map,Inventory,-,-,Enter,Menu,-,-,-,-" default="A,B,X,Y,Select,Start"/>
+  </misterromdescription>
+  ```
+
+  `default` holds the standard names of the buttons in use, one for each name that is not `-`.
+- MiSTer finds such an entry's core by its file name in a folder `cores` of the menu folder
+  (`_Other/cores/MyPort.rbf`), not by a path. The setup copies your core there, and `--off` removes
+  the copy. MiSTer's menu does not list that folder.
+
+The copy is made when the setup runs, so an update of your core does not reach it by itself, and
+the core and the driver belong together. Better keep the core in that folder in the first place,
+with a menu folder of your own: `MENU_DIR="/media/fat/_My Port"` and
+`CORE="_My Port/cores/MyPort"`. Then the entry's core and yours are one file, and the setup copies
+nothing.
+
+Two things to know:
+
+- MiSTer treats the entry as an arcade game, so a player's `[arcade]` section in `MiSTer.ini`
+  applies to it. A section named as your `setname` further down in that file takes a setting back.
+- The names are for a program that gets its pad through Pinedra (`04-sdl2.md`, "Input"). A program
+  that reads the controllers from Linux itself never sees what the dialog maps, so its buttons
+  must not be named there.
+
+In Pinedra's collection a game brings a file `buttons.txt` instead and Pinedra Collection does the
+rest: `ports/README.md` there, "The buttons' names".
+
 ### What travels together
 
 The core and the driver of one SDK belong together: the driver talks to the core it was built
