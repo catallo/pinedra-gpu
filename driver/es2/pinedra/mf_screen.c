@@ -782,6 +782,15 @@ finish_picture(struct mf_screen *s, struct mf_context *c,
                  (unsigned long long)s->shown, SINCE(draws), SINCE(corners),
                  SINCE(equal), c->exact ? " (all)" : "", SINCE(indexed),
                  SINCE(program), SINCE(rest));
+         if (s->passes && c->again_)
+            fprintf(stderr,
+                    "pinedra passes %llu: left to the CPU, draws (corners): few vertices "
+                    "%llu (%llu), too deep %llu (%llu), attributes %llu (%llu), a list "
+                    "of their own %llu (%llu), else %llu (%llu)\n",
+                    (unsigned long long)s->shown, SINCE(left[0]), SINCE(left_corners[0]),
+                    SINCE(left[1]), SINCE(left_corners[1]), SINCE(left[2]),
+                    SINCE(left_corners[2]), SINCE(left[3]), SINCE(left_corners[3]),
+                    SINCE(left[4]), SINCE(left_corners[4]));
 #undef SINCE
          c->gv_said = c->gv;
       }

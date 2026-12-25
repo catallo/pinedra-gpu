@@ -175,6 +175,8 @@ while read -r c want; do
     awk "/over 16/ && \$NF > 2 { print \"pixels differ: \" \$0; b = 1 } END { exit b }" $O/diff.txt || bad=1
     n=$(sed -nE "s/.* positions, ([0-9]+) are the GPU.s.*/\1/p" $O/on.log | tail -1)
     case $(uname -m) in aarch64 | arm*) [ "${n:-none}" = $want ] || { echo "$c: $n draws by the GPU, expected $want"; bad=1; } ;; esac
+    # deep: why its passes are the ARMs
+    case $c-$(uname -m) in deep-aarch64 | deep-arm*) grep -qE "passes left to the CPU: .* [1-9][0-9]* too deep" $O/on.log || { echo "deep: not said"; bad=1; } ;; esac
     echo "$c: ${n:-0} draws by the GPU"
 done << X
 same 9

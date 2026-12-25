@@ -392,6 +392,14 @@ struct mf_dedup {
 /* A depth pass whose vertices a GL_EQUAL draw reads, mf_again.c: the vertices of the
  * triangles that are seen, and what the GPU needs of them. ready: only of positions
  * that are rounded as the GPU has them */
+enum { /* why a pass over a level is the CPU's */
+   MF_LEFT_FEW,  /* few vertices are to be seen */
+   MF_LEFT_DEEP, /* too far apart in depth */
+   MF_LEFT_DATA, /* attributes that changed, or are the program's own memory */
+   MF_LEFT_LIST, /* a GL_EQUAL pass with a list of triangles that no pass before had */
+   MF_LEFT_REST,
+   MF_LEFT_WAYS
+};
 struct mf_ready {
    uint32_t (*pos)[4]; /* the positions as an input of a vertex program */
    unsigned room, in;  /* in: triangles that are not clipped */
@@ -526,6 +534,8 @@ struct mf_context {
          constants or something else; and the rest: buffers that are new or
          changed, few corners and so on */
       unsigned long long corners, equal, indexed, program, rest;
+      /* of these, passes over a level that placed() left to the CPU: draws, corners */
+      unsigned long long left[MF_LEFT_WAYS], left_corners[MF_LEFT_WAYS];
    } gv, gv_said;
    unsigned long long *counted; /* which of these has the draw's corners, or NULL */
    unsigned long long placed;   /* draws */

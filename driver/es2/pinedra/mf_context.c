@@ -1836,12 +1836,15 @@ positions(const struct mf_kept *k)
    are the caller's */
 enum { FEW = 24 }; /* vertices: fewer are not worth a run of the vertex unit */
 static bool
-placed(struct mf_context *c, const struct mf_kept *k, unsigned *drawn)
+placed(struct mf_context *c, const struct mf_kept *k, unsigned *drawn, unsigned *why)
 {
    const struct mf_screen *const s = c->screen;
    struct mf_variant *const v = c->var;
-   if (s->large || c->split || s->trace || s->less || !fits(c) || k->n < FEW ||
-       k->n > 65535)
+   *why = MF_LEFT_FEW;
+   if (k->n < FEW)
+      return false;
+   *why = MF_LEFT_REST;
+   if (s->large || c->split || s->trace || s->less || !fits(c) || k->n > 65535)
       return false;
    if (v->placed_vs != c->vs->id) {
       v->placed = mf_vprog(c, &v->p, true);
@@ -1853,8 +1856,10 @@ placed(struct mf_context *c, const struct mf_kept *k, unsigned *drawn)
    const unsigned words = align(g->words, 2), own = words - 4, n = k->n;
    struct mf_rows *const rows = own ? mf_rows(c, g, k->lowest, k->highest) : NULL;
    if (own) {
-      if (!rows)
+      if (!rows) {
+         *why = MF_LEFT_DATA;
          return false;
+      }
       for (unsigned i = 0; i < n; i++)
          if (!rows->chunk[k->use[i] / MF_ROWS] && !mf_rows_make(c, rows, k->use[i] / MF_ROWS))
             return false;
@@ -1862,7 +1867,10 @@ placed(struct mf_context *c, const struct mf_kept *k, unsigned *drawn)
    const struct pipe_rasterizer_state *const p = &c->rast->gl;
    if (p->offset_tri && (p->offset_scale || p->offset_units))
       return false; /* the sum with the depth would not be exact */
-   if (!positions(k) || !k->ready->in || k->ready->deep)
+   if (!positions(k) || !k->ready->in)
+      return false;
+   *why = MF_LEFT_DEEP;
+   if (k->ready->deep)
       return false;
    struct mf_ready *const r = k->ready;
    unsigned bytes = 16;
@@ -1991,7 +1999,8 @@ direct(struct mf_context *c, const struct pipe_draw_info *info,
       mf_again_keep(c, t, cull);
    }
    unsigned total = n, used = 0;
-   if (b->kept.ready && placed(c, &b->kept, &drawn)) {
+   unsigned why = MF_LEFT_LIST;
+   if (b->kept.ready && placed(c, &b->kept, &drawn, &why)) {
       if (c->counted) {
          const unsigned corners = 3 * mf_triangles(info->mode, d->count);
          *c->counted -= corners;
@@ -2013,6 +2022,10 @@ direct(struct mf_context *c, const struct pipe_draw_info *info,
       c->var = v;
       early(c, drawn);
       return true;
+   }
+   if (b->coarse) {
+      c->gv.left[why]++;
+      c->gv.left_corners[why] += 3 * mf_triangles(info->mode, d->count);
    }
    if (b->clipped) {
       /* Those beyond a plane are left out, those across one kept for the
@@ -2990,6 +3003,12 @@ destroy(struct pipe_context *p)
    if (c->screen->stats)
       fprintf(stderr, "pinedra: %llu draws took an earlier one's positions, %llu are the GPU's\n",
               c->agains, c->placed);
+   if (c->screen->stats && c->screen->passes && c->placed + c->gv.left[MF_LEFT_DEEP])
+      fprintf(stderr,
+              "pinedra: passes left to the CPU: %llu few vertices, %llu too deep, %llu "
+              "attributes, %llu a list of their own, %llu else\n",
+              c->gv.left[MF_LEFT_FEW], c->gv.left[MF_LEFT_DEEP], c->gv.left[MF_LEFT_DATA],
+              c->gv.left[MF_LEFT_LIST], c->gv.left[MF_LEFT_REST]);
    if (c->screen->verts && (c->screen->stats || c->screen->verts > 1))
       fprintf(stderr,
               "pinedra: %llu draws shaded by the GPU (%llu vertices, %llu "
