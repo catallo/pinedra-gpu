@@ -1739,6 +1739,176 @@ scaled(struct mf_context *c, const uint16_t *i, unsigned tris, const int *src)
              : refuse(c, "its triangles overlap");
 }
 
+/* four of mf_f24() */
+static inline void
+f24x4(uint32_t *o, const float *x)
+{
+#ifdef __ARM_NEON
+   const uint32x4_t u = vreinterpretq_u32_f32(vld1q_f32(x)),
+                    s = vandq_u32(vshrq_n_u32(u, 8), vdupq_n_u32(0x800000)),
+                    /* rounded to 16 bits of mantissa, a carry goes into the exponent */
+                    r = vshrq_n_u32(vaddq_u32(vandq_u32(u, vdupq_n_u32(0x7FFFFFFF)),
+                                              vdupq_n_u32(0x40)), 7),
+                    big = vcgeq_u32(r, vdupq_n_u32(192 << 16)),
+                    some = vcgeq_u32(r, vdupq_n_u32(65 << 16));
+   uint32x4_t v = vsubq_u32(r, vdupq_n_u32(64 << 16));
+   v = vbslq_u32(big, vdupq_n_u32(0x7FFFFF), v);
+   vst1q_u32(o, vandq_u32(vorrq_u32(v, s), some));
+#else
+   for (int k = 0; k < 4; k++)
+      o[k] = mf_f24(x[k]);
+#endif
+}
+static uint32_t vertex_uniform(const struct mf_context *, const struct mf_scalar *);
+
+/* the window positions as four words of a vertex each: x, y in pixels, z, 1/w */
+static bool
+positions(const struct mf_kept *k)
+{
+   struct mf_ready *const r = k->ready;
+   if (r->made)
+      return true;
+   if (r->room < k->n) {
+      FREE(r->pos);
+      r->room = align(k->n + k->n / 4, 4);
+      if (!(r->pos = MALLOC(r->room * sizeof *r->pos))) {
+         r->room = 0;
+         return false;
+      }
+   }
+   for (unsigned v = 0; v < k->n; v += 4) {
+      const float *const w = k->win + 4 * v;
+      const int32_t *const i = (const int32_t *)w;
+      float f[4][4];
+      uint32_t o[4][4], q[4][4];
+#ifdef __ARM_NEON
+      const float32x4_t to = vdupq_n_f32(1 / 256.f);
+      vst1q_f32(f[0], vmulq_f32(vcvtq_f32_s32(vld1q_s32(i)), to));
+      vst1q_f32(f[1], vmulq_f32(vcvtq_f32_s32(vld1q_s32(i + 4)), to));
+      vst1q_f32(f[2], vcvtq_f32_s32(vld1q_s32(i + 8)));
+      vst1q_f32(f[3], vld1q_f32(w + 12));
+#else
+      for (unsigned l = 0; l < 4; l++) {
+         f[0][l] = i[l] * (1 / 256.f);
+         f[1][l] = i[4 + l] * (1 / 256.f);
+         f[2][l] = i[8 + l];
+         f[3][l] = w[12 + l];
+      }
+#endif
+      for (unsigned x = 0; x < 4; x++)
+         f24x4(q[x], f[x]);
+#ifdef __ARM_NEON
+      const uint32x4x4_t turned = {{vld1q_u32(q[0]), vld1q_u32(q[1]), vld1q_u32(q[2]), vld1q_u32(q[3])}};
+      vst4q_u32(o[0], turned);
+#else
+      for (unsigned x = 0; x < 4; x++)
+         for (unsigned l = 0; l < 4; l++)
+            o[l][x] = q[x][l];
+#endif
+      memcpy(r->pos + v, o, MIN2(k->n - v, 4) * 16);
+   }
+   r->in = 0;
+   for (unsigned j = 0; j < k->tris; j++) {
+      const uint16_t *const t = k->t + 3 * j;
+      r->in += !k->clipped || !(k->mask[t[0]] | k->mask[t[1]] | k->mask[t[2]]);
+   }
+   return r->made = true;
+}
+/* A pass over vertices that stay the same, with positions that the ARM has found, for
+   this pass or an earlier one: the GPU does the varyings. All these passes take the
+   same numbers, so GL_EQUAL holds. false: it is the ARM's. Triangles across a plane
+   are the caller's */
+enum { FEW = 24 }; /* vertices: fewer are not worth a run of the vertex unit */
+static bool
+placed(struct mf_context *c, const struct mf_kept *k, unsigned *drawn)
+{
+   const struct mf_screen *const s = c->screen;
+   struct mf_variant *const v = c->var;
+   if (s->large || c->split || s->trace || s->less || !fits(c) || k->n < FEW ||
+       k->n > 65535)
+      return false;
+   if (v->placed_vs != c->vs->id) {
+      v->placed = mf_vprog(c, &v->p, true);
+      v->placed_vs = v->placed ? c->vs->id : 0;
+   }
+   const struct mf_vprog *const g = v->placed;
+   if (!g || !g->ok)
+      return false;
+   const unsigned words = align(g->words, 2), own = words - 4, n = k->n;
+   struct mf_rows *const rows = own ? mf_rows(c, g, k->lowest, k->highest) : NULL;
+   if (own) {
+      if (!rows)
+         return false;
+      for (unsigned i = 0; i < n; i++)
+         if (!rows->chunk[k->use[i] / MF_ROWS] && !mf_rows_make(c, rows, k->use[i] / MF_ROWS))
+            return false;
+   }
+   if (!positions(k) || !k->ready->in)
+      return false;
+   struct mf_ready *const r = k->ready;
+   unsigned bytes = 16;
+   for (unsigned j = 0; j < v->p.varyings; j++)
+      bytes += 4 * v->p.var[j].comps;
+   bytes = align(bytes, 8);
+   const unsigned slots = g->p.slots,
+                  size = n * (bytes + words * 4) + MAX2(slots, 1) * 16 + r->in * 6 + 1024;
+   if (size + 4096 > c->arena_size)
+      return false;
+   if (!state(c, size)) /* nothing of it is in the picture */
+      return true;
+   if (r->ia_seq != c->seq) {
+      r->ia = arena(c, r->in * 6);
+      r->ia_seq = c->seq;
+      uint16_t *o = (uint16_t *)(s->mem + r->ia);
+      if (r->in == k->tris)
+         memcpy(o, k->t, r->in * 6);
+      else
+         for (unsigned j = 0; j < k->tris; j++) {
+            const uint16_t *const t = k->t + 3 * j;
+            if (!(k->mask[t[0]] | k->mask[t[1]] | k->mask[t[2]])) {
+               memcpy(o, t, 6);
+               o += 3;
+            }
+         }
+   }
+   const uint32_t in = arena(c, n * words * 4), u = arena(c, MAX2(slots, 1) * 16),
+                  to = arena(c, n * bytes);
+   uint32_t *o = (uint32_t *)(s->mem + in);
+   for (unsigned i = 0; i < n; i++) {
+      memcpy(o, r->pos[i], 16);
+      o += 4;
+      if (own) {
+         const uint32_t at = k->use[i];
+         const uint32_t *const a = rows->chunk[at / MF_ROWS] + at % MF_ROWS * own;
+         for (unsigned w = 0; w < own; w += 2)
+            memcpy(o + w, a + w, 8);
+         o += own;
+      }
+   }
+   uint32_t uni[128 * 4], sizes = 0;
+   for (unsigned j = 0; j < slots * 4; j++)
+      uni[j] = vertex_uniform(c, &g->p.slot[j / 4][j % 4]);
+   memcpy(s->mem + u, uni, slots * 16);
+   for (unsigned j = 0; j < g->p.varyings; j++)
+      sizes |= (g->p.var[j].comps - 1) << 2 * j;
+   word(c, P_VERTS << 24 | sizes << 8 | (g->p.varyings - 1) << 4 | v->p.varyings);
+   word(c, g->addr);
+   word(c, (g->p.n - 1) | slots << 10);
+   word(c, u);
+   word(c, in);
+   word(c, to);
+   word(c, n);
+   word(c, P_DRAW << 24 | (VARYINGS + v->p.varyings) << 16);
+   word(c, to);
+   word(c, r->in * 3);
+   word(c, r->ia);
+   *drawn = r->in;
+   c->gv.verts += n;
+   c->gv.draws++;
+   c->gv.tris += r->in;
+   c->placed++;
+   return true;
+}
 static bool
 direct(struct mf_context *c, const struct pipe_draw_info *info,
        const struct pipe_draw_start_count_bias *d)
@@ -1799,6 +1969,29 @@ direct(struct mf_context *c, const struct pipe_draw_info *info,
       mf_again_keep(c, t, cull);
    }
    unsigned total = n, used = 0;
+   if (b->kept.ready && placed(c, &b->kept, &drawn)) {
+      if (c->counted) {
+         const unsigned corners = 3 * mf_triangles(info->mode, d->count);
+         *c->counted -= corners;
+         c->gv.corners += corners;
+      }
+      /* those across a plane are the CPU's, in every pass */
+      total = 0;
+      for (unsigned j = 0; b->clipped && j < n; j++) {
+         const uint16_t *const i = t + 3 * j;
+         const uint8_t m0 = b->mask[i[0]], m1 = b->mask[i[1]], m2 = b->mask[i[2]];
+         if (m0 & m1 & m2 || !(m0 | m1 | m2))
+            continue;
+         memmove(t + 3 * total++, i, 6);
+      }
+      if (total) {
+         mf_direct_light(c, t, total);
+         mf_direct_clip(c, t, total);
+      }
+      c->var = v;
+      early(c, drawn);
+      return true;
+   }
    if (b->clipped) {
       /* Those beyond a plane are left out, those across one kept for the
        * clipper, the others kept if they reach a pixel: then only the kept
@@ -1999,10 +2192,21 @@ static struct mf_vprog *
 vprog(struct mf_context *c, struct mf_variant *v)
 {
    if (v->prog_vs != c->vs->id) {
-      v->prog = mf_vprog(c, &v->p);
+      v->prog = mf_vprog(c, &v->p, false);
       v->prog_vs = v->prog ? c->vs->id : 0;
    }
    return v->prog;
+}
+/* a scalar of a vertex program's uniforms */
+static uint32_t
+vertex_uniform(const struct mf_context *c, const struct mf_scalar *x)
+{
+   const unsigned at = x->index * 4 + x->comp;
+   return mf_f24(x->imm                       ? x->value
+                 : x->index == MF_VIEW        ? c->viewport.scale[x->comp] * x->value
+                 : x->index == MF_VIEW + 1    ? c->viewport.translate[x->comp] * x->value
+                 : at < c->cb[0].size / 4     ? c->cb[0].data[at] * x->value
+                                              : 0);
 }
 /* the four components of one of the uniforms that a skinned model's addresses pick */
 static bool
@@ -2012,26 +2216,6 @@ bone_row(const struct mf_scalar *x)
    for (int k = 0; k < 4; k++)
       all &= !x[k].imm && x[k].value == 1 && x[k].comp == k && x[k].index == x->index;
    return all && x->index >= MF_BONE && x->index < MF_BONE + 1024 * MF_ADDRS;
-}
-/* four of mf_f24() */
-static inline void
-f24x4(uint32_t *o, const float *x)
-{
-#ifdef __ARM_NEON
-   const uint32x4_t u = vreinterpretq_u32_f32(vld1q_f32(x)),
-                    s = vandq_u32(vshrq_n_u32(u, 8), vdupq_n_u32(0x800000)),
-                    /* rounded to 16 bits of mantissa, a carry goes into the exponent */
-                    r = vshrq_n_u32(vaddq_u32(vandq_u32(u, vdupq_n_u32(0x7FFFFFFF)),
-                                              vdupq_n_u32(0x40)), 7),
-                    big = vcgeq_u32(r, vdupq_n_u32(192 << 16)),
-                    some = vcgeq_u32(r, vdupq_n_u32(65 << 16));
-   uint32x4_t v = vsubq_u32(r, vdupq_n_u32(64 << 16));
-   v = vbslq_u32(big, vdupq_n_u32(0x7FFFFF), v);
-   vst1q_u32(o, vandq_u32(vorrq_u32(v, s), some));
-#else
-   for (int k = 0; k < 4; k++)
-      o[k] = mf_f24(x[k]);
-#endif
 }
 static bool
 on_gpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
@@ -2046,7 +2230,7 @@ on_gpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
       return false;
    const unsigned corners = 3 * mf_triangles(info->mode, d->count);
    if (c->exact || equal(c)) {
-      c->gv.equal += corners;
+      *(c->counted = &c->gv.equal) += corners;
       return false;
    }
    struct mf_vprog *g = vprog(c, v);
@@ -2068,10 +2252,7 @@ on_gpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
    bool kept = false;
    struct mf_still *t = mf_still(c, g, info, d, &kept);
    if (!t) {
-      if (kept)
-         c->gv.equal += corners;
-      else
-         c->gv.rest += corners;
+      *(c->counted = kept ? &c->gv.equal : &c->gv.rest) += corners;
       return false;
    }
    /* the lighter program that inside() finds for the CPU's vertices. It takes
@@ -2161,20 +2342,12 @@ on_gpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
                k += 3;
                continue;
             }
-            const unsigned at = x->index * 4 + x->comp;
             if (!x->imm && t->groups && x->index >= MF_BONE &&
                 x->index < MF_BONE + 1024 * MF_ADDRS) {
                picked[npicked++] = k;
                continue;
             }
-            own[k] = mf_f24(
-               x->imm ? x->value
-               : x->index == MF_VIEW
-                  ? c->viewport.scale[x->comp] * x->value
-               : x->index == MF_VIEW + 1
-                  ? c->viewport.translate[x->comp] * x->value
-               : at < c->cb[0].size / 4 ? c->cb[0].data[at] * x->value
-                                        : 0);
+            own[k] = vertex_uniform(c, x);
          }
          for (unsigned q = 0; q < groups; q++) {
             for (unsigned j = 0; j < nrows; j++) {
@@ -2253,6 +2426,7 @@ draw(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
       c->guard = guard;
       draw_set_driver_clipping(c->draw, false, false, guard, false);
    }
+   c->counted = NULL;
    if (!on_gpu(p, info, id, d)) {
       c->batch.ranged = false;
       on_cpu(p, info, id, d);
@@ -2271,6 +2445,7 @@ on_cpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
          mf_flush(c);
       return;
    }
+   mf_again_off(c);
    if (c->screen->direct == 3 &&
        !(d[0].count > MF_PIECE &&
          (info->mode == PIPE_PRIM_TRIANGLES || info->mode == PIPE_PRIM_QUADS) &&
@@ -2789,8 +2964,10 @@ destroy(struct pipe_context *p)
    mf_flush(c);
    mf_stills_free(c);
    mf_again_free(c);
+   mf_rows_drop(c, NULL);
    if (c->screen->stats)
-      fprintf(stderr, "pinedra: %llu draws took an earlier one's positions\n", c->agains);
+      fprintf(stderr, "pinedra: %llu draws took an earlier one's positions, %llu are the GPU's\n",
+              c->agains, c->placed);
    if (c->screen->verts && (c->screen->stats || c->screen->verts > 1))
       fprintf(stderr,
               "pinedra: %llu draws shaded by the GPU (%llu vertices, %llu "

@@ -1027,6 +1027,7 @@ mf_create_screen(struct sw_winsys *w)
                  ? debug_get_num_option("PND_ES2_VERTS", 1)
                  : 0; /* vertex programs on the GPU */
    s->again = debug_get_bool_option("PND_ES2_AGAIN", true); /* GL_EQUAL passes take the first one's positions */
+   s->passes = s->again && s->verts && debug_get_bool_option("PND_ES2_PASSES", true);
    s->verts_ask = s->verts && !debug_get_option("PND_ES2_VERTS", NULL);
    s->parts = debug_get_num_option(
       "PND_ES2_PARTS",

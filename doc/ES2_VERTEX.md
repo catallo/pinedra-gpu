@@ -140,6 +140,12 @@ own bytes, and draws that read marked bytes are the ARM's from then on; the othe
 be wrong. If no draw of that picture wrote depth from the same bytes, nothing says which draws have to agree, and all of the context's
 vertices are the ARM's from there on, until no such draw has come for 240 pictures (twice as many each time it happens again). Several passes with `GL_LEQUAL` are not looked for.
 
+Several passes over a level are the exception (`PND_ES2_PASSES`, on by default): its vertices stay the same, its list of triangles is
+new in every picture, and later passes want the depth of the first. The ARM calculates the positions once, rounds x, y and z to the
+17 bits of the shader core and leaves out the triangles that reach no pixel. For each pass it copies the remaining vertices'
+attributes behind these positions, and a program without the position's instructions makes the varyings. All passes, and draws that
+stay with the ARM, have the same numbers, so `GL_EQUAL` holds between them.
+
 The driver on the C model, with this path against without:
 
 - the 62 scenes, drawn from buffer objects: 55 have draws with the GPU's vertices, 789 in all. The most pixels off by more than 16

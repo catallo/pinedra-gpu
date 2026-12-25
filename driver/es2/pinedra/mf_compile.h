@@ -102,8 +102,11 @@ bool mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,
  * whose scale and translation are the uniforms MF_VIEW and MF_VIEW + 1 */
 #define MF_VIEW 0xFFF0
 #define MF_BONE 0xE000
+/* placed: the position in the window (x, y, z up to 0xFFFFFF, 1/w) is given, as
+ * input 0, whose index is MF_PLACED: only the varyings are left to do */
+#define MF_PLACED 0xFF
 struct mf_vkey {
-   uint8_t varyings, pos, comps[8], from[8][4];
+   uint8_t varyings, pos, comps[8], from[8][4], placed;
 };
 bool mf_compile_vertex(const struct tgsi_token *tokens,
                        const struct mf_key *key, const struct mf_vkey *vkey,

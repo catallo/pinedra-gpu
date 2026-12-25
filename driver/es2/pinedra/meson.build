@@ -3,7 +3,7 @@
 pinedra_model = host_machine.cpu_family() != 'arm'
 libpinedra = static_library(
   'pinedra',
-  files('mf_compile.c', 'mf_hw.c', 'mf_rate.c', 'dev.c', 'tv.c', 'cpu.c', 'mf_context.c', 'mf_resource.c', 'mf_screen.c', 'mf_thread.c', 'mf_help.c', 'mf_direct.c', 'mf_verts.c', 'mf_again.c', 'mf_vs.c', 'mf_overlay.c', 'hud_core.c') + (pinedra_model ? files('pnd_es2.c') : []),
+  files('mf_compile.c', 'mf_hw.c', 'mf_rate.c', 'dev.c', 'tv.c', 'cpu.c', 'mf_context.c', 'mf_resource.c', 'mf_screen.c', 'mf_thread.c', 'mf_help.c', 'mf_direct.c', 'mf_verts.c', 'mf_again.c', 'mf_rows.c', 'mf_vs.c', 'mf_overlay.c', 'hud_core.c') + (pinedra_model ? files('pnd_es2.c') : []),
   include_directories : [inc_gallium_aux, inc_gallium, inc_include, inc_src],
   c_args : ['-Wno-unused-parameter', '-ffp-contract=off'] + (pinedra_model ? ['-DPND_ES2_MODEL'] : []),
   gnu_symbol_visibility : 'hidden',

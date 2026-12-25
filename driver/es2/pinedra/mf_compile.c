@@ -3233,7 +3233,7 @@ outputs(struct cc *c)
 {
    const struct mf_vkey *v = c->vkey;
    const Src P = reg(c->out_reg[v->pos]);
-   if (c->wrote[v->pos] != 15)
+   if (!v->placed && c->wrote[v->pos] != 15)
       BAD(c, "an incomplete position");
    for (int k = 0; k < v->varyings; k++)
       for (unsigned x = 0, done = 0; x < v->comps[k]; x++) {
@@ -3256,6 +3256,10 @@ outputs(struct cc *c)
             mov(c, R_OUT + 1 + k, zero, lit(0));
          done |= m | zero;
       }
+   if (v->placed) {
+      mov(c, R_OUT, 15, reg(R_IN));
+      return;
+   }
    const int r = tmp(c);
    Src scale = lit(1), at = lit(0);
    for (int x = 0; x < 3; x++) {
@@ -3334,6 +3338,10 @@ compile(const struct tgsi_token *tokens, const struct mf_key *key,
       c.where[k] = -1;
 
    /* varyings take the first registers, then gl_FragCoord and gl_FrontFacing */
+   if (vkey && vkey->placed) {
+      p->var[p->varyings++] = (struct mf_varying){TGSI_SEMANTIC_GENERIC, MF_PLACED, 4, {0}, {0, 1, 2, 3}};
+      inputs = 1;
+   }
    for (int pass = 0; pass < 3; pass++)
       for (unsigned k = 0; k < info.num_inputs; k++) {
          int s = info.input_semantic_name[k],
@@ -3434,7 +3442,8 @@ compile(const struct tgsi_token *tokens, const struct mf_key *key,
       if (c.i[n].kind == TEX || c.i[n].kind == KILL)
          BAD(&c, "a texture or KILL");
    if (vkey && !c.fail) {
-      affine(&c, c.out_reg[vkey->pos]);
+      if (!vkey->placed)
+         affine(&c, c.out_reg[vkey->pos]);
       outputs(&c);
    }
    if (!c.fail)

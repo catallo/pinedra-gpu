@@ -34,7 +34,7 @@ struct mf_stills {
 
 /* ---- programs ---- */
 struct mf_vprog *
-mf_vprog(struct mf_context *c, const struct mf_prog *f)
+mf_vprog(struct mf_context *c, const struct mf_prog *f, bool placed)
 {
    struct mf_vs *vs = c->vs;
    struct mf_vkey key;
@@ -44,6 +44,7 @@ mf_vprog(struct mf_context *c, const struct mf_prog *f)
    if (pos < 0 || pos >= nout)
       return NULL;
    key.pos = pos;
+   key.placed = placed;
    key.varyings = f->varyings;
    for (unsigned k = 0; k < f->varyings; k++) {
       key.comps[k] = f->var[k].comps;
@@ -67,7 +68,12 @@ mf_vprog(struct mf_context *c, const struct mf_prog *f)
    vs->progs = v;
    v->ok = mf_compile_vertex(vs->tokens, &like, &key, &v->p);
    v->deps = v->ok ? util_bitcount64(v->p.on) : 0;
-   if (v->ok && (!v->p.affine || !v->deps || v->deps > MF_DEPS)) {
+   if (v->ok && placed && (v->p.addrs || v->p.var[0].comps != 4 ||
+                           v->p.all[v->p.var[0].from[0]].index != MF_PLACED)) {
+      snprintf(v->p.error, sizeof v->p.error, "an address, or the position is not the first input");
+      v->ok = false;
+   }
+   if (v->ok && !placed && (!v->p.affine || !v->deps || v->deps > MF_DEPS)) {
       snprintf(v->p.error, sizeof v->p.error, "the position is no matrix times %d attributes", MF_DEPS);
       v->ok = false;
    }
@@ -78,14 +84,15 @@ mf_vprog(struct mf_context *c, const struct mf_prog *f)
    if (v->ok)
       memcpy(c->screen->mem + v->addr, v->p.code, v->p.n * 16);
    if (c->screen->debug || c->screen->verts > 1)
-      fprintf(stderr, "pinedra: vertex program %s%s: %u instructions, %u registers, %u of inputs\n",
+      fprintf(stderr, "pinedra: vertex program%s %s%s: %u instructions, %u registers, %u of inputs\n",
+              placed ? " for placed vertices" : "",
               v->ok ? "compiled" : "left to the CPU: ", v->ok ? "" : v->p.error,
               v->p.n, v->p.regs, v->p.varyings);
    /* the record of a vertex: where the position's inputs are in it */
    for (unsigned k = 0, w = 0; v->ok && k < v->p.varyings; k++, w = align(w, 2))
       for (unsigned x = 0; x < v->p.var[k].comps; x++, w++) {
          const unsigned bit = 4 * v->p.all[v->p.var[k].from[x]].index + v->p.var[k].sel[x];
-         if (v->p.on >> bit & 1)
+         if (!placed && v->p.on >> bit & 1)
             v->dep[util_bitcount64(v->p.on & ((1ull << bit) - 1))] =
                (struct mf_vdep){bit >> 2, bit & 3, w};
          v->words = w + 1;
@@ -98,6 +105,7 @@ mf_vprogs_free(struct mf_context *c, struct mf_vs *vs)
    if (vs->progs)
       mf_flush(c);
    for (struct mf_vprog *v = vs->progs, *n; v; v = n) {
+      mf_rows_drop(c, v);
       n = v->next;
       mf_free(c->screen, v->addr, v->p.n * 16);
       mf_prog_free(&v->p);
@@ -623,8 +631,8 @@ build(struct mf_context *c, struct mf_still *s, const struct mf_vprog *v,
 }
 
 /* The newest change of these bytes of a buffer, by pages */
-static uint32_t
-changed(const struct mf_store *m, const uint8_t *p, size_t bytes)
+uint32_t
+mf_changed(const struct mf_store *m, const uint8_t *p, size_t bytes)
 {
    if (!m->pages)
       return p_atomic_read(&m->gen);
@@ -648,7 +656,7 @@ newest(const struct mf_still *s, const struct mf_store *const store[16])
       const size_t stride = s->key.at[i].stride;
       if (!p)
          continue;
-      const uint32_t g = changed(store[i], p + s->from * stride,
+      const uint32_t g = mf_changed(store[i], p + s->from * stride,
                                  (s->to - s->from) * stride +
                                     util_format_get_blocksize(s->key.at[i].f));
       if (!any || (int32_t)(g - gen) > 0)
@@ -721,7 +729,7 @@ mf_still(struct mf_context *c, const struct mf_vprog *v,
              m->base.width0)
          return NULL;
       f.elts = key.elts = m->data + d->start * info->index_size;
-      now[0] = changed(m->store, f.elts, (size_t)d->count * info->index_size);
+      now[0] = mf_changed(m->store, f.elts, (size_t)d->count * info->index_size);
       key.bias = d->index_bias;
    } else
       key.start = d->start;

@@ -107,19 +107,21 @@ done; done
 echo "== Passes that must agree in depth (GL_EQUAL) with vertices shaded by the GPU"
 # CASE, the picture that may differ, the least and the most draws by the GPU. One picture may be wrong: the first with a
 # GL_EQUAL pass over something the GPU drew (PND_ES2_VERTS=2 takes a draw from its first picture on). In the others at most
-# 0.1 % of the pixels differ from those with vertices by the CPU, and the draws that no such pass belongs to stay with the GPU
-while read -r c allowed want most; do
-    O=/w/es2/scenes/equal/$c; rm -rf $O; mkdir -p $O/cpu $O/gpu
-    export GALLIUM_DRIVER=pinedra PND_ES2_GPU=model
+# 0.1 % of the pixels differ from those with vertices by the CPU, and the draws that no such pass belongs to stay with the GPU.
+# The same with PND_ES2_PASSES, which gives the GPU such passes too: then there are at least as many
+while read -r c allowed want most; do for p in 0 1; do
+    O=/w/es2/scenes/equal/$c$p; rm -rf $O; mkdir -p $O/cpu $O/gpu
+    export GALLIUM_DRIVER=pinedra PND_ES2_GPU=model PND_ES2_PASSES=$p
+    [ $p = 0 ] || most=99
     PND_ES2_VERTS=0 $H/equal $c $O/cpu > $O/cpu.log 2>&1 && PND_ES2_VERTS=2 $H/equal $c $O/gpu > $O/gpu.log 2>&1 || { echo "$c: failed"; bad=1; }
-    unset GALLIUM_DRIVER PND_ES2_GPU
+    unset GALLIUM_DRIVER PND_ES2_GPU PND_ES2_PASSES
     python3 -B $T/compare.py $O/cpu $O/gpu 99 > $O/diff.txt || bad=1
     wrong=$(awk "/over 16/ && \$8 > 0.1 { printf \"%s \", \$1 }" $O/diff.txt)
     for f in $wrong; do [ $f = $allowed ] || { echo "$c: picture $f differs"; bad=1; }; done
     n=$(sed -nE "s/.* ([0-9]+) draws shaded by the GPU.*/\1/p" $O/gpu.log)
     case $(uname -m) in aarch64 | arm*) [ "${n:-0}" -ge $want ] && [ "$n" -le $most ] || { echo "$c: $n draws by the GPU, expected $want to $most"; bad=1; } ;; esac
-    echo "$c: ${n:-0} draws by the GPU, differing pictures: ${wrong:-none}"
-done << X
+    echo "$c, passes $p: ${n:-0} draws by the GPU, differing pictures: ${wrong:-none}"
+done; done << X
 none - 24 24
 passes f00 12 13
 late f04 16 17
@@ -156,6 +158,36 @@ part 0
 viewport 0
 cull 0
 code 7
+X
+echo "== The same passes with the GPU doing all but the positions (PND_ES2_PASSES): no pixel more than 2 levels off"
+# CASE and the draws that are the GPUs: from the fifth picture on the vertices count as unchanged. Where a second pass has
+# another list, the ARM draws it over the depth of the GPUs, and holes would show. Not "code": other instructions, other depth
+while read -r c want; do
+    O=/w/es2/scenes/passes/$c; rm -rf $O; mkdir -p $O/off $O/on
+    export GALLIUM_DRIVER=pinedra PND_ES2_GPU=model PND_ES2_STATS=1
+    PND_ES2_PASSES=0 $H/again $c $O/off > $O/off.log 2>&1 && $H/again $c $O/on > $O/on.log 2>&1 || { echo "$c: failed"; bad=1; }
+    unset GALLIUM_DRIVER PND_ES2_GPU PND_ES2_STATS
+    python3 -B $T/compare.py $O/off $O/on 99 > $O/diff.txt || bad=1
+    awk "/over 16/ && \$NF > 2 { print \"pixels differ: \" \$0; b = 1 } END { exit b }" $O/diff.txt || bad=1
+    n=$(sed -nE "s/.* positions, ([0-9]+) are the GPU.s.*/\1/p" $O/on.log | tail -1)
+    case $(uname -m) in aarch64 | arm*) [ "${n:-none}" = $want ] || { echo "$c: $n draws by the GPU, expected $want"; bad=1; } ;; esac
+    echo "$c: ${n:-0} draws by the GPU"
+done << X
+same 9
+close 12
+small 3
+away 0
+place 9
+between 0
+select 9
+many 55
+matrix 3
+vertices 0
+indices 3
+list 3
+part 3
+viewport 3
+cull 3
 X
 echo "== Arrays of the program: the memory of the upload buffers is used again (PND_ES2_SPARE), every byte as without"
 # without the thread (0) the driver reads the arrays where they are, and there are no such buffers

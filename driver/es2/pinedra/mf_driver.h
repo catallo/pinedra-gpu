@@ -113,6 +113,7 @@ struct mf_screen {
    int verts; /* PND_ES2_VERTS: vertex programs on the GPU (level 11). 2: for tests,
                  of every draw, and from the first picture on */
    bool again; /* PND_ES2_AGAIN, mf_again.c */
+   bool passes; /* PND_ES2_PASSES: the GPU shades such passes, placed() */
    bool verts_ask, large; /* it is not set, so pictures of MF_LARGE pixels and
                              more leave it out; the last one shown was so */
    int parts, trace, less, direct, plain, dump, scaler, dedup, help;
@@ -225,9 +226,9 @@ struct mf_variant {
    uint32_t *uni, uni_addr, uni_seq;
    /* found for the vertex shader of this number (mf_vs.id), 0 none: which of its
     * outputs the inputs are, and its program on the GPU */
-   uint32_t src_vs, prog_vs;
+   uint32_t src_vs, prog_vs, placed_vs;
    int8_t src[8];
-   struct mf_vprog *prog;
+   struct mf_vprog *prog, *placed; /* placed: for positions that are given */
 };
 struct mf_fs {
    struct tgsi_token *tokens;
@@ -388,7 +389,31 @@ struct mf_dedup {
                                     other */
    float *flat; /* the vertices in the shader's layout, see dedup_flat() */
 };
+/* A depth pass whose vertices a GL_EQUAL draw reads, mf_again.c: the vertices of the
+ * triangles that are seen, and what the GPU needs of them. ready: only of positions
+ * that are rounded as the GPU has them */
+struct mf_ready {
+   uint32_t (*pos)[4]; /* the positions as an input of a vertex program */
+   unsigned room, in;  /* in: triangles that are not clipped */
+   bool made;
+   uint32_t ia;        /* their indices, in the frame ia_seq */
+   uint64_t ia_seq;
+};
+struct mf_kept {
+   unsigned n, tris;
+   uint32_t lowest, highest;
+   bool clipped;
+   const uint32_t *use;
+   const float *win;
+   const int32_t (*xy)[2];
+   const uint8_t *mask;
+   const uint16_t *t;
+   struct mf_ready *ready;
+};
 struct mf_batch {
+   struct mf_kept kept; /* this draw's, if ready is not NULL */
+   bool coarse; /* x, y and z rounded to the GPU's 17 bits: other passes over these
+                   vertices may be the GPU's */
    const float *flat; /* this draw's, or NULL */
    float *soa;
    uint8_t *mask;
@@ -479,6 +504,7 @@ struct mf_context {
    struct mf_batch batch;
    struct mf_stills *stills;
    struct mf_again *again_;
+   struct mf_tables *tables;
    unsigned long long agains; /* draws that took an earlier one's positions */
    const struct mf_reach *reach; /* of a draw whose vertices the GPU makes */
    /* vertices on the GPU. exact: a draw wanted the same depth as another and it
@@ -500,6 +526,8 @@ struct mf_context {
          changed, few corners and so on */
       unsigned long long corners, equal, indexed, program, rest;
    } gv, gv_said;
+   unsigned long long *counted; /* which of these has the draw's corners, or NULL */
+   unsigned long long placed;   /* draws */
    /* the frame, or part of one, being collected */
    uint32_t *cmd;
    unsigned ncmd, cmd_room;
@@ -703,7 +731,8 @@ void mf_flush(struct mf_context *);
 void mf_forget(struct mf_context *); /* the open frame is not drawn */
 void mf_turn(struct mf_resource *);
 /* mf_verts.c */
-struct mf_vprog *mf_vprog(struct mf_context *, const struct mf_prog *);
+struct mf_vprog *mf_vprog(struct mf_context *, const struct mf_prog *, bool placed);
+uint32_t mf_changed(const struct mf_store *, const uint8_t *, size_t bytes);
 void mf_vprogs_free(struct mf_context *, struct mf_vs *);
 struct mf_still *mf_still(struct mf_context *, const struct mf_vprog *,
                           const struct pipe_draw_info *,
@@ -721,22 +750,24 @@ void mf_equal_note(struct mf_context *, const struct mf_still *,
                                       was made; the still: by the GPU */
 /* mf_again.c */
 struct mf_place;
-struct mf_kept { /* of an earlier draw: the vertices of the triangles that are seen */
-   unsigned n, tris;
-   uint32_t lowest, highest;
-   bool clipped;
-   const uint32_t *use;
-   const float *win;
-   const int32_t (*xy)[2];
-   const uint8_t *mask;
-   const uint16_t *t;
-};
 void mf_vs_place(struct mf_vs *);
 const struct mf_kept *mf_again_find(struct mf_context *, const struct pipe_draw_info *,
                                     const struct pipe_draw_start_count_bias *,
                                     struct mf_kept *);
 void mf_again_keep(struct mf_context *, const uint16_t *t, unsigned cull);
 void mf_again_free(struct mf_context *);
+void mf_again_off(struct mf_context *); /* this draw has full positions: if it
+                                           reads such vertices, no rounded ones for a while */
+/* mf_rows.c */
+enum { MF_ROWS = 64 };
+struct mf_rows {
+   unsigned words; /* of a vertex, without the position's four */
+   uint32_t **chunk; /* of 64 vertices each, NULL: not made yet */
+};
+struct mf_rows *mf_rows(struct mf_context *, const struct mf_vprog *,
+                        uint32_t lowest, uint32_t highest);
+bool mf_rows_make(struct mf_context *, struct mf_rows *, unsigned chunk);
+void mf_rows_drop(struct mf_context *, const struct mf_vprog *); /* NULL: all */
 /* mf_direct.c */
 /* why a draw is none for mf_direct_shade(), NULL if it is */
 const char *mf_direct_plain(const struct mf_context *,

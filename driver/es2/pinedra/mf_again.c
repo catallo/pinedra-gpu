@@ -212,6 +212,8 @@ struct kept {
    int32_t (*xy)[2];
    uint8_t *mask;
    uint16_t *t;
+   bool coarse;
+   struct mf_ready ready;
 };
 struct mf_again {
    struct kept kept[KEPT];
@@ -219,8 +221,10 @@ struct mf_again {
    unsigned next;
    struct {
       const struct mf_store *p;
-      uint64_t seq;
+      uint64_t seq, born;
+      bool coarse; /* in this picture the positions from it are rounded */
    } want[WANTED];
+   uint64_t off, off_to; /* frames: no rounded ones between them */
    struct key key; /* the draw's, if keep */
    bool keep;
    uint16_t *number;
@@ -287,6 +291,42 @@ key_of(const struct mf_context *c, const struct pipe_draw_info *info,
    return first;
 }
 
+static void
+give(struct kept *e, struct mf_kept *o)
+{
+   *o = (struct mf_kept){e->n, e->tris, e->lowest, e->highest, e->clipped, e->use,
+                         e->win, e->xy, e->mask, e->t, e->coarse ? &e->ready : NULL};
+}
+/* The GPU's numbers have 17 bits, so positions that the ARM finds for passes that the
+ * GPU may draw are rounded in the same way, and every draw with a depth test that reads
+ * these vertices has the same ones, whoever shades it. This holds from one frame to the
+ * next only: a pass before has full ones. A draw that cannot have them ends it */
+static bool
+wanted(const struct mf_context *c, const struct mf_again *a)
+{
+   for (unsigned i = 0; i < c->velems->count; i++) {
+      const unsigned b = c->velems->v[i].vertex_buffer_index;
+      if (b >= c->vbs || c->vb[b].is_user_buffer || !c->vb[b].buffer.resource)
+         continue;
+      const struct mf_store *const p = mf_resource(c->vb[b].buffer.resource)->store;
+      for (unsigned w = 0; p && w < WANTED && a->want[w].p; w++)
+         if (a->want[w].p == p && a->want[w].seq + LONG > c->seq)
+            return true;
+   }
+   return false;
+}
+
+void
+mf_again_off(struct mf_context *c)
+{
+   struct mf_again *const a = c->again_;
+   if (a && c->screen->passes && c->seq >= a->off_to && c->zsa && c->zsa->depth_enabled &&
+       (c->zsa->depth_func == PIPE_FUNC_EQUAL || wanted(c, a))) {
+      a->off = c->seq;
+      a->off_to = c->seq + LONG;
+   }
+}
+
 /* Is there something for this draw? If not, but a later one could want what it finds,
  * mf_again_keep() will take it */
 const struct mf_kept *
@@ -295,28 +335,42 @@ mf_again_find(struct mf_context *c, const struct pipe_draw_info *info,
 {
    const struct pipe_depth_stencil_alpha_state *const z = c->zsa;
    struct mf_again *a = c->again_;
+   c->batch.coarse = false;
+   c->batch.kept.ready = NULL;
    if (a)
       a->keep = false;
-   if (!c->screen->again || !z || !z->depth_enabled || !c->vs->place)
+   if (!c->screen->again || !z || !z->depth_enabled)
       return NULL;
    const bool equal = z->depth_func == PIPE_FUNC_EQUAL;
-   if (!equal && (!a || !z->depth_writemask))
+   if (!equal && (!a || !(z->depth_writemask || c->screen->passes)))
       return NULL;
    if (!a && !(a = c->again_ = CALLOC_STRUCT(mf_again)))
       return NULL;
    struct key *const k = &a->key;
    const struct mf_store *const p = key_of(c, info, d, k);
-   if (!p)
+   if (!p) {
+      mf_again_off(c);
       return NULL;
+   }
    unsigned w = 0, old = 0;
    for (; w < WANTED && a->want[w].p != p; w++)
       if (a->want[w].seq < a->want[old].seq)
          old = w;
    if (!equal) {
-      a->keep = w < WANTED && a->want[w].seq + LONG > c->seq;
+      const bool fresh = w < WANTED && a->want[w].seq + LONG > c->seq;
+      a->keep = fresh && z->depth_writemask;
+      if (fresh)
+         c->batch.coarse = a->want[w].coarse =
+            c->screen->passes && a->want[w].born < c->seq &&
+            !(a->off < c->seq && c->seq < a->off_to);
       return NULL;
    }
-   w = w < WANTED ? w : old;
+   if (w == WANTED || a->want[w].seq + LONG <= c->seq) {
+      w = w < WANTED ? w : old;
+      a->want[w].born = c->seq;
+      a->want[w].coarse = false;
+   }
+   c->batch.coarse = a->want[w].coarse;
    a->want[w].p = p;
    a->want[w].seq = c->seq;
    const uint32_t tag = tag_of(k);
@@ -324,10 +378,10 @@ mf_again_find(struct mf_context *c, const struct pipe_draw_info *info,
       const unsigned at = (a->next + KEPT - 1 - i) % KEPT;
       if (a->tag[at] != tag)
          continue;
-      const struct kept *const e = &a->kept[at];
-      if (e->there && e->key.elts == k->elts && !memcmp(&e->key, k, sizeof *k)) {
-         *o = (struct mf_kept){e->n, e->tris, e->lowest, e->highest, e->clipped,
-                               e->use, e->win, e->xy, e->mask, e->t};
+      struct kept *const e = &a->kept[at];
+      if (e->there && e->coarse == c->batch.coarse && e->key.elts == k->elts &&
+          !memcmp(&e->key, k, sizeof *k)) {
+         give(e, o);
          c->agains++;
          return o;
       }
@@ -434,7 +488,11 @@ mf_again_keep(struct mf_context *c, const uint16_t *t, unsigned cull)
    e->lowest = b->lowest;
    e->highest = b->highest;
    e->clipped = b->clipped;
+   e->coarse = b->coarse;
+   e->ready.made = false;
+   e->ready.ia_seq = 0;
    e->there = true;
+   give(e, &b->kept);
    a->tag[a->next] = tag_of(&e->key);
    a->next = (a->next + 1) % KEPT;
 }
@@ -448,6 +506,7 @@ mf_again_free(struct mf_context *c)
       FREE(e->xy);
       FREE(e->mask);
       FREE(e->t);
+      FREE(e->ready.pos);
    }
    if (c->again_)
       FREE(c->again_->number);

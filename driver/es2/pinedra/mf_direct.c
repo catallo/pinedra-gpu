@@ -851,6 +851,14 @@ struct shade {
    bool kept;
    uint8_t any[2], every[2]; /* the planes that a vertex is beyond, and all */
 };
+/* whole numbers to 17 bits, a half away from zero, as mf_f24() */
+static inline int32x4_t
+round17(int32x4_t x)
+{
+   const uint32x4_t u = vreinterpretq_u32_f32(vcvtq_f32_s32(x));
+   return vcvtq_s32_f32(vreinterpretq_f32_u32(
+      vbicq_u32(vaddq_u32(u, vdupq_n_u32(0x40)), vdupq_n_u32(0x7F))));
+}
 static void
 shade_part(void *data, unsigned from, unsigned to, unsigned who)
 {
@@ -860,7 +868,7 @@ shade_part(void *data, unsigned from, unsigned to, unsigned who)
    const struct pipe_rasterizer_state *const r = &c->rast->draw;
    const float *const sc = c->viewport.scale, *const tr = c->viewport.translate;
    const unsigned n = b->n, pos = b->pos;
-   const bool late = b->late, kept = j->kept;
+   const bool late = b->late, kept = j->kept, coarse = b->coarse;
    const float32x4_t zero = vdupq_n_f32(0), sx = vdupq_n_f32(sc[0]),
                      sy = vdupq_n_f32(sc[1]), sz = vdupq_n_f32(sc[2]),
                      tx = vdupq_n_f32(tr[0]), ty = vdupq_n_f32(tr[1]),
@@ -939,11 +947,15 @@ shade_part(void *data, unsigned from, unsigned to, unsigned who)
                         wz = vaddq_f32(vmulq_f32(vmulq_f32(z, i), sz), tz);
       /* 24.8, to the nearest, halves to even: the last bits of a number
        * around 1.5 * 2^23. Right up to 16384, so for all that is not clipped */
-      const int32x4x2_t xy = {
+      int32x4x2_t xy = {
          {vsubq_s32(vreinterpretq_s32_f32(vaddq_f32(vmulq_f32(wx, by), magic)),
                     mbits),
           vsubq_s32(vreinterpretq_s32_f32(vaddq_f32(vmulq_f32(wy, by), magic)),
                     mbits)}};
+      if (coarse) {
+         xy.val[0] = round17(xy.val[0]);
+         xy.val[1] = round17(xy.val[1]);
+      }
       vst1q_s32((int32_t *)o, xy.val[0]);
       vst1q_s32((int32_t *)o + 4, xy.val[1]);
 #ifdef __arm__
@@ -971,12 +983,17 @@ shade_part(void *data, unsigned from, unsigned to, unsigned who)
          vreinterpretq_s32_u32(vcvtq_u32_f32(
             vaddq_f32(vmulq_f32(wz, vdupq_n_f32(16777215)), vdupq_n_f32(.5f)))),
          vdupq_n_s32(0xFFFFFF));
-      vst1q_s32(oz, vandq_s32(q, vreinterpretq_s32_u32(vcgtq_f32(wz, zero))));
+      int32x4_t zi = vandq_s32(q, vreinterpretq_s32_u32(vcgtq_f32(wz, zero)));
+      if (coarse)
+         zi = vminq_s32(round17(zi), vdupq_n_s32(0xFFFFFF));
+      vst1q_s32(oz, zi);
 #else
       float t[4];
       vst1q_f32(t, wz);
       for (int l = 0; l < 4; l++)
          oz[l] = mf_depth24(t[l]);
+      if (coarse)
+         vst1q_s32(oz, vminq_s32(round17(vld1q_s32(oz)), vdupq_n_s32(0xFFFFFF)));
 #endif
    }
    j->any[who] |= any;
@@ -1029,6 +1046,7 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
    const void *elts = NULL;
    b->ranged = false;
    b->again = NULL;
+   b->kept.ready = NULL;
    if (!c->screen->direct)
       return false;
    c->why = NULL;
@@ -1080,7 +1098,7 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
          return no(c, "a format");
    }
 
-   struct mf_kept room_, *const kept = &room_;
+   struct mf_kept *const kept = &b->kept;
    if (mf_again_find(c, info, d, kept) && kept->highest < limit) {
       /* an earlier pass's: only the program is left, for mf_direct_light() */
       const unsigned n = kept->n;
