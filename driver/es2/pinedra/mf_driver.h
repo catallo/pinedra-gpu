@@ -12,6 +12,7 @@
 #include "pipe/p_screen.h"
 #include "pipe/p_state.h"
 #include "util/format/u_format.h"
+#include "util/simple_mtx.h"
 #include "util/u_idalloc.h"
 #include "util/u_threaded_context.h"
 #include "util/vma.h"
@@ -120,6 +121,14 @@ struct mf_screen {
    int grab;       /* PND_ES2_GRAB=n: every nth picture to PND_ES2_GRAB_DIR */
    unsigned grabs; /* pictures counted for it */
    uint32_t gens; /* the last of the buffers' generations (mf_store.gen) */
+   /* PND_ES2_SPARE: the memory of Mesa's upload buffers, which are of MF_SPARE
+    * bytes and new again and again: the C library returns so large a block to the
+    * system, and each page of the next costs a fault and its clearing, together
+    * more than the copies into it */
+   bool spare;
+   simple_mtx_t spare_lock;
+   void *spares[4];
+   unsigned long long spared; /* buffers that took one */
    bool cmaps; /* PND_ES2_CMAP: targets have clear maps (cores of level 5) */
    bool sigs;  /* PND_ES2_SIGS: the maps have the tiles' signatures (level 6) */
    struct mf_cmap cmap[MF_CMAPS];
@@ -202,9 +211,9 @@ mf_frame_start(const struct mf_resource *r, uint32_t a)
 struct mf_store {
    struct pipe_reference ref;
    uint32_t gen, base, pages, *page;
-   bool persistent;
+   bool persistent, spare; /* spare: of MF_SPARE bytes, kept for the next one */
 };
-enum { MF_PAGE = 4096 };
+enum { MF_PAGE = 4096, MF_SPARE = 1 << 20 };
 struct mf_variant {
    struct mf_variant *next;
    struct mf_key key;

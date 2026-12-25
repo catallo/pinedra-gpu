@@ -157,6 +157,18 @@ viewport 0
 cull 0
 code 7
 X
+echo "== Arrays of the program: the memory of the upload buffers is used again (PND_ES2_SPARE), every byte as without"
+# without the thread (0) the driver reads the arrays where they are, and there are no such buffers
+for t in 0 1; do
+    O=/w/es2/scenes/stream/$t; rm -rf $O; mkdir -p $O/off $O/on
+    export GALLIUM_DRIVER=pinedra PND_ES2_GPU=model PND_ES2_STATS=1 PND_ES2_THREAD=$t
+    PND_ES2_SPARE=0 $H/stream $O/off > $O/off.log 2>&1 && $H/stream $O/on > $O/on.log 2>&1 || { echo "stream: failed"; bad=1; }
+    unset GALLIUM_DRIVER PND_ES2_GPU PND_ES2_STATS PND_ES2_THREAD
+    for f in $O/off/*.rgba; do cmp -s $f $O/on/${f##*/} || { echo "thread $t: ${f##*/} differs"; bad=1; }; done
+    n=$(sed -nE "s/^pinedra: ([0-9]+) upload buffers took.*/\1/p" $O/on.log)
+    [ "${n:-0}" -ge $((t * 8)) ] && grep -q "^pinedra: 0 upload buffers took" $O/off.log || { echo "thread $t: $n buffers took the memory of an earlier one, expected $((t * 8)) or more, and none without"; bad=1; }
+    echo "thread $t: $n buffers took the memory of an earlier one, $(cat $O/off/*.rgba | cksum | cut -d" " -f1)"
+done
 echo "== The pictures left to the scaler (PND_ES2_SCALER=1)"
 # the driver decides it in its direct path (mf_direct.c), which needs NEON: on a PC without it (x86) every picture
 # is drawn, so there is nothing to check

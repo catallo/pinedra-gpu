@@ -351,10 +351,29 @@ mf_layout(struct mf_context *c, struct mf_resource *r, bool rows,
 }
 
 static void
-drop(struct mf_store *s)
+drop(struct mf_screen *s, struct mf_store *m)
 {
-   if (pipe_reference(&s->ref, NULL))
-      align_free(s);
+   if (!pipe_reference(&m->ref, NULL))
+      return;
+   if (m->spare) {
+      simple_mtx_lock(&s->spare_lock);
+      for (unsigned k = 0; k < ARRAY_SIZE(s->spares) && m; k++)
+         if (!s->spares[k])
+            s->spares[k] = m, m = NULL;
+      simple_mtx_unlock(&s->spare_lock);
+   }
+   align_free(m);
+}
+static void *
+take_spare(struct mf_screen *s)
+{
+   void *m = NULL;
+   simple_mtx_lock(&s->spare_lock);
+   for (unsigned k = 0; k < ARRAY_SIZE(s->spares) && !m; k++)
+      if (s->spares[k])
+         m = s->spares[k], s->spares[k] = NULL, s->spared++;
+   simple_mtx_unlock(&s->spare_lock);
+   return m;
 }
 void
 mf_replace_storage(struct pipe_context *c, struct pipe_resource *to,
@@ -367,7 +386,7 @@ mf_replace_storage(struct pipe_context *c, struct pipe_resource *to,
    pipe_reference(NULL, &b->store->ref);
    a->store = b->store;
    a->data = b->data;
-   drop(old);
+   drop(mf_screen(c->screen), old);
    util_idalloc_mt_free(&mf_screen(c->screen)->buffer_ids, id);
 }
 /* The screen's framebuffer for a window of w x h (fw, fh), as the OpenGL
@@ -430,14 +449,17 @@ create_front(struct pipe_screen *ps, const struct pipe_resource *t,
       const unsigned pages = DIV_ROUND_UP(t->width0, MF_PAGE);
       const size_t at = align64((uint64_t)t->width0 + 16 + 64, 4),
                    size = at + 4 * (size_t)pages;
-      uint8_t *m =
-         t->usage == PIPE_USAGE_STREAM || t->usage == PIPE_USAGE_STAGING
-            ? align_malloc(size, 64)
-            : align_calloc(size, 64);
+      const bool any =
+                    t->usage == PIPE_USAGE_STREAM || t->usage == PIPE_USAGE_STAGING,
+                 spare = any && s->spare && t->width0 == MF_SPARE;
+      uint8_t *m = spare ? take_spare(s) : NULL;
+      if (!m)
+         m = any ? align_malloc(size, 64) : align_calloc(size, 64);
       if (!m)
          goto bad;
       r->store = (struct mf_store *)m;
       memset(r->store, 0, sizeof *r->store);
+      r->store->spare = spare;
       if (pages > 1) {
          r->store->pages = pages;
          r->store->page = memset(m + at, 0, 4 * (size_t)pages);
@@ -525,7 +547,7 @@ destroy(struct pipe_screen *ps, struct pipe_resource *p)
    if (r->dt)
       s->winsys->displaytarget_destroy(s->winsys, r->dt);
    if (r->store) {
-      drop(r->store);
+      drop(s, r->store);
       if (r->tc.buffer_id_unique)
          util_idalloc_mt_free(&s->buffer_ids, r->tc.buffer_id_unique);
    } else

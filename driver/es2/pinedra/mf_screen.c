@@ -868,6 +868,11 @@ destroy(struct pipe_screen *ps)
    mtx_destroy(&s->lock);
    slab_destroy_parent(&s->transfers);
    util_idalloc_mt_fini(&s->buffer_ids);
+   if (s->stats)
+      fprintf(stderr, "pinedra: %llu upload buffers took the memory of an earlier one\n", s->spared);
+   for (unsigned k = 0; k < ARRAY_SIZE(s->spares); k++)
+      align_free(s->spares[k]);
+   simple_mtx_destroy(&s->spare_lock);
    if (s->hw) {
       if (!s->overflow && mf_hw_overflow(s->hw))
          fprintf(stderr,
@@ -1039,6 +1044,8 @@ mf_create_screen(struct sw_winsys *w)
    s->portrait = debug_get_bool_option("PND_PORTRAIT", true);
    slab_create_parent(&s->transfers, sizeof(struct threaded_transfer), 16);
    util_idalloc_mt_init_tc(&s->buffer_ids);
+   s->spare = debug_get_bool_option("PND_ES2_SPARE", true);
+   simple_mtx_init(&s->spare_lock, mtx_plain);
    mtx_init(&s->lock, mtx_plain);
    util_vma_heap_init(&s->heap, base, s->hw ? s->size : s->size - 4096);
    s->heap.alloc_high = false;
