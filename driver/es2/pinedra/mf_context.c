@@ -2760,18 +2760,30 @@ set_constants(struct pipe_context *p, enum pipe_shader_type t, uint i, bool own,
                       : b->buffer
                          ? mf_resource(b->buffer)->data + b->buffer_offset
                          : NULL;
-   if (n > c->cb[k].room) {
-      align_free(c->cb[k].data);
-      c->cb[k].room = align(n, 256);
-      c->cb[k].data = align_calloc(c->cb[k].room, 64);
+   /* the vertex shader's are read where the uploader has them */
+   struct pipe_resource *const from = b && !b->user_buffer ? b->buffer : NULL;
+   if (!k && from && !((uintptr_t)d & 15)) {
+      if (own) {
+         pipe_resource_reference(&c->cb[0].held, NULL);
+         c->cb[0].held = from;
+      } else
+         pipe_resource_reference(&c->cb[0].held, from);
+      c->cb[0].data = (const float *)d;
+      c->cb[0].size = n;
+      return;
    }
-   const bool same =
-      c->cb[k].size == (d ? n : 0) && (!d || !memcmp(c->cb[k].data, d, n));
-   c->cb[k].size = d ? n : 0;
-   if (d)
-      memcpy(c->cb[k].data, d, n);
-   if (k && !same)
+   if (n > c->cb[k].room) {
+      align_free(c->cb[k].own);
+      c->cb[k].room = align(n, 256);
+      c->cb[k].own = align_calloc(c->cb[k].room, 64);
+   }
+   if (k && (c->cb[k].size != (d ? n : 0) || (d && memcmp(c->cb[k].own, d, n))))
       c->uni_ok = false;
+   c->cb[k].size = d ? n : 0;
+   c->cb[k].data = c->cb[k].own;
+   if (d)
+      memcpy(c->cb[k].own, d, n);
+   pipe_resource_reference(&c->cb[k].held, NULL);
    if (own && b && b->buffer) {
       struct pipe_resource *r = b->buffer;
       pipe_resource_reference(&r, NULL);
@@ -3037,8 +3049,10 @@ destroy(struct pipe_context *p)
    mf_help_free(c->help);
    mf_direct_free(&c->batch);
    FREE(c->way);
-   align_free(c->cb[0].data);
-   align_free(c->cb[1].data);
+   for (int i = 0; i < 2; i++) {
+      align_free(c->cb[i].own);
+      pipe_resource_reference(&c->cb[i].held, NULL);
+   }
    free(c->cmd);
    free(c->refs);
    free(c->runs);

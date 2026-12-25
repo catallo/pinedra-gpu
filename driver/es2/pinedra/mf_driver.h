@@ -500,7 +500,9 @@ struct mf_context {
    struct pipe_vertex_buffer vb[PIPE_MAX_ATTRIBS];
    unsigned vbs;
    struct {
-      float *data;
+      const float *data; /* own, or held's: the uploader does not write there again */
+      float *own;
+      struct pipe_resource *held;
       unsigned size, room;
    } cb[2]; /* vertex, fragment */
    /* vertices from the draw module */
