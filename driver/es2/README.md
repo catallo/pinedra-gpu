@@ -84,12 +84,34 @@ results.
 | `PND_ES2_ASTC=0` | Do not offer ASTC textures, which Mesa decodes on the CPU (0.6 to 0.9 s for 1024 x 1024) |
 | `PND_ES2_DEDUP=0` | Shade each vertex of a non-indexed triangle list as often as it comes, not once for all its places that are the same in every byte (`mf_direct.c`, `dedup()`) |
 | `PND_ES2_DIRECT=0`, `2` | Triangles through Mesa's draw module instead of `mf_direct.c`; or say once why a draw takes that way |
+| `PND_ES2_TILES=1` | Copy eligible 2D texture uploads from client memory directly into the tiled allocation. Off by default. Threaded contexts and conversions retain the usual upload path. |
 | `PND_ES2_PLAIN=0` | Read textures also where they are of one colour |
 | `PND_ES2_MB=n` | The C model's memory, in MB (256); on a MiSTer the core's window sets it |
 | `PND_ES2_GPU=hw`, `model` | The core, or the C model (PC build only) |
 | `PND_ES2_STATS=1`, `PND_ES2_TRACE=1`, `2` | A line for each picture, on a MiSTer with a second one: how many frames the core finished since the line before, and how long the last took; for each frame of the core, with its draws and whether depth was loaded and kept; each draw in a frame of its own |
 | `PND_ES2_DEBUG=1`, `PND_ES2_SYNC=1`, `PND_ES2_VS=exec`, `check` | Print shaders and refused formats; wait for the core after each frame; vertex shaders interpreted, or both ways and compared |
 | `PND_ES2_LESS=n`, `PND_ES2_DUMP=n` | Leave out parts of the core's work to see what they cost (bits in `mf_context.c`; wrong pictures); write the commands of a frame after picture n and the memory they read to `/tmp/pinedra.dump` |
+
+## Comparing texture uploads on a MiSTer
+
+Build `tests/uploads.c` with the ARM EGL and GLESv2 headers and libraries from the ES2 build.
+Run it in a fresh directory with the ES2 core active and the new driver loaded.
+
+```sh
+unset PND_ES2_THREAD
+for mode in 0 1; do
+    mkdir "run$mode"
+    PND_ES2_TILES=$mode ./uploads "run$mode" cases
+    PND_ES2_TILES=$mode ./uploads "run$mode" stress
+done
+cmp run0/checks.csv run1/checks.csv
+cmp run0/stress.csv run1/stress.csv
+```
+
+The two comparisons check sampled texture contents, including pixels outside update rectangles.
+For timing, divide each row of `cases.csv` by its call count and take the median of seven rounds
+per case. `stream.csv` measures an update, draw and finish together for 60 frames after five warmups.
+The stress cases need BGRA and unpack row length support.
 
 ## Licences
 

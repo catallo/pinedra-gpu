@@ -930,6 +930,144 @@ nothing(struct pipe_context *c, struct pipe_resource *r)
 {
 }
 
+/* Consume client memory synchronously. Only handle formats whose native
+ * units are exactly the tiled representation (apart from B/R exchange).
+ * In particular, copy() writes alpha into its X8 input so it cannot be
+ * given read-only client data for that format. */
+static bool
+mf_tile_format(enum pipe_format f)
+{
+   switch (f) {
+   case PIPE_FORMAT_R8G8B8A8_UNORM:
+   case PIPE_FORMAT_B8G8R8A8_UNORM:
+   case PIPE_FORMAT_B5G6R5_UNORM:
+   case PIPE_FORMAT_A1B5G5R5_UNORM:
+   case PIPE_FORMAT_A4B4G4R4_UNORM:
+   case PIPE_FORMAT_L8_UNORM:
+   case PIPE_FORMAT_A8_UNORM:
+   case PIPE_FORMAT_L8A8_UNORM:
+      return true;
+   default:
+      return false;
+   }
+}
+
+/* One tile is 64 bytes: eight 8-byte rows, or four 16-byte rows.
+ * Both 16- and 32-bit formats can use the same 16-byte row kernel. */
+static inline void
+mf_tile_row(uint8_t *out, const uint8_t *src, unsigned stride,
+            unsigned count, bool narrow, bool swap)
+{
+#if defined(__ARM_NEON)
+   if (!swap) {
+      for (; count >= 2; count -= 2) {
+         if (count > 8)
+            for (int k = 0; k < (narrow ? 8 : 4); k++)
+               __builtin_prefetch(src + (size_t)k * stride +
+                                  (narrow ? 64 : 128), 0, 1);
+         uint8x16_t a[4], z[4];
+         if (narrow) {
+            for (int k = 0; k < 4; k++) {
+               const uint8_t *q = src + (size_t)(k * 2) * stride;
+               uint8x16_t r0 = vld1q_u8(q), r1 = vld1q_u8(q + stride);
+               a[k] = vcombine_u8(vget_low_u8(r0), vget_low_u8(r1));
+               z[k] = vcombine_u8(vget_high_u8(r0), vget_high_u8(r1));
+            }
+         } else {
+            for (int k = 0; k < 4; k++) {
+               const uint8_t *q = src + (size_t)k * stride;
+               a[k] = vld1q_u8(q);
+               z[k] = vld1q_u8(q + 16);
+            }
+         }
+         for (int k = 0; k < 4; k++)
+            vst1q_u8(out + k * 16, a[k]);
+         for (int k = 0; k < 4; k++)
+            vst1q_u8(out + 64 + k * 16, z[k]);
+         out += 128;
+         src += narrow ? 16 : 32;
+      }
+   }
+#endif
+   for (; count; count--) {
+      if (narrow) {
+         for (int k = 0; k < 8; k++)
+            memcpy(out + k * 8, src + (size_t)k * stride, 8);
+      } else {
+         /* In the write direction block() only reads the rows. */
+         block(out, (uint8_t *)src, stride, true, swap);
+      }
+      out += 64;
+      src += narrow ? 8 : 16;
+   }
+}
+
+static void
+mf_tile_upload(struct pipe_context *pipe, struct pipe_resource *p,
+               unsigned level, unsigned usage, const struct pipe_box *b,
+               const void *data, unsigned stride, unsigned layer_stride)
+{
+   struct mf_context *c = mf_context(pipe);
+   struct mf_resource *r = mf_resource(p);
+   if (usage || p->target != PIPE_TEXTURE_2D || level > p->last_level ||
+       r->rows || r->data || r->packed || p->nr_samples > 1 ||
+       !mf_tile_format(p->format) || !data || b->z || b->depth != 1 ||
+       b->x < 0 || b->y < 0 || b->width <= 0 || b->height <= 0 ||
+       (unsigned)b->x + b->width > u_minify(p->width0, level) ||
+       (unsigned)b->y + b->height > u_minify(p->height0, level) ||
+       stride < (unsigned)b->width * r->cpp)
+      goto fallback;
+
+   /* As in discard map/unmap. A flush can change the layout. */
+   if (c->open && r->used == c->seq)
+      mf_flush(c);
+   if (r->rows)
+      goto fallback;
+   mf_wait(c->screen, r->busy);
+   r->plain.asked = false;
+   r->plain.levels = r->plain.draws = 0;
+   const int bw = r->cpp == 4 ? 4 : 8, bh = r->cpp == 1 ? 8 : 4;
+   const int left = align(b->x, bw), right = (b->x + b->width) & -bw;
+   const int top = align(b->y, bh), bottom = (b->y + b->height) & -bh;
+   /* Existing copy() knows how to write fragments of tiles and never
+    * changes the input of any whitelisted format. Keep the four strips
+    * disjoint. Unaligned client rows are allowed. */
+   uint8_t *q = (uint8_t *)data;
+   if (right <= left || bottom <= top) {
+      copy(c->screen, r, level, 0, b->x, b->y, b->width, b->height,
+           q, stride, true);
+      return;
+   }
+   unsigned row;
+   uint8_t *base = c->screen->mem + mf_level(r, level, 0, &row);
+   mf_cmap_forget(c->screen, mf_frame_start(r, r->addr), r->bytes);
+   for (int y = top; y < bottom; y += bh) {
+      const uint8_t *src = q + (size_t)(y - b->y) * stride +
+                           (left - b->x) * r->cpp;
+      mf_tile_row(base + (y / bh) * row + (left / bw) * 64, src, stride,
+                  (right - left) / bw, bh == 8,
+                  p->format == PIPE_FORMAT_B8G8R8A8_UNORM);
+   }
+   if (top > b->y)
+      copy(c->screen, r, level, 0, b->x, b->y, b->width, top - b->y,
+           q, stride, true);
+   if (bottom < b->y + b->height)
+      copy(c->screen, r, level, 0, b->x, bottom, b->width,
+           b->y + b->height - bottom, q + (size_t)(bottom - b->y) * stride,
+           stride, true);
+   q += (size_t)(top - b->y) * stride;
+   if (left > b->x)
+      copy(c->screen, r, level, 0, b->x, top, left - b->x, bottom - top,
+           q, stride, true);
+   if (right < b->x + b->width)
+      copy(c->screen, r, level, 0, right, top, b->x + b->width - right,
+           bottom - top, q + (right - b->x) * r->cpp, stride, true);
+   return;
+fallback:
+   u_default_texture_subdata(pipe, p, level, usage, b, data, stride,
+                             layer_stride);
+}
+
 void
 mf_init_context_resources(struct pipe_context *p)
 {
@@ -938,6 +1076,11 @@ mf_init_context_resources(struct pipe_context *p)
    p->transfer_flush_region = u_default_transfer_flush_region;
    p->buffer_subdata = u_default_buffer_subdata;
    p->texture_subdata = u_default_texture_subdata;
+   const char *tiles = getenv("PND_ES2_TILES");
+   if (tiles && !strcmp(tiles, "1") && !mf_context(p)->screen->threaded) {
+      p->texture_subdata = mf_tile_upload;
+      fprintf(stderr, "Pinedra ES2 direct texture tiles enabled\n");
+   }
    p->create_surface = create_surface;
    p->surface_destroy = surface_destroy;
    p->generate_mipmap = mipmaps;

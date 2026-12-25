@@ -232,6 +232,7 @@ Its own begin with `PND_ES2_`. The ones a port may want:
 | `PND_ES2_THREAD=1` | The driver on a thread of its own on the second CPU |
 | `PND_ES2_VSYNC=N` | Refreshes a picture waits for, 0 to 4 (1 without it; 0: none, the picture tears). For programs without SDL: SDL sets the program's own interval |
 | `PND_ES2_SCALER=1` | A frame that only enlarges one finished texture by a whole number, with the nearest filter, isn't drawn: the core's scaler shows the texture. Saves 3.4 ms at 640 x 360. The picture's size can change between such frames and drawn ones when MiSTer's video filter is on, or on the analog output |
+| `PND_ES2_TILES=1` | Try direct writes of CPU texture data to tiled 2D textures. Off by default and unused with the driver thread. |
 | `PND_ES2_ASTC=0` | Don't offer ASTC, so that a program takes another format |
 | `PND_ES2_DEBUG=1` | Print shaders, and formats that were refused |
 | `PND_ES2_STATS=1` | A line for each picture, with the core's time for its last frame |
