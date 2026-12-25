@@ -262,7 +262,8 @@ bits of fixed point (SPEC §9.3.7) when it takes the record, so no bit of a pict
 
 - `STENCIL_FUNC` and `STENCIL_OP` are for front faces only. The stored value is the first operand, as in SPEC
   §9.10.3. A clear uses the front faces' write mask.
-- Early depth rejection follows SPEC §9.10.8, with the stencil state of the triangle's own side. `KILL` takes the part of the alpha test there: with it, depth and
+- Early depth rejection follows SPEC §9.10.8, with the stencil state of the triangle's own side. It also covers EQUAL,
+  by LEQUAL's test: while no draw of the tile can raise the depth, a pixel behind the stored depth cannot become equal to it. `KILL` takes the part of the alpha test there: with it, depth and
   stencil are written after the program.
 
 ## 7. Render targets (built)

@@ -488,7 +488,8 @@ module tile_renderer #(
         );
     // the latest snapshot is the loading record's state; stencil must keep on a failed stencil or
     // depth test, since a pixel failing the depth test may fail the stencil test first
-    assign z_en = EZ && regs[3][0] && (regs[3][3:1] == 3'd1 || regs[3][3:1] == 3'd3) &&
+    // EQUAL goes by LEQUAL's test: the tile's depth only falls while ez_inc is 0, so a pixel behind it stays unequal
+    assign z_en = EZ && regs[3][0] && (regs[3][3:1] == 3'd1 || regs[3][3:1] == 3'd2 || regs[3][3:1] == 3'd3) &&
                   (!st_sf[r_front][0] || st_so[r_front][5:0] == 6'd0) && !ez_inc[cur_buf];
     assign z_lt = (regs[3][3:1] == 3'd1);
     always_comb for (int b = 0; b < NB; b++) g_zd[b] = g_zs[b][23:0];

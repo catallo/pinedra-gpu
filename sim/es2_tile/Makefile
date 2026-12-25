@@ -10,7 +10,7 @@ TB   = tb_es2_tile.sv
 MODEL = ../../model/pinedra/es2
 SEEDS ?= $(shell seq 1 40)
 run: obj_dir/Vtb_es2_tile sh_scalar.hex
-	for s in picture textures plain0 plain plainload plainsig plainsigload plainloadz early0 early early2; do python3 gen.py $$s && obj_dir/Vtb_es2_tile +busy=0 || exit 1; done
+	for s in picture textures plain0 plain plainload plainsig plainsigload plainloadz early0 early early2 equal; do python3 gen.py $$s && obj_dir/Vtb_es2_tile +busy=0 || exit 1; done
 	for s in $(SEEDS); do python3 gen.py $$s && obj_dir/Vtb_es2_tile +seed=$$s +busy=$$((s % 4 * 20)) || { echo seed $$s; exit 1; }; done
 # the pictures as the RTL drew them
 picture.png textures.png: obj_dir/Vtb_es2_tile sh_scalar.hex

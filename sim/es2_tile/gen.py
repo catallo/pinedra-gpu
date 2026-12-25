@@ -325,6 +325,49 @@ def early(on, mode=5):
     return s
 
 
+def equal():
+    """Planes in front of, behind and through one another, and each again with GL_EQUAL and a blended colour, as a game's
+    light passes: early rejection must leave out what is behind, and nothing else. Two are flat: there the walker's bound is
+    the depth itself. Then small squares that raise the depth (GEQUAL) with a long program, each lit at once, while the
+    depth of its pixels is still on the way"""
+    s = Scene(320, 240)
+    s.gpu = Capture(s.mem)
+    s.cw.set_reg(S.DEPTH, 0x1F)
+    s.clear((20, 24, 40, 255))
+    prog = [ins(core.END, op=2, a=src(0), b=src(0), sat=True)]
+    s.shader(prog)
+    r = random.Random(8)
+    slow = [ins(op=7, dst=0, a=src(0), b=src(0), one=True)] * 40 + prog
+    planes = [[(x + r.uniform(-9, 9), y + r.uniform(-9, 9), r.uniform(0.2, 0.8), r.uniform(0.5, 2)) for x, y in box]
+              for box in [((20, 20), (20, 220), (300, 220), (300, 20)), ((60, 10), (40, 160), (250, 230), (280, 60)),
+                          ((5, 90), (15, 200), (200, 190), (180, 40)), ((130, 5), (120, 120), (310, 130), (300, 15))]]
+    planes += [[(x, y, z, 1.0) for x, y in box]
+               for z, box in ((0.35, ((30, 130), (30, 235), (150, 235), (150, 130))), (0.6, ((100, 100), (100, 200), (290, 200), (290, 100))))]
+
+    def passes(func, blend, colours, which):
+        s.cw.set_reg(S.DEPTH, 1 | func << 1 | (16 if func != 2 else 0))
+        s.cw.set_reg(S.BLEND, blend)
+        for k in which:
+            s.draw([(*p, colours[k]) for p in planes[k]], (4,), [0, 1, 2, 0, 2, 3])
+
+    base = [(0.3, 0.1, 0.1, 1.0), (0.1, 0.3, 0.1, 1.0), (0.1, 0.1, 0.3, 1.0), (0.2, 0.2, 0.1, 1.0), (0.1, 0.3, 0.3, 1.0), (0.3, 0.1, 0.3, 1.0)]
+    light = [(0.1, 0.2, 0.3, 0.5), (0.3, 0.1, 0.2, 0.5), (0.2, 0.3, 0.1, 0.5), (0.1, 0.1, 0.4, 0.5), (0.4, 0.2, 0.1, 0.5), (0.1, 0.4, 0.1, 0.5)]
+    add = S.blend_word(1, 1, 0)
+    passes(3, 0, base, range(6))
+    passes(2, add, light, range(6))
+    for k in range(40):
+        x, y = 4 + 32 * (k % 10), 8 + 60 * (k // 10)
+        planes.append([(a, b, 0.9, 1.0) for a, b in ((x, y), (x, y + 12), (x + 12, y + 12), (x + 12, y))])
+        base.append((0.3, 0.3, 0.3, 1.0))
+        light.append((0.2, 0.1, 0.4, 0.5))
+        s.shader(slow)
+        passes(6, 0, base, [6 + k])
+        s.shader(prog)
+        passes(2, add, light, [6 + k])
+    s.end(DISCARD)
+    return s
+
+
 def crate(mode, colour=0):
     """A plane that fills most of 320 x 240 with a texture of 512 x 512 at a texel a pixel, turned by 20 degrees, as a side of
     the cube in glmark2's texture scene: one varying, the texel before the program. mode 5: with mipmaps; 0: nearest. colour 1: and a colour in a varying of its own;
@@ -441,6 +484,8 @@ if __name__ == "__main__":
         s = plain(a != "plain0", "load" in a, "sig" in a, a.endswith("z"))
     elif sys.argv[1] in ("picture", "textures"):
         s = picture() if sys.argv[1] == "picture" else textures()
+    elif sys.argv[1] == "equal":
+        s = equal()
     elif sys.argv[1].startswith("grid"):
         s = grid(sys.argv[1] == "grid1")
     elif sys.argv[1].startswith("mesh"):  # meshS, meshSbehind, meshScC: C components
