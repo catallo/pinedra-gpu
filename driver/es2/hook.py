@@ -501,3 +501,70 @@ change(
    }
 """,
 )
+
+# The same comparison by words, without a call, where a glVertexAttribPointer, a glUniform or a change of program asks
+# whether something is the same: a few words, for which memcmp took some 90 instructions.
+F = "src/mesa/main/varray.c"
+put(F, '#include "macros.h"\n', '#include "cso_cache/cso_cache.h" /* pinedra: mf_same_state() */\n')
+change(
+    F,
+    "       !memcmp(&new_format, &array->Format, sizeof(new_format)))",
+    "       mf_same_state(&new_format, &array->Format, sizeof(new_format)))",
+)
+F = "src/mesa/main/uniform_query.cpp"
+put(F, '#include "util/bitscan.h"\n', '#include "cso_cache/cso_cache.h" /* pinedra: mf_same_state() */\n')
+change(
+    F,
+    "      unsigned size = sizeof(storage[0]) * components * count * size_mul;\n\n      if (!memcmp(storage, values, size))\n"
+    "         return false;\n\n      if (flush)\n",
+    "      unsigned size = sizeof(storage[0]) * components * count * size_mul;\n\n      if (mf_same_state(storage, values, size))\n"
+    "         return false;\n\n      if (flush)\n",
+)
+F = "src/mesa/state_tracker/st_program.c"
+put(F, '#include "cso_cache/cso_context.h"\n', '#include "cso_cache/cso_cache.h" /* pinedra: mf_same_state() */\n')
+for v in "v", "fpv":
+    change(
+        F,
+        "      if (memcmp(&%s->key, key, sizeof(*key)) == 0) {" % v,
+        "      if (mf_same_state(&%s->key, key, sizeof(*key))) {" % v,
+    )
+# glUseProgram asked after each of the program's shaders whether draws are valid now; once after all of them is enough
+F = "src/mesa/main/shaderapi.c"
+change(
+    F,
+    "void\n_mesa_use_program(struct gl_context *ctx, gl_shader_stage stage,\n",
+    "/* pinedra (hook.py): true if the caller has to update what depends on it */\n"
+    "static bool\nmf_use_program(struct gl_context *ctx, gl_shader_stage stage,\n",
+)
+change(
+    F,
+    "      _mesa_reference_program(ctx, target, prog);\n      _mesa_update_allow_draw_out_of_order(ctx);\n"
+    "      _mesa_update_valid_to_render_state(ctx);\n      if (stage == MESA_SHADER_VERTEX)\n"
+    "         _mesa_update_vertex_processing_mode(ctx);\n      return;\n   }\n\n}\n",
+    "      _mesa_reference_program(ctx, target, prog);\n      if (stage == MESA_SHADER_VERTEX)\n"
+    "         _mesa_update_vertex_processing_mode(ctx);\n      return true;\n   }\n   return false;\n}\n\n"
+    "void\n_mesa_use_program(struct gl_context *ctx, gl_shader_stage stage,\n"
+    "                  struct gl_shader_program *shProg, struct gl_program *prog,\n"
+    "                  struct gl_pipeline_object *shTarget)\n{\n"
+    "   if (mf_use_program(ctx, stage, shProg, prog, shTarget)) {\n      _mesa_update_allow_draw_out_of_order(ctx);\n"
+    "      _mesa_update_valid_to_render_state(ctx);\n   }\n}\n",
+)
+change(
+    F,
+    "   for (int i = 0; i < MESA_SHADER_STAGES; i++) {\n      struct gl_program *new_prog = NULL;\n",
+    "   bool changed = false; /* pinedra: hook.py */\n\n"
+    "   for (int i = 0; i < MESA_SHADER_STAGES; i++) {\n      struct gl_program *new_prog = NULL;\n",
+)
+change(
+    F,
+    "      _mesa_use_program(ctx, i, shProg, new_prog, &ctx->Shader);\n   }\n",
+    "      changed |= mf_use_program(ctx, i, shProg, new_prog, &ctx->Shader);\n   }\n   if (changed) {\n"
+    "      _mesa_update_allow_draw_out_of_order(ctx);\n      _mesa_update_valid_to_render_state(ctx);\n   }\n",
+)
+change(
+    F,
+    "void\n_mesa_use_shader_program(struct gl_context *ctx,",
+    "static bool\nmf_use_program(struct gl_context *ctx, gl_shader_stage stage, struct gl_shader_program *shProg,\n"
+    "               struct gl_program *prog, struct gl_pipeline_object *shTarget);\n\n"
+    "void\n_mesa_use_shader_program(struct gl_context *ctx,",
+)
