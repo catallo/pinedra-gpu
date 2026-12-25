@@ -43,13 +43,13 @@
 // list gets the same records in the same order), so one adder an edge steps
 // it by dEdx, -dEdx or dEdy. Clears keep their box's tiles.
 
-// With COMPS (doc/SPEC_ES2.md §4) a triangle record is 15 + 3 COMPS words at most, three for each component that its
-// header names.
+// With COMPS (doc/SPEC_ES2.md §4) a triangle record is 12 + 2 COMPS words at most, two for each component that its
+// header names, and the edges are words 2 to 7.
 
 module binner #(
     parameter int MAXT = 2048,
     parameter int COMPS = 0,                // components of varyings in a record at most; 0: the GL core's records
-    parameter int RW = COMPS != 0 ? $clog2(15 + 3 * COMPS) : 6     // bits for a record's word
+    parameter int RW = COMPS != 0 ? $clog2(12 + 2 * COMPS) : 6     // bits for a record's word
 ) (
     input  logic        clk,
     input  logic        rst,
@@ -194,9 +194,11 @@ module binner #(
     logic [2:0]  dxp, dyp;                   // the slopes above zero
 `endif
 
-    // a record with few components may end before the first tile's bound is there (at 16 words; GL's have 32 and more)
+    // a record with few components may end before the first tile's bound is there, or before its edges are (at 16 words; GL's
+    // have 32 and more)
 `ifdef BINNER_TILE_TEST
-    wire e_ready = !VC || e_sp == 4'd0;
+    logic e_wait;                            // from a record's start until the bound is there
+    wire e_ready = !VC || !e_wait;
 `else
     wire e_ready = 1'b1;
 `endif
@@ -302,7 +304,7 @@ module binner #(
         B_HDR2: begin                    // word 0 arrives
             lines <= rd_data[7:4];
             rline <= rtop - 22'(rd_data[7:4]);
-            nwords <= VC ? RW'(15) + RW'(rd_data[62:57]) + RW'({rd_data[62:57], 1'b0})
+            nwords <= VC ? RW'(12) + RW'({rd_data[62:57], 1'b0})
                           : RW'(6'd30 + 6'd6 * 6'(rd_data[7:4] - 4'd4));
             bx0 <= rd_data[43:32]; by0 <= rd_data[55:44];
 `ifdef BINNER_TILE_TEST
@@ -489,13 +491,13 @@ module binner #(
             df_din <= {8'hFF, (VC || rw_p[3] < nwords) ? rd_data : 64'd0};       // with COMPS no padding is asked for
         end
 `ifdef BINNER_TILE_TEST
-        // the triangle's edges as they stream (words 3 to 8: E(R) / 256), then the box's first tile's bound in twelve
+        // the triangle's edges as they stream (words 3 to 8, with COMPS 2 to 7: E(R) / 256), then the box's first tile's bound in twelve
         // steps (one add an edge a clock): minus the slopes times the box origin's place in its tile (x, then y),
         // plus 32 times the rising slopes, then / 32 (units of 8192); done long before the record's last word. Then
         // the walk's steps: dEdx right, -dEdx left, dEdy down. One adder an edge: et + (b ^ neg) + neg, its operand's
         // controls registers (above)
         if (rv[3] && !is_clear) begin
-            case (rw_p[3])
+            case (rw_p[3] + RW'(VC))
                 RW'(3): et[0] <= 41'($signed(rd_data[47:8]));
                 RW'(4): et[1] <= 41'($signed(rd_data[47:8]));
                 RW'(5): et[2] <= 41'($signed(rd_data[47:8]));
@@ -530,9 +532,11 @@ module binner #(
         end
         if (e_sp != 4'd0) begin
             e_sp <= (e_sp == 4'd12) ? 4'd0 : e_sp + 4'd1;
+            if (e_sp == 4'd12) e_wait <= 1'b0;
             set_op(e_sp + 4'd1);
         end
-        if (rst) begin e_sp <= 4'd0; o_set <= 1'b0; end
+        if (st == B_HDR0) e_wait <= 1'b1;
+        if (rst) begin e_sp <= 4'd0; o_set <= 1'b0; e_wait <= 1'b0; end
 `endif
         // tile table entries arriving from the tile state (address register, M10K, output
         // register: valid three clocks after t_raddr is set); the entry is cleared then

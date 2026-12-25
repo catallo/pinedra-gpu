@@ -1,5 +1,6 @@
 // The profile's whole core: commands in the ring, memory with random waits behind the DDR port and the texture cache's, the scanout reading
 // beside the rendering. After the last fence the memory must be the model's, in every word.
+// +limit=N: the clocks after which it gives up, with the units' states.
 // +frame: frames of a program, from frame.py, only for the clocks that each takes: ring.hex and frame.bin
 module tb_es2_top;
     logic clk = 0, clk_2x = 1, rst = 1; always #5 clk = ~clk; always #2.5 clk_2x = ~clk_2x;
@@ -21,6 +22,8 @@ module tb_es2_top;
     function automatic logic [63:0] rd(input logic [28:0] a);
         return a[25:MW] == 0 ? low[a[MW-1:0]] : a[25] ? high[a[24:0]] : 64'd0;
     endfunction
+    // +cmd=N: the memory begins a burst of reads every N clocks at most. The DE10-Nano's times fit 8 to 10 (doc/ES2_VERTEX.md §11)
+    int CMD = 0; longint tc = 0; initial void'($value$plusargs("cmd=%d", CMD));
     int BUSY = 25, LAT = 14, TLAT = 14, seed = 1, bad = 0; longint t = 0, tf = 0; bit frame = 0; initial frame = $test$plusargs("frame");
     logic [28:0] ra [$]; longint rt [$]; int wl = 0; logic [28:0] wa;
     always @(posedge clk) begin
@@ -33,7 +36,10 @@ module tb_es2_top;
             if (frame && {a, 3'd0} == CTRL + 32'h1000) begin $display("frame %0d: %0d clocks", w[31:0], t - tf); tf = t; end
             wl <= wl == 0 ? int'(ddr_burstcnt) - 1 : wl - 1; wa <= a + 29'd1;
         end
-        if (!rst && !ddr_busy && ddr_rd) for (int i = 0; i < int'(ddr_burstcnt); i++) begin ra.push_back(ddr_addr + 29'(i)); rt.push_back(t + longint'(LAT)); end
+        if (!rst && !ddr_busy && ddr_rd) begin
+            tc = t > tc + longint'(CMD) ? t : tc + longint'(CMD);
+            for (int i = 0; i < int'(ddr_burstcnt); i++) begin ra.push_back(ddr_addr + 29'(i)); rt.push_back(tc + longint'(LAT)); end
+        end
         if (ra.size() != 0 && rt[0] <= t && $urandom_range(99) >= BUSY / 4) begin
             ddr_dout_ready <= 1; ddr_dout <= rd(ra[0]); void'(ra.pop_front()); void'(rt.pop_front());
         end
@@ -53,6 +59,16 @@ module tb_es2_top;
         cs[6'(dut.u_cp.st)] <= cs[6'(dut.u_cp.st)] + 1; bs[5'(dut.u_bin.st)] <= bs[5'(dut.u_bin.st)] + 1;
         pf[0] <= pf[0] + int'(dut.u_render.busy); pf[1] <= pf[1] + int'(dut.u_setup.fp_busy); pf[2] <= pf[2] + int'(!dut.u_setup.idle);
         pf[3] <= pf[3] + int'(dut.u_render.busy && !dut.u_setup.idle);
+    end
+    // ... what the vertex fetch waits for: words taken, refused by setup; none there and an index read is wanted or under way, a
+    // vertex read is refused, another reason; index reads
+    int fv [6] = '{default: 0};
+    `define VF dut.u_fetch
+    always @(posedge clk) if (!rst && `VF.busy) begin
+        if (`VF.vw_valid) begin if (`VF.vw_ready) fv[0] <= fv[0] + 1; else fv[1] <= fv[1] + 1; end
+        else if (`VF.ib_pending || (`VF.settled && `VF.need_idx)) fv[2] <= fv[2] + 1;
+        else if (`VF.m_rd && `VF.m_busy) fv[3] <= fv[3] + 1; else fv[4] <= fv[4] + 1;
+        fv[5] <= fv[5] + int'(`VF.m_rd && !`VF.m_busy && `VF.ib_pending && `VF.m_bcnt == 8'd8 && `VF.ib_beat == `VF.m_addr);
     end
     // ... and what the renderer does in the last frame
     int rn [64] = '{default: 0}, rq [16] = '{default: 0}, last = 0;
@@ -75,8 +91,8 @@ module tb_es2_top;
     endfunction
 
     initial begin
-        int fd, n, words, frames;
-        void'($value$plusargs("busy=%d", BUSY)); void'($value$plusargs("lat=%d", LAT)); void'($value$plusargs("tlat=%d", TLAT)); void'($value$plusargs("seed=%d", seed)); void'($urandom(seed));
+        int fd, n, words, frames, limit = 100000000;
+        void'($value$plusargs("limit=%d", limit)); void'($value$plusargs("busy=%d", BUSY)); void'($value$plusargs("lat=%d", LAT)); void'($value$plusargs("tlat=%d", TLAT)); void'($value$plusargs("seed=%d", seed)); void'($urandom(seed));
         fd = $fopen("info.txt", "r"); void'($fscanf(fd, "%d %d", words, frames)); $fclose(fd); last = frames;
         for (int i = 0; i < 1 << 25; i++) high[i] = 0;
         for (int i = 0; i < 1 << MW; i++) begin low[i] = 0; img[i] = '1; end
@@ -97,6 +113,7 @@ module tb_es2_top;
         repeat (8) @(posedge clk); #1; rst = 0;
         repeat (2000) @(posedge clk); #1;
         if (high[idx(CTRL + 32'h10)] !== {32'd4, "2SEP"}) begin $display("the identity is %h", high[idx(CTRL + 32'h10)]); bad++; end
+        if (high[idx(CTRL + 32'hC0)] !== {"2SEP", 16'd4, dut.IFACE}) begin $display("the interface level is %h", high[idx(CTRL + 32'hC0)]); bad++; end
         high[idx(CTRL + 32'h20)] = {32'd262144, RING};
         high[idx(CTRL + 32'h28)] = {32'h0200_0000, HEAP};
         repeat (1000) @(posedge clk); #1;       // a poll in between must not find the epoch with an older ring
@@ -107,8 +124,9 @@ module tb_es2_top;
                 repeat (20000) @(posedge clk); #1; tf = t;
             end
         high[idx(CTRL + 32'h30)] = {32'd0, 12'd1, 20'(words)};
-        for (n = 0; n < 100000000 && rd(at(CTRL + 32'h1000)) != 64'h600D && !(bad != 0); n++) @(posedge clk);
-        if (n == 100000000) begin $display("no end: command processor in state %0d at word %0d of %0d, renderer in state %0d", dut.u_cp.st, dut.u_cp.head, words, dut.u_render.state); bad++; end
+        for (n = 0; n < limit && rd(at(CTRL + 32'h1000)) != 64'h600D && !(bad != 0); n++) @(posedge clk);
+        if (n >= limit) begin $display("no end: command processor in state %0d at word %0d of %0d, renderer in state %0d", dut.u_cp.st, dut.u_cp.head, words, dut.u_render.state);
+            $display("vertices: at work %0d, to ask for %0d, to come %0d, to go out %0d, places %0d; core idle %0d, contexts %h", `RN.vm, `RN.u_vin.ask, `RN.u_vin.left, `RN.u_vout.left, `RN.u_vin.owed, `RN.sh_idle, `RN.u_core.used); bad++; end
         repeat (200) @(posedge clk);
         for (int i = 0; i < 1 << MW; i++) if (low[i] !== want[i]) begin
             if (bad < 8) $display("word %h: want %h got %h", i, want[i], low[i]);
@@ -118,6 +136,7 @@ module tb_es2_top;
         if ($test$plusargs("prof")) begin
             for (int i = 0; i < 64; i++) if (cs[i] > n / 100) $display("command processor state %0d: %0d", i, cs[i]);
             for (int i = 0; i < 32; i++) if (bs[i] > n / 100) $display("binner state %0d: %0d", i, bs[i]);
+            $display("vertex words: taken %0d, refused %0d; none: index read %0d, vertex read refused %0d, else %0d; index reads %0d", fv[0], fv[1], fv[2], fv[3], fv[4], fv[5]);
             $display("busy: renderer %0d, setup's planes %0d, setup %0d, both %0d", pf[0], pf[1], pf[2], pf[3]);
         end
         if (frame) begin

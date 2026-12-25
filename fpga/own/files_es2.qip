@@ -57,12 +57,14 @@ set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/texture/tex_cache.sv
 
 # the profile's own
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/sh_alu.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/vert_unit.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/sh_core.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/sh_conv.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/f24_lane.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/sh_scalar.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/varying_div.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/plane_prep.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/coef_fix.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/plane_eval.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/quad_inputs.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/early_tex.sv

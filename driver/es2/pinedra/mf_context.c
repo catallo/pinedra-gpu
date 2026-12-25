@@ -4,6 +4,10 @@
  * run at the end (SPEC 7, P 7). */
 #include <math.h>
 #include <stdio.h>
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
+#include "draw/draw_vs.h"
 #include "nir/nir_to_tgsi.h"
 #include "tgsi/tgsi_dump.h"
 #include "tgsi/tgsi_parse.h"
@@ -68,7 +72,8 @@ enum {
    P_BIND_TEXTURE,
    P_SET_FB,
    P_SET_DEPTH,
-   P_SET_CLEAR_MAP
+   P_SET_CLEAR_MAP,
+   P_VERTS
 };
 enum {
    VARYINGS = 0x10
@@ -107,6 +112,13 @@ reg(struct mf_context *c, unsigned r, uint32_t v)
    word(c, P_SET_REG << 24 | r);
    word(c, v);
 }
+static bool
+fits(const struct mf_context *c) /* the target, in the GPU's list of tiles */
+{
+   return c->fb.width <= MF_MAX_SIDE && c->fb.height <= MF_MAX_SIDE &&
+          DIV_ROUND_UP(c->fb.width, 32) * DIV_ROUND_UP(c->fb.height, 32) <=
+             MF_MAX_TILES;
+}
 static uint32_t
 arena(struct mf_context *c, unsigned n)
 {
@@ -120,21 +132,6 @@ f2u(float f)
    uint32_t u;
    memcpy(&u, &f, 4);
    return u;
-}
-
-static uint32_t
-f24(float x)
-{
-   uint32_t u = f2u(x), s = u >> 8 & 0x800000;
-   int e = (int)(u >> 23 & 255) - 127 + 63;
-   uint32_t m = (u & 0x7FFFFF) + 0x40; /* to nearest: 23 to 16 bits */
-   if (!(u << 1))
-      return 0;
-   if (m >> 23) {
-      m = 0;
-      e++;
-   }
-   return e <= 0 ? 0 : e > 127 ? s | 0x7FFFFF : s | e << 16 | m >> 7;
 }
 
 static void
@@ -157,7 +154,7 @@ use(struct mf_context *c,
 static uint32_t
 pieces(struct mf_context *c, unsigned pw, unsigned ph)
 {
-   static const uint8_t len[10] = {1, 2, 4, 1, 1, 3, 9, 4, 2, 3};
+   static const uint8_t len[11] = {1, 2, 4, 1, 1, 3, 9, 4, 2, 3, 7};
    uint8_t *mem = c->screen->mem;
    uint32_t *w = malloc(4 * (c->ncmd + 2));
    int lx = 0, ly = 0;
@@ -307,8 +304,9 @@ traced(struct mf_context *c)
 }
 
 /* PND_ES2_DUMP=n: the commands of the first frame with at least ten draws
-   (PND_ES2_DUMP_DRAWS) after picture n, and all memory they read, to /tmp/pinedra.dump for model/c/cost.c
-   and the core's simulation. Words: "MFG2", the number of command words, they;
+   (PND_ES2_DUMP_DRAWS) after picture n, and all memory they read, to /tmp/pinedra.dump
+   (PND_ES2_DUMP_FILE: /tmp is memory on a MiSTer, and a frame may read 50 MB) for sim/es2_top/frame.py,
+   the core's simulation. Words: "MFG2", the number of command words, they;
    then address, bytes, data, as often as needed; the target comes first */
 static void
 part(struct mf_context *c, FILE *f, uint32_t a, uint32_t n)
@@ -320,13 +318,14 @@ part(struct mf_context *c, FILE *f, uint32_t a, uint32_t n)
 static void
 dump(struct mf_context *c)
 {
-   static const uint8_t len[10] = {1, 2, 4, 1, 1, 3, 9, 4, 2, 3};
+   static const uint8_t len[11] = {1, 2, 4, 1, 1, 3, 9, 4, 2, 3, 7};
    unsigned draws = 0;
    uint32_t prog = 0;
    for (unsigned i = 0; i < c->ncmd; i += len[c->cmd[i] >> 24])
       draws += c->cmd[i] >> 24 == P_DRAW;
    FILE *f;
-   if (draws < debug_get_num_option("PND_ES2_DUMP_DRAWS", 10) || !(f = fopen("/tmp/pinedra.dump", "wb")))
+   if (draws < debug_get_num_option("PND_ES2_DUMP_DRAWS", 10) ||
+       !(f = fopen(debug_get_option("PND_ES2_DUMP_FILE", "/tmp/pinedra.dump"), "wb")))
       return;
    const uint32_t h[2] = {0x3247464D, c->ncmd};
    c->screen->dump = -1;
@@ -345,7 +344,16 @@ dump(struct mf_context *c)
          if ((c->cmd[i] & 0xFFFF) == SHADER_SIZE ||
              (c->cmd[i] & 0xFFFF) == SHADER_PROG)
             part(c, f, prog, 4096);
-      }
+      } else if (c->cmd[i] >> 24 == P_VERTS) {
+         const uint32_t *w = c->cmd + i;
+         unsigned n = 0;
+         for (unsigned k = 0; k <= (w[0] >> 4 & 7); k++)
+            n += align((w[0] >> (8 + 2 * k) & 3) + 1, 2);
+         part(c, f, w[1], ((w[2] & 1023) + 1) * 16);
+         part(c, f, w[4], w[6] * n * 4);
+      } else if (c->cmd[i] >> 24 == P_DRAW &&
+                 c->cmd[i + 3] - c->arena >= c->arena_used)
+         part(c, f, c->cmd[i + 3], align(c->cmd[i + 2] * 2, 4));
    fclose(f);
    fprintf(stderr, "pinedra: dumped a frame of %u draws\n", draws);
 }
@@ -368,14 +376,58 @@ opaque_target(const struct mf_context *c)
    const struct pipe_surface *s = c->fb.nr_cbufs ? c->fb.cbufs[0] : NULL;
    return s && (mf_no_alpha(s->format) || mf_no_alpha(s->texture->format));
 }
-/* The colour's old contents do not matter: its tiles start with colour 0, or
- * without alpha, which must stay 255, with a clear to (0, 0, 0, 1) */
+/* A clear waits for the next draw, to go behind that draw's registers: where
+   they suit it, both have one state. With two the core reads each of them again
+   in every tile. drawing: the registers are the draw's and have to stay */
+static void
+put_clear(struct mf_context *c, bool drawing)
+{
+   const unsigned m = c->held.mask;
+   if (!m)
+      return;
+   c->held.mask = 0;
+   const struct {
+      unsigned r;
+      uint32_t mask, want;
+      bool on;
+   } need[5] = {{SCISSOR_MIN, ~0u, c->held.min, true},
+                {SCISSOR_MAX, ~0u, c->held.max, true},
+                {COLOR_MASK, 15, 15, m & 1},
+                {DEPTH, 0x10, 0x10, m & 2},
+                {STENCIL_FUNC, 0xFF000000, 0xFFFF0000, m & 4}};
+   const uint64_t known = c->known;
+   uint32_t was[5];
+   for (unsigned i = 0; i < 5; i++) {
+      const unsigned k = slot(need[i].r);
+      was[i] = c->regs[k];
+      if (need[i].on && !(c->known >> k & 1 &&
+                          (was[i] & need[i].mask) == (need[i].want & need[i].mask)))
+         reg(c, need[i].r, need[i].want);
+   }
+   if (c->changed) {
+      c->states++;
+      c->changed = false;
+   }
+   word(c, P_CLEAR << 24 | m << 16);
+   for (unsigned i = 0; drawing && i < 5; i++)
+      if (known >> slot(need[i].r) & 1)
+         reg(c, need[i].r, was[i]);
+}
+static void
+hold(struct mf_context *c, unsigned m, uint32_t min, uint32_t max)
+{
+   c->held.mask |= m;
+   c->held.min = min;
+   c->held.max = max;
+}
 /* a CLEAR_COLOR as the GPU stores it: 0xAARRGGBB (tile_renderer.sv, resolve) */
 static uint32_t
 stored(uint32_t v)
 {
    return (v & 0xFF00FF00) | (v & 0xFF) << 16 | (v >> 16 & 0xFF);
 }
+/* The colour's old contents do not matter: its tiles start with colour 0, or
+ * without alpha, which must stay 255, with a clear to (0, 0, 0, 1) */
 static void
 fresh_color(struct mf_context *c)
 {
@@ -386,18 +438,12 @@ fresh_color(struct mf_context *c)
    c->full_color = c->cmap_full = true;
    c->cmap_color = 0xFF000000;
    reg(c, CLEAR_COLOR, 0xFF000000);
-   reg(c, COLOR_MASK, 15);
-   reg(c, SCISSOR_MIN, 0);
-   reg(c, SCISSOR_MAX, c->fb.width | c->fb.height << 16);
-   if (c->changed) {
-      c->states++;
-      c->changed = false;
-   }
-   word(c, P_CLEAR << 24 | 1 << 16);
+   hold(c, 1, 0, c->fb.width | c->fb.height << 16);
 }
 static void
 ending(struct mf_context *c)
 {
+   put_clear(c, false);
    const bool deep = c->fb.zsbuf && c->deep;
    if (deep)
       mf_resource(c->fb.zsbuf->texture)->lost = c->depth_dead;
@@ -575,15 +621,12 @@ begin(struct mf_context *c)
    c->seq = p_atomic_inc_return(&c->screen->seq);
    c->ncmd = c->known = c->given = c->fresh = 0;
    c->cut = c->again = false;
-   c->parts_ok = c->fb.width <= MF_MAX_SIDE && c->fb.height <= MF_MAX_SIDE &&
-                 DIV_ROUND_UP(c->fb.width, 32) *
-                       DIV_ROUND_UP(c->fb.height, 32) <=
-                    MF_MAX_TILES; /* else drawn in pieces */
+   c->parts_ok = fits(c); /* else drawn in pieces */
    c->parts = c->screen->parts && !c->screen->trace && c->screen->dump < 0 &&
               c->parts_ok; /* those need all commands at once */
    c->uni_ok = c->full_color = c->full_depth = c->drawn = false;
    c->changed = true;
-   c->states = c->draws = 0;
+   c->states = c->draws = c->held.mask = 0;
    c->whole = NULL;
    c->black = c->far = false;
    memset(c->tex_known, 0, sizeof c->tex_known);
@@ -996,7 +1039,7 @@ state(struct mf_context *c, unsigned bytes)
          for (int k = 0; k < 4; k++) {
             const struct mf_scalar *x = &v->p.slot[s][k];
             unsigned at = x->index * 4 + x->comp;
-            u[s * 4 + k] = f24(x->imm ? x->value : at < n ? f[at] * x->value : 0);
+            u[s * 4 + k] = mf_f24(x->imm ? x->value : at < n ? f[at] * x->value : 0);
          }
       if (!v->uni && bytes)
          v->uni = MALLOC(bytes);
@@ -1045,7 +1088,8 @@ state(struct mf_context *c, unsigned bytes)
    if (c->screen->less & LESS_PIXELS)
       reg(c, DEPTH, 1 | 1 << 1); /* LESS, and the buffer is cleared to 0 */
    reg(c, OFFSET_FACTOR, r->offset_tri && !c->lines ? f2u(r->offset_scale) : 0);
-   reg(c, OFFSET_UNITS, r->offset_tri && !c->lines ? f2u(r->offset_units) : 0);
+   reg(c, OFFSET_UNITS,
+       r->offset_tri && !c->lines ? f2u(r->offset_units) : f2u((float)c->z_near));
    const bool two = c->zsa->stencil[1].enabled;
    stencil(c, &c->zsa->stencil[0], c->ref.ref_value[0], STENCIL_FUNC,
            STENCIL_OP);
@@ -1056,6 +1100,7 @@ state(struct mf_context *c, unsigned bytes)
    reg(c, BLEND_ALPHA, blend(c->blend, na, true, c->screen->minmax));
    reg(c, BLEND_COLOR, rgba(c->blend_color.color));
    reg(c, COLOR_MASK, c->blend->rt[0].colormask & (opaque_target(c) ? 7 : 15));
+   put_clear(c, true);
    if (c->changed) {
       c->states++;
       c->changed = false;
@@ -1096,12 +1141,14 @@ clear(struct pipe_context *p, unsigned buffers,
       return; /* wipe: what the colour was does not matter */
    const bool full =
       !x0 && !y0 && x1 == c->fb.width && y1 == c->fb.height && !c->drawn;
+   const uint32_t min = x0 | y0 << 16, max = x1 | y1 << 16;
+   if (c->held.min != min || c->held.max != max)
+      put_clear(c, false); /* else both are one */
    if (buffers & PIPE_CLEAR_COLOR0 && c->fb.cbufs[0]) {
       m |= 1;
       float f[4] = {color->f[0], color->f[1], color->f[2],
                     opaque_target(c) ? 1 : color->f[3]};
       reg(c, CLEAR_COLOR, rgba(f));
-      reg(c, COLOR_MASK, 15);
       if (full) {
          c->full_color = c->cmap_full = true;
          c->cmap_color = stored(rgba(f));
@@ -1123,13 +1170,11 @@ clear(struct pipe_context *p, unsigned buffers,
              c->screen->less & LESS_PIXELS
                 ? 0
                 : (uint32_t)lrint(CLAMP(depth, 0., 1.) * 16777215));
-         reg(c, DEPTH, 0x10);
          c->far = full && depth >= 1;
       }
       if (buffers & PIPE_CLEAR_STENCIL) {
          m |= 4;
          reg(c, CLEAR_STENCIL, st & 255);
-         reg(c, STENCIL_FUNC, 0xFFFF0000);
       }
       if (full && m & 2 &&
           (m & 4 || !util_format_has_stencil(
@@ -1137,15 +1182,7 @@ clear(struct pipe_context *p, unsigned buffers,
            !mf_resource(c->fb.zsbuf->texture)->stencil))
          c->full_depth = true; /* a stencil never used need not be kept */
    }
-   reg(c, SCISSOR_MIN, x0 | y0 << 16);
-   reg(c, SCISSOR_MAX, x1 | y1 << 16);
-   if (m) {
-      if (c->changed) {
-         c->states++;
-         c->changed = false;
-      }
-      word(c, P_CLEAR << 24 | m << 16);
-   }
+   hold(c, m, min, max);
 }
 
 /* ---- what the draw module calls with finished vertices ---- */
@@ -1373,8 +1410,10 @@ emit(struct mf_context *c, const ushort *idx, unsigned start, unsigned n)
 static bool
 within(struct mf_context *c, const int *src, unsigned k, unsigned comp,
        float lo, float hi) /* src: a direct draw's outputs; else the vertices
-                              are the draw module's */
+                              are the draw module's, or the GPU's: reach */
 {
+   if (c->reach)
+      return c->reach->lo[k][comp] >= lo && c->reach->hi[k][comp] <= hi;
    if (src)
       return mf_direct_within(&c->batch, src[k], comp, lo, hi);
    for (unsigned n = 0; n < c->nverts; n++) {
@@ -1701,6 +1740,245 @@ scaled(struct mf_context *c, const uint16_t *i, unsigned tris, const int *src)
              : refuse(c, "its triangles overlap");
 }
 
+/* four of mf_f24() */
+static inline void
+f24x4(uint32_t *o, const float *x)
+{
+#ifdef __ARM_NEON
+   const uint32x4_t u = vreinterpretq_u32_f32(vld1q_f32(x)),
+                    s = vandq_u32(vshrq_n_u32(u, 8), vdupq_n_u32(0x800000)),
+                    /* rounded to 16 bits of mantissa, a carry goes into the exponent */
+                    r = vshrq_n_u32(vaddq_u32(vandq_u32(u, vdupq_n_u32(0x7FFFFFFF)),
+                                              vdupq_n_u32(0x40)), 7),
+                    big = vcgeq_u32(r, vdupq_n_u32(192 << 16)),
+                    some = vcgeq_u32(r, vdupq_n_u32(65 << 16));
+   uint32x4_t v = vsubq_u32(r, vdupq_n_u32(64 << 16));
+   v = vbslq_u32(big, vdupq_n_u32(0x7FFFFF), v);
+   vst1q_u32(o, vandq_u32(vorrq_u32(v, s), some));
+#else
+   for (int k = 0; k < 4; k++)
+      o[k] = mf_f24(x[k]);
+#endif
+}
+static uint32_t vertex_uniform(const struct mf_context *, const struct mf_scalar *);
+
+enum { EXACT = 1 << 17 }; /* whole numbers up to this one have their exact 17 bits */
+/* the window positions as four words of a vertex each: x, y in pixels, z behind the
+ * nearest one, 1/w */
+static bool
+positions(const struct mf_kept *k)
+{
+   struct mf_ready *const r = k->ready;
+   if (r->made)
+      return true;
+   if (r->room < k->n) {
+      FREE(r->pos);
+      r->room = align(k->n + k->n / 4, 4);
+      if (!(r->pos = MALLOC(r->room * sizeof *r->pos))) {
+         r->room = 0;
+         return false;
+      }
+   }
+   /* The GPU has 17 bits for a depth of 24. So it gets how far each is behind the
+      nearest one, and adds that one as a polygon offset: exact, as both are whole
+      numbers. Not the vertices beyond a plane: their triangles are the CPU's */
+   int32_t near = 0xFFFFFF, far = 0;
+   for (unsigned v = 0; v < k->n; v++)
+      if (!k->clipped || !k->mask[v]) {
+         const int32_t z = ((const int32_t *)k->win)[v / 4 * 16 + 8 + v % 4];
+         near = MIN2(near, z);
+         far = MAX2(far, z);
+      }
+   near = far <= EXACT ? 0 : MIN2(near, far);
+   r->near = near;
+   r->deep = far - near > EXACT;
+   for (unsigned v = 0; v < k->n; v += 4) {
+      const float *const w = k->win + 4 * v;
+      const int32_t *const i = (const int32_t *)w;
+      float f[4][4];
+      uint32_t o[4][4], q[4][4];
+#ifdef __ARM_NEON
+      const float32x4_t to = vdupq_n_f32(1 / 256.f);
+      vst1q_f32(f[0], vmulq_f32(vcvtq_f32_s32(vld1q_s32(i)), to));
+      vst1q_f32(f[1], vmulq_f32(vcvtq_f32_s32(vld1q_s32(i + 4)), to));
+      vst1q_f32(f[2], vcvtq_f32_s32(vsubq_s32(vld1q_s32(i + 8), vdupq_n_s32(near))));
+      vst1q_f32(f[3], vld1q_f32(w + 12));
+#else
+      for (unsigned l = 0; l < 4; l++) {
+         f[0][l] = i[l] * (1 / 256.f);
+         f[1][l] = i[4 + l] * (1 / 256.f);
+         f[2][l] = i[8 + l] - near;
+         f[3][l] = w[12 + l];
+      }
+#endif
+      for (unsigned x = 0; x < 4; x++)
+         f24x4(q[x], f[x]);
+#ifdef __ARM_NEON
+      const uint32x4x4_t turned = {{vld1q_u32(q[0]), vld1q_u32(q[1]), vld1q_u32(q[2]), vld1q_u32(q[3])}};
+      vst4q_u32(o[0], turned);
+#else
+      for (unsigned x = 0; x < 4; x++)
+         for (unsigned l = 0; l < 4; l++)
+            o[l][x] = q[x][l];
+#endif
+      memcpy(r->pos + v, o, MIN2(k->n - v, 4) * 16);
+   }
+   r->in = 0;
+   for (unsigned j = 0; j < k->tris; j++) {
+      const uint16_t *const t = k->t + 3 * j;
+      r->in += !k->clipped || !(k->mask[t[0]] | k->mask[t[1]] | k->mask[t[2]]);
+   }
+   return r->made = true;
+}
+/* A pass over vertices that stay the same, with positions that the ARM has found, for
+   this pass or an earlier one: the GPU does the varyings. All these passes take the
+   same numbers, so GL_EQUAL holds. false: it is the ARM's. Triangles across a plane
+   are the caller's */
+enum { FEW = 24 }; /* vertices: fewer are not worth a run of the vertex unit */
+static bool
+placed(struct mf_context *c, const struct mf_kept *k, unsigned *drawn, unsigned *why)
+{
+   const struct mf_screen *const s = c->screen;
+   struct mf_variant *const v = c->var;
+   *why = MF_LEFT_FEW;
+   if (k->n < FEW)
+      return false;
+   *why = MF_LEFT_REST;
+   if (s->large || c->split || s->trace || s->less || !fits(c) || k->n > 65535)
+      return false;
+   if (v->placed_vs != c->vs->id) {
+      v->placed = mf_vprog(c, &v->p, true);
+      v->placed_vs = v->placed ? c->vs->id : 0;
+   }
+   const struct mf_vprog *const g = v->placed;
+   if (!g || !g->ok)
+      return false;
+   const unsigned words = align(g->words, 2), own = words - 4, n = k->n;
+   struct mf_rows *const rows = own ? mf_rows(c, g, k->lowest, k->highest) : NULL;
+   if (own) {
+      if (!rows) {
+         *why = MF_LEFT_DATA;
+         return false;
+      }
+      for (unsigned i = 0; i < n; i++)
+         if (!rows->chunk[k->use[i] / MF_ROWS] && !mf_rows_make(c, rows, k->use[i] / MF_ROWS))
+            return false;
+   }
+   const struct pipe_rasterizer_state *const p = &c->rast->gl;
+   if (p->offset_tri && (p->offset_scale || p->offset_units))
+      return false; /* the sum with the depth would not be exact */
+   if (!positions(k) || !k->ready->in)
+      return false;
+   *why = MF_LEFT_DEEP;
+   if (k->ready->deep)
+      return false;
+   struct mf_ready *const r = k->ready;
+   unsigned bytes = 16;
+   for (unsigned j = 0; j < v->p.varyings; j++)
+      bytes += 4 * v->p.var[j].comps;
+   bytes = align(bytes, 8);
+   const unsigned slots = g->p.slots,
+                  size = n * (bytes + words * 4) + MAX2(slots, 1) * 16 + r->in * 6 + 1024;
+   if (size + 4096 > c->arena_size)
+      return false;
+   c->z_near = r->near;
+   const bool in_picture = state(c, size);
+   c->z_near = 0;
+   if (!in_picture)
+      return true;
+   if (r->ia_seq != c->seq) {
+      r->ia = arena(c, r->in * 6);
+      r->ia_seq = c->seq;
+      uint16_t *o = (uint16_t *)(s->mem + r->ia);
+      if (r->in == k->tris)
+         memcpy(o, k->t, r->in * 6);
+      else
+         for (unsigned j = 0; j < k->tris; j++) {
+            const uint16_t *const t = k->t + 3 * j;
+            if (!(k->mask[t[0]] | k->mask[t[1]] | k->mask[t[2]])) {
+               memcpy(o, t, 6);
+               o += 3;
+            }
+         }
+   }
+   const uint32_t in = arena(c, n * words * 4), u = arena(c, MAX2(slots, 1) * 16),
+                  to = arena(c, n * bytes);
+   uint32_t *o = (uint32_t *)(s->mem + in);
+   for (unsigned i = 0; i < n; i++) {
+      memcpy(o, r->pos[i], 16);
+      o += 4;
+      if (own) {
+         const uint32_t at = k->use[i];
+         const uint32_t *const a = rows->chunk[at / MF_ROWS] + at % MF_ROWS * own;
+         for (unsigned w = 0; w < own; w += 2)
+            memcpy(o + w, a + w, 8);
+         o += own;
+      }
+   }
+   uint32_t uni[128 * 4], sizes = 0;
+   for (unsigned j = 0; j < slots * 4; j++)
+      uni[j] = vertex_uniform(c, &g->p.slot[j / 4][j % 4]);
+   memcpy(s->mem + u, uni, slots * 16);
+   for (unsigned j = 0; j < g->p.varyings; j++)
+      sizes |= (g->p.var[j].comps - 1) << 2 * j;
+   word(c, P_VERTS << 24 | sizes << 8 | (g->p.varyings - 1) << 4 | v->p.varyings);
+   word(c, g->addr);
+   word(c, (g->p.n - 1) | slots << 10);
+   word(c, u);
+   word(c, in);
+   word(c, to);
+   word(c, n);
+   word(c, P_DRAW << 24 | (VARYINGS + v->p.varyings) << 16);
+   word(c, to);
+   word(c, r->in * 3);
+   word(c, r->ia);
+   *drawn = r->in;
+   c->gv.verts += n;
+   c->gv.draws++;
+   c->gv.tris += r->in;
+   c->placed++;
+   return true;
+}
+static bool equal(const struct mf_context *);
+/* PND_ES2_DIRECT=3: the time for the positions, by the draws' vertices */
+static void
+count_shade(unsigned kind, unsigned corners, unsigned n, uint64_t begun)
+{
+   static const char *const name[9] = {"taken again", "below 24", "below 96", "below 400", "more",
+                                     "EQUAL below 24", "EQUAL below 96", "EQUAL below 400", "EQUAL more"};
+   static struct {
+      unsigned long long draws, corners, n, ns;
+   } t[9];
+   static unsigned long long all, step[9][MF_STAGES + 1];
+   uint64_t at = begun;
+   const uint64_t end = os_time_get_nano(), ns = end - begun;
+   for (unsigned k = 0; k < MF_STAGES; k++)
+      if (mf_stage[k] >= at) { /* else not reached by this draw */
+         step[kind][k] += mf_stage[k] - at;
+         at = mf_stage[k];
+      }
+   step[kind][MF_STAGES] += end - at;
+   t[kind].draws++;
+   t[kind].corners += corners;
+   t[kind].n += n;
+   t[kind].ns += ns;
+   if (++all % 20000)
+      return;
+   fprintf(stderr, "pinedra positions:");
+   for (unsigned k = 0; k < 9; k++)
+      fprintf(stderr, "%s %s %llu draws, %llu corners, %llu vertices, %.2f ms", k ? ";" : "", name[k],
+              t[k].draws, t[k].corners, t[k].n, t[k].ns / 1e6);
+   fprintf(stderr, "\n");
+   for (unsigned k = 0; k < 9; k++)
+      if (t[k].draws)
+         fprintf(stderr, "pinedra steps, %s: us a draw: checks %.1f, search %.1f, indices %.1f, "
+                         "setting up %.1f, shader %.1f, rest %.1f\n", name[k],
+                 step[k][0] / 1e3 / t[k].draws, step[k][1] / 1e3 / t[k].draws,
+                 step[k][2] / 1e3 / t[k].draws, step[k][3] / 1e3 / t[k].draws,
+                 step[k][4] / 1e3 / t[k].draws, step[k][5] / 1e3 / t[k].draws);
+   memset(step, 0, sizeof step);
+   memset(t, 0, sizeof t);
+}
 static bool
 direct(struct mf_context *c, const struct pipe_draw_info *info,
        const struct pipe_draw_start_count_bias *d)
@@ -1711,15 +1989,31 @@ direct(struct mf_context *c, const struct pipe_draw_info *info,
    unsigned at = 0;
    uint32_t va[2] = {0};
    uint64_t seq[2] = {0};
+   const uint64_t begun = c->screen->direct == 3 ? os_time_get_nano() : 0;
+   const unsigned long long agains = c->agains;
    if (!mf_direct_shade(c, info, d))
       return false;
-   if (!b->tris)
+   if (begun)
+      count_shade(c->agains != agains ? 0 : (b->n < 24 ? 1 : b->n < 96 ? 2 : b->n < 400 ? 3 : 4) + 4 * equal(c),
+                  d->count, b->tris ? b->n : 0, begun);
+   if (!b->tris) {
+      mf_again_keep(c, NULL, 0);
       return true;
-   for (unsigned k = 0; k < v->p.inputs; k++) {
-      src[k] =
-         draw_find_shader_output(c->draw, v->p.all[k].name, v->p.all[k].index);
-      if (src[k] >= (int)b->nout)
-         return false;
+   }
+   if (v->src_vs == c->vs->id)
+      for (unsigned k = 0; k < v->p.inputs; k++)
+         src[k] = v->src[k];
+   else {
+      bool all = true;
+      for (unsigned k = 0; k < v->p.inputs; k++) {
+         src[k] =
+            draw_find_shader_output(c->draw, v->p.all[k].name, v->p.all[k].index);
+         if (src[k] >= (int)b->nout)
+            return false;
+         v->src[k] = src[k];
+         all &= src[k] >= 0; /* else the draw module may have it another time */
+      }
+      v->src_vs = all ? c->vs->id : 0;
    }
    unsigned drawn = 0;
    const unsigned n = b->tris,
@@ -1742,8 +2036,48 @@ direct(struct mf_context *c, const struct pipe_draw_info *info,
       }
    }
    uint16_t *const t = b->tri;
-   mf_direct_triangles(c, t, cull, c->screen->direct == 2);
+   if (!b->again) {
+      mf_direct_triangles(c, t, cull, c->screen->direct == 2);
+      mf_again_keep(c, t, cull);
+   }
    unsigned total = n, used = 0;
+   unsigned why = MF_LEFT_LIST;
+   if (b->kept.ready && placed(c, &b->kept, &drawn, &why)) {
+      if (c->counted) {
+         const unsigned corners = 3 * mf_triangles(info->mode, d->count);
+         *c->counted -= corners;
+         c->gv.corners += corners;
+      }
+      /* those across a plane are the CPU's, in every pass */
+      total = 0;
+      if (b->again && b->clipped) {
+         mf_direct_taken(b);
+         memcpy(t, b->again, n * 6);
+      }
+      for (unsigned j = 0; b->clipped && j < n; j++) {
+         const uint16_t *const i = t + 3 * j;
+         const uint8_t m0 = b->mask[i[0]], m1 = b->mask[i[1]], m2 = b->mask[i[2]];
+         if (m0 & m1 & m2 || !(m0 | m1 | m2))
+            continue;
+         memmove(t + 3 * total++, i, 6);
+      }
+      if (total) {
+         mf_direct_light(c, t, total);
+         mf_direct_clip(c, t, total);
+      }
+      c->var = v;
+      early(c, drawn);
+      return true;
+   }
+   if (b->again) {
+      mf_direct_taken(b);
+      memcpy(t, b->again, n * 6);
+      memset(b->vis, 1, n);
+   }
+   if (b->coarse) {
+      c->gv.left[why]++;
+      c->gv.left_corners[why] += 3 * mf_triangles(info->mode, d->count);
+   }
    if (b->clipped) {
       /* Those beyond a plane are left out, those across one kept for the
        * clipper, the others kept if they reach a pixel: then only the kept
@@ -1929,6 +2263,230 @@ count_way(struct mf_context *c, const char *way, unsigned verts)
    all = c->clip_tris = c->clip_sides = 0;
 }
 
+/* The vertices shaded by the GPU, where the draw's buffers stay the same. What is
+   beyond a plane is left out, and triangles that may need clipping are the
+   CPU's, in their place among the others */
+static void on_cpu(struct pipe_context *, const struct pipe_draw_info *,
+                   unsigned id, const struct pipe_draw_start_count_bias *);
+static bool
+equal(const struct mf_context *c)
+{
+   return c->zsa && c->zsa->depth_enabled &&
+          c->zsa->depth_func == PIPE_FUNC_EQUAL;
+}
+static struct mf_vprog *
+vprog(struct mf_context *c, struct mf_variant *v)
+{
+   if (v->prog_vs != c->vs->id) {
+      v->prog = mf_vprog(c, &v->p, false);
+      v->prog_vs = v->prog ? c->vs->id : 0;
+   }
+   return v->prog;
+}
+/* a scalar of a vertex program's uniforms */
+static uint32_t
+vertex_uniform(const struct mf_context *c, const struct mf_scalar *x)
+{
+   const unsigned at = x->index * 4 + x->comp;
+   return mf_f24(x->imm                       ? x->value
+                 : x->index == MF_VIEW        ? c->viewport.scale[x->comp] * x->value
+                 : x->index == MF_VIEW + 1    ? c->viewport.translate[x->comp] * x->value
+                 : at < c->cb[0].size / 4     ? c->cb[0].data[at] * x->value
+                                              : 0);
+}
+/* the four components of one of the uniforms that a skinned model's addresses pick */
+static bool
+bone_row(const struct mf_scalar *x)
+{
+   bool all = true;
+   for (int k = 0; k < 4; k++)
+      all &= !x[k].imm && x[k].value == 1 && x[k].comp == k && x[k].index == x->index;
+   return all && x->index >= MF_BONE && x->index < MF_BONE + 1024 * MF_ADDRS;
+}
+static bool
+on_gpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
+       const struct pipe_draw_start_count_bias *d)
+{
+   struct mf_context *c = mf_context(p);
+   const struct mf_screen *s = c->screen;
+   struct mf_variant *v = c->var;
+   if (!s->verts || s->large || c->split || s->trace || s->less || !fits(c) ||
+       mf_direct_plain(c, info) || !mf_triangles(info->mode, d->count) ||
+       !mf_vs_ready(c->vs, c->cb[0].size))
+      return false;
+   const unsigned corners = 3 * mf_triangles(info->mode, d->count);
+   if (c->exact || equal(c)) {
+      *(c->counted = &c->gv.equal) += corners;
+      return false;
+   }
+   struct mf_vprog *g = vprog(c, v);
+   if (!g || !g->ok) {
+      if (g && (!strcmp(g->p.error, "indirect register") ||
+                !strcmp(g->p.error, "destination ADDR")))
+         c->gv.indexed += corners;
+      else
+         c->gv.program += corners;
+      return false;
+   }
+   /* Vertex programs take the units that draw the pixels, and a skinned model's are
+      long: in OpenCE's a10 at 640 x 480 a picture took 80 ms with them and 68 without,
+      at 320 x 240 47 and 62. By the target, which may be smaller than the window */
+   if (g->p.addrs && s->verts_ask && c->fb.width * c->fb.height >= MF_LARGE_SKINNED) {
+      c->gv.program += corners;
+      return false;
+   }
+   bool kept = false;
+   struct mf_still *t = mf_still(c, g, info, d, &kept);
+   if (!t) {
+      *(c->counted = kept ? &c->gv.equal : &c->gv.rest) += corners;
+      return false;
+   }
+   /* the lighter program that inside() finds for the CPU's vertices. It takes
+      other varyings, so other vertices, which have a copy of their own */
+   struct mf_reach reach;
+   mf_still_reach(c, t, g, &v->p, &reach);
+   c->reach = &reach;
+   struct mf_variant *const w = inside(c, NULL);
+   c->reach = NULL;
+   if (w != v) {
+      struct mf_vprog *const g2 = vprog(c, w);
+      struct mf_still *const t2 = g2 && g2->ok ? mf_still(c, g2, info, d, &kept) : NULL;
+      if (t2) {
+         c->var = v = w;
+         g = g2;
+         t = t2;
+      }
+   }
+   /* few triangles, and a texture that is one colour in places: which of them
+      need not read it only the CPU's vertices tell, and that is worth more */
+   struct bare z;
+   if (t->tris <= MF_BOX && bare(c, v, &z)) {
+      c->gv.rest += corners;
+      return false;
+   }
+   if (c->way_room < t->boxes) {
+      FREE(c->way);
+      c->way_room = t->boxes + 64;
+      if (!(c->way = MALLOC(c->way_room))) {
+         c->way_room = 0;
+         return false;
+      }
+   }
+   const unsigned kinds = mf_still_ways(c, t, g, c->way);
+   unsigned across = 0, first = ~0u, last = 0, bytes = 16, drawn = 0;
+   for (unsigned b = 0; b < t->boxes; b++)
+      if (c->way[b] == MF_ACROSS)
+         across++;
+      else if (c->way[b] == MF_IN) {
+         first = MIN2(first, t->box[b].first);
+         last = MAX2(last, t->box[b].last);
+      }
+   if (kinds >> MF_ACROSS & 1 &&
+       (info->mode != PIPE_PRIM_TRIANGLES || 2 * across > t->boxes))
+      return false;
+   for (unsigned k = 0; k < v->p.varyings; k++)
+      bytes += 4 * v->p.var[k].comps;
+   bytes = align(bytes, 8);
+   /* a skinned model's groups have uniforms each */
+   const unsigned n = last - first + 1, slots = g->p.slots, groups = MAX2(t->groups, 1),
+                  uniforms = MAX2(slots, 1) * 16 * groups;
+   if (kinds >> MF_IN & 1 && n * bytes + uniforms + 8192 > c->arena_size)
+      return false;
+   uint64_t seq = 0;
+   uint32_t to = 0;
+   for (unsigned b = 0, e; b < t->boxes; b = e) {
+      const uint8_t way = c->way[b];
+      for (e = b + 1; e < t->boxes && c->way[e] == way; e++)
+         ;
+      const unsigned tris = t->groups ? t->tris : MIN2(t->tris, e * MF_BOX) - b * MF_BOX;
+      if (way == MF_OUT) {
+         c->gv.out += tris;
+         continue;
+      }
+      if (way == MF_ACROSS) {
+         struct pipe_draw_start_count_bias part = *d;
+         part.start += 3 * MF_BOX * b;
+         part.count = 3 * tris;
+         c->split = true;
+         on_cpu(p, info, id, &part);
+         c->split = false;
+         c->var = v;
+         c->gv.across += tris;
+         continue;
+      }
+      if (!state(c, n * bytes + uniforms + 512))
+         break;
+      if (seq != c->seq) { /* once for a frame */
+         const uint32_t u = arena(c, uniforms);
+         uint32_t own[128 * 4], sizes = 0;
+         uint16_t picked[128 * 4], rows[128];
+         unsigned npicked = 0, nrows = 0;
+         for (unsigned k = 0; k < slots * 4; k++) {
+            const struct mf_scalar *x = &g->p.slot[k / 4][k % 4];
+            if (!(k % 4) && t->groups && bone_row(x)) {
+               rows[nrows++] = k;
+               k += 3;
+               continue;
+            }
+            if (!x->imm && t->groups && x->index >= MF_BONE &&
+                x->index < MF_BONE + 1024 * MF_ADDRS) {
+               picked[npicked++] = k;
+               continue;
+            }
+            own[k] = vertex_uniform(c, x);
+         }
+         for (unsigned q = 0; q < groups; q++) {
+            for (unsigned j = 0; j < nrows; j++) {
+               const unsigned k = rows[j], pick = g->p.slot[k / 4][0].index - MF_BONE,
+                              at = (t->group[q].at[pick >> 10] + (pick & 1023)) * 4;
+               if (at + 3 < c->cb[0].size / 4)
+                  f24x4(own + k, c->cb[0].data + at);
+               else
+                  for (unsigned x = 0; x < 4; x++)
+                     own[k + x] = at + x < c->cb[0].size / 4 ? mf_f24(c->cb[0].data[at + x]) : 0;
+            }
+            for (unsigned j = 0; j < npicked; j++) {
+               const unsigned k = picked[j];
+               const struct mf_scalar *x = &g->p.slot[k / 4][k % 4];
+               const unsigned pick = x->index - MF_BONE,
+                              at = (t->group[q].at[pick >> 10] + (pick & 1023)) * 4 + x->comp;
+               own[k] = mf_f24(at < c->cb[0].size / 4 ? c->cb[0].data[at] * x->value : 0);
+            }
+            memcpy(c->screen->mem + u + q * slots * 16, own, slots * 16);
+         }
+         for (unsigned k = 0; k < g->p.varyings; k++)
+            sizes |= (g->p.var[k].comps - 1) << 2 * k;
+         to = arena(c, n * bytes) - first * bytes;
+         for (unsigned q = 0; q < groups; q++) {
+            const unsigned at = t->groups ? t->group[q].first : first;
+            word(c, P_VERTS << 24 | sizes << 8 | (g->p.varyings - 1) << 4 |
+                       v->p.varyings);
+            word(c, g->addr);
+            word(c, (g->p.n - 1) | slots << 10);
+            word(c, u + q * slots * 16);
+            word(c, t->va + at * align(g->words, 2) * 4);
+            word(c, to + at * bytes);
+            word(c, t->groups ? t->group[q].n : n);
+         }
+         seq = t->seq = c->seq;
+         c->gv.verts += n;
+      }
+      word(c, P_DRAW << 24 | (VARYINGS + v->p.varyings) << 16);
+      word(c, to);
+      word(c, tris * 3);
+      word(c, t->ia + b * MF_BOX * 6);
+      drawn += tris;
+   }
+   c->gv.draws++;
+   c->gv.corners += corners;
+   c->gv.tris += drawn;
+   mf_equal_note(c, t, info, d);
+   if (s->direct == 3)
+      count_way(c, "shaded by the GPU", d->count);
+   early(c, drawn);
+   return true;
+}
+
 static void
 draw(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
      const struct pipe_draw_indirect_info *ind,
@@ -1954,6 +2512,18 @@ draw(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
       c->guard = guard;
       draw_set_driver_clipping(c->draw, false, false, guard, false);
    }
+   c->counted = NULL;
+   if (!on_gpu(p, info, id, d)) {
+      c->batch.ranged = false;
+      on_cpu(p, info, id, d);
+      mf_equal_note(c, NULL, info, d);
+   }
+}
+static void
+on_cpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
+       const struct pipe_draw_start_count_bias *d)
+{
+   struct mf_context *c = mf_context(p);
    if (direct(c, info, d)) {
       if (c->screen->direct == 3)
          count_way(c, "direct", d[0].count);
@@ -1961,6 +2531,7 @@ draw(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
          mf_flush(c);
       return;
    }
+   mf_again_off(c);
    if (c->screen->direct == 3 &&
        !(d[0].count > MF_PIECE &&
          (info->mode == PIPE_PRIM_TRIANGLES || info->mode == PIPE_PRIM_QUADS) &&
@@ -1975,7 +2546,7 @@ draw(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
          struct pipe_draw_start_count_bias e = d[0];
          e.start += at;
          e.count = MIN2(e.count - at, MF_PIECE);
-         draw(p, info, id, ind, &e, 1);
+         draw(p, info, id, NULL, &e, 1);
       }
       return;
    }
@@ -2139,6 +2710,14 @@ create_vs(struct pipe_context *p, const struct pipe_shader_state *t)
    v->draw = draw_create_vertex_shader(mf_context(p)->draw, &s);
    mf_vs_hook(v, mf_context(p)->screen->debug);
    v->links = mf_links(v->tokens, v->link, PIPE_MAX_SHADER_OUTPUTS);
+   mf_vs_place(v);
+   static uint32_t ids;
+   v->id = p_atomic_inc_return(&ids);
+   v->pos = -1;
+   for (int k = v->draw->info.num_outputs - 1; k >= 0; k--)
+      if (v->draw->info.output_semantic_name[k] == TGSI_SEMANTIC_POSITION &&
+          !v->draw->info.output_semantic_index[k])
+         v->pos = k;
    return v;
 }
 static void
@@ -2152,6 +2731,7 @@ static void
 delete_vs(struct pipe_context *p, void *s)
 {
    struct mf_vs *v = s;
+   mf_vprogs_free(mf_context(p), v);
    mf_vs_unhook(v);
    draw_delete_vertex_shader(mf_context(p)->draw, v->draw);
    mf_vs_free(v->lean);
@@ -2192,7 +2772,9 @@ set_views(struct pipe_context *p, enum pipe_shader_type t, unsigned start,
       } else
          pipe_sampler_view_reference(to, x);
    }
-   for (c->views = PIPE_MAX_SHADER_SAMPLER_VIEWS;
+   if (t != PIPE_SHADER_FRAGMENT)
+      return;
+   for (c->views = MAX2(c->views, start + n + trail);
         c->views && !c->view[c->views - 1]; c->views--)
       ;
 }
@@ -2229,18 +2811,30 @@ set_constants(struct pipe_context *p, enum pipe_shader_type t, uint i, bool own,
                       : b->buffer
                          ? mf_resource(b->buffer)->data + b->buffer_offset
                          : NULL;
-   if (n > c->cb[k].room) {
-      align_free(c->cb[k].data);
-      c->cb[k].room = align(n, 256);
-      c->cb[k].data = align_calloc(c->cb[k].room, 64);
+   /* the vertex shader's are read where the uploader has them */
+   struct pipe_resource *const from = b && !b->user_buffer ? b->buffer : NULL;
+   if (!k && from && !((uintptr_t)d & 15)) {
+      if (own) {
+         pipe_resource_reference(&c->cb[0].held, NULL);
+         c->cb[0].held = from;
+      } else
+         pipe_resource_reference(&c->cb[0].held, from);
+      c->cb[0].data = (const float *)d;
+      c->cb[0].size = n;
+      return;
    }
-   const bool same =
-      c->cb[k].size == (d ? n : 0) && (!d || !memcmp(c->cb[k].data, d, n));
-   c->cb[k].size = d ? n : 0;
-   if (d)
-      memcpy(c->cb[k].data, d, n);
-   if (k && !same)
+   if (n > c->cb[k].room) {
+      align_free(c->cb[k].own);
+      c->cb[k].room = align(n, 256);
+      c->cb[k].own = align_calloc(c->cb[k].room, 64);
+   }
+   if (k && (c->cb[k].size != (d ? n : 0) || (d && memcmp(c->cb[k].own, d, n))))
       c->uni_ok = false;
+   c->cb[k].size = d ? n : 0;
+   c->cb[k].data = c->cb[k].own;
+   if (d)
+      memcpy(c->cb[k].own, d, n);
+   pipe_resource_reference(&c->cb[k].held, NULL);
    if (own && b && b->buffer) {
       struct pipe_resource *r = b->buffer;
       pipe_resource_reference(&r, NULL);
@@ -2462,12 +3056,35 @@ static void
 destroy(struct pipe_context *p)
 {
    struct mf_context *c = mf_context(p);
+   FREE(c->equal.mark);
+   FREE(c->equal.wrote);
    mf_overlay_free(c);
    mf_flush(c);
+   mf_stills_free(c);
+   mf_again_free(c);
+   mf_rows_drop(c, NULL);
+   if (c->screen->stats)
+      fprintf(stderr, "pinedra: %llu draws took an earlier one's positions, %llu are the GPU's\n",
+              c->agains, c->placed);
+   if (c->screen->stats && c->screen->passes && c->placed + c->gv.left[MF_LEFT_DEEP])
+      fprintf(stderr,
+              "pinedra: passes left to the CPU: %llu few vertices, %llu too deep, %llu "
+              "attributes, %llu a list of their own, %llu else\n",
+              c->gv.left[MF_LEFT_FEW], c->gv.left[MF_LEFT_DEEP], c->gv.left[MF_LEFT_DATA],
+              c->gv.left[MF_LEFT_LIST], c->gv.left[MF_LEFT_REST]);
+   if (c->screen->verts && (c->screen->stats || c->screen->verts > 1))
+      fprintf(stderr,
+              "pinedra: %llu draws shaded by the GPU (%llu vertices, %llu "
+              "triangles; %llu triangles outside, %llu left to the CPU), %llu "
+              "copies made\n",
+              c->gv.draws, c->gv.verts, c->gv.tris, c->gv.out, c->gv.across,
+              c->gv.built);
    if (c->blitter)
       util_blitter_destroy(c->blitter);
    if (c->draw)
       draw_destroy(c->draw);
+   if (p->const_uploader && p->const_uploader != p->stream_uploader)
+      u_upload_destroy(p->const_uploader);
    if (p->stream_uploader)
       u_upload_destroy(p->stream_uploader);
    util_unreference_framebuffer_state(&c->fb);
@@ -2482,8 +3099,11 @@ destroy(struct pipe_context *p)
    align_free(c->verts);
    mf_help_free(c->help);
    mf_direct_free(&c->batch);
-   align_free(c->cb[0].data);
-   align_free(c->cb[1].data);
+   FREE(c->way);
+   for (int i = 0; i < 2; i++) {
+      align_free(c->cb[i].own);
+      pipe_resource_reference(&c->cb[i].held, NULL);
+   }
    free(c->cmd);
    free(c->refs);
    free(c->runs);
@@ -2549,7 +3169,14 @@ mf_create_context(struct pipe_screen *s, void *priv, unsigned flags)
    p->get_query_result = query_result;
    p->set_active_query_state = query_active;
    mf_init_context_resources(p);
-   p->stream_uploader = p->const_uploader = u_upload_create_default(p);
+   p->stream_uploader = u_upload_create_default(p);
+   /* The constants, 150 to 200 KB a picture, go around in a few small buffers
+      that the second-level cache still holds, not through 1 MB. */
+   p->const_uploader = u_upload_create(
+      p, 64 * 1024,
+      PIPE_BIND_VERTEX_BUFFER | PIPE_BIND_INDEX_BUFFER |
+         PIPE_BIND_CONSTANT_BUFFER,
+      PIPE_USAGE_STREAM, 0);
    c->arena_size = ARENA;
    c->arena_next = true;
    for (int i = 0; i < MF_ARENAS; i++)
@@ -2571,7 +3198,8 @@ mf_create_context(struct pipe_screen *s, void *priv, unsigned flags)
    r->release_vertices = release;
    r->destroy = render_destroy;
    struct draw_stage *v = c->draw ? draw_vbuf_stage(c->draw, r) : NULL;
-   if (!c->arena || !c->no_tex || !v || !p->stream_uploader) {
+   if (!c->arena || !c->no_tex || !v || !p->stream_uploader ||
+       !p->const_uploader) {
       destroy(p);
       return NULL;
    }

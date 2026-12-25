@@ -5,7 +5,7 @@ from pinedra.es2.commands import OP_SET_FB, PACKET_WORDS
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LIB = os.path.join(HERE, "build/libpnd_es2.so")
-STATS = "triangles culled quads pixels killed instructions frames kept same".split()
+STATS = "triangles culled quads pixels killed instructions frames kept same vertices".split()
 _l = None
 
 

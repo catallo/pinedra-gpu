@@ -51,6 +51,14 @@ struct mf_scalar {
 struct mf_varying {
    uint8_t name, index, comps, from[4], sel[4];
 }; /* TGSI semantic. comps are sent, each component sel of all[from] */
+/* a vertex program's address register: floor(component bit of the attributes, as
+ * in mf_prog.on, * the uniform scalar `scale` (~0: 1) * mul + add) */
+enum { MF_ADDRS = 2 };
+struct mf_addr {
+   uint8_t bit;
+   uint16_t scale;
+   float mul, add;
+};
 struct mf_prog {
    uint32_t (*code)[4];
    struct mf_scalar (*slot)[4]; /* free() both */
@@ -67,10 +75,42 @@ struct mf_prog {
    unsigned inputs;
    struct mf_varying
       all[8]; /* the shader's, the same for every key */
+   /* vertex programs: var are the vertices' inputs, all's index the attribute.
+    * affine: the clip position is a matrix times attributes, plus a constant;
+    * on: the attributes' components it takes, bit 4 * index + component */
+   bool affine;
+   bool guard; /* affine where w is not 0; there it is a point behind the eye, with
+                  0 for x and y (OpenCE's programs end so) */
+   uint64_t from[8][4]; /* and the same of each varying's components, ~0: no matrix */
+   uint64_t on;
+   /* Uniforms that addresses pick (skinned models): index MF_BONE + 1024 * the
+    * address + what is added to it. Vertices whose addresses are the same are run
+    * together, with the uniforms these give. Then affine: the position is of
+    * degree 1 in each component of `on`, and a matrix times them while those of
+    * `weigh` stay the same */
+   unsigned addrs;
+   struct mf_addr addr[MF_ADDRS];
+   uint64_t weigh;
    char error[96];
 };
 bool mf_compile(const struct tgsi_token *tokens, const struct mf_key *key,
                 struct mf_prog *p);
+/* A vertex shader as a program of the core's (SPEC_ES2 4.1): what it writes are
+ * the varyings of one fragment program. varyings: how many, with comps
+ * components, of which each is an output of the shader * 4 + component; pos: the
+ * output that is the position. The program divides by w and applies the viewport,
+ * whose scale and translation are the uniforms MF_VIEW and MF_VIEW + 1 */
+#define MF_VIEW 0xFFF0
+#define MF_BONE 0xE000
+/* placed: the position in the window (x, y, z up to 0xFFFFFF, 1/w) is given, as
+ * input 0, whose index is MF_PLACED: only the varyings are left to do */
+#define MF_PLACED 0xFF
+struct mf_vkey {
+   uint8_t varyings, pos, comps[8], from[8][4], placed;
+};
+bool mf_compile_vertex(const struct tgsi_token *tokens,
+                       const struct mf_key *key, const struct mf_vkey *vkey,
+                       struct mf_prog *p);
 /* A vertex shader's outputs: link as in mf_key, of up to n of them. Gives their
  * number, 0 if it has branches */
 struct mf_link {

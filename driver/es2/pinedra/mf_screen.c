@@ -54,11 +54,25 @@ pnd_es2_get_stats(const struct pnd_es2 *g)
 static bool
 done(struct mf_screen *s, uint32_t number)
 {
+   if (number == s->last && __atomic_load_n(&s->held.on, __ATOMIC_ACQUIRE))
+      return false;
    return !s->hw || mf_hw_done(s->hw, number);
+}
+static void end_held(struct mf_screen *, bool show);
+static void
+unhold(struct mf_screen *s) /* without the lock */
+{
+   if (!__atomic_load_n(&s->held.on, __ATOMIC_ACQUIRE))
+      return;
+   mtx_lock(&s->lock);
+   end_held(s, false);
+   mtx_unlock(&s->lock);
 }
 void
 mf_wait(struct mf_screen *s, uint32_t number)
 {
+   if (number == s->last)
+      unhold(s);
    if (done(s, number))
       return;
    const uint64_t t = os_time_get_nano();
@@ -90,6 +104,7 @@ mf_alloc(struct mf_screen *s, uint32_t bytes)
    reclaim(s);
    uint32_t a = util_vma_heap_alloc(&s->heap, align(bytes, 64), 64);
    if (!a && s->nfreed) {
+      end_held(s, false);
       mf_wait(s, s->last);
       reclaim(s);
       a = util_vma_heap_alloc(&s->heap, align(bytes, 64), 64);
@@ -125,6 +140,7 @@ static void
 send(struct mf_screen *s, const uint32_t *w, unsigned n,
      bool last) /* with the lock */
 {
+   end_held(s, false);
    if (s->hw) {
       if (last)
          s->last = mf_hw_submit(s->hw, w, n);
@@ -139,6 +155,42 @@ send(struct mf_screen *s, const uint32_t *w, unsigned n,
    if (s->stats)
       s->ns += os_time_get_nano() - t;
    s->last += last;
+}
+/* The scaler's picture (PND_ES2_SCALER) is a texture, and that it is one shows only
+ * at the swap, behind its frame's end. A second, empty frame would show it, but
+ * the core prepares one frame while it draws another, so the empty one keeps the
+ * next picture's vertices and triangles waiting until this one is drawn. So the
+ * end of the frame waits, if its texture was the last picture: for the swap, which
+ * sends it as the picture, or for anything else, which sends it as it was */
+static void
+end_held(struct mf_screen *s, bool show) /* with the lock */
+{
+   uint32_t w[6];
+   if (!s->held.on)
+      return;
+   memcpy(w, s->held.w, sizeof w);
+   if (show)
+      w[5] &= ~((uint32_t)MF_OFFSCREEN << 16);
+   __atomic_store_n(&s->held.on, false, __ATOMIC_RELEASE);
+   s->last--; /* send() counts it */
+   send(s, w, 6, true);
+}
+static bool
+hold(struct mf_context *c, const uint32_t w[6]) /* with the lock */
+{
+   struct mf_screen *s = c->screen;
+   const struct pipe_surface *p = c->fb.nr_cbufs ? c->fb.cbufs[0] : NULL;
+   const struct mf_resource *r = p ? mf_resource(p->texture) : NULL;
+   unsigned stride;
+   if (!s->scaler || !r || r->dt || (r != s->scaled && s->scaler < 3) ||
+       p->u.tex.level || p->u.tex.first_layer || c->fb.width != r->base.width0 ||
+       c->fb.height != r->base.height0 || s->sync || s->trace)
+      return false;
+   s->held.at = mf_level(r, 0, 0, &stride);
+   memcpy(s->held.w, w, sizeof s->held.w);
+   s->last++;
+   __atomic_store_n(&s->held.on, true, __ATOMIC_RELEASE);
+   return true;
 }
 /* ---- clear maps (mf_driver.h, struct mf_cmap) ---- */
 static void
@@ -220,6 +272,26 @@ cut(struct mf_screen *s)
    c->cut = c->again = true;
    s->partial = NULL;
 }
+/* PND_ES2_SYNC=1: waits for the frame, and adds up the core's clocks, of which it keeps
+ * only the last frame's */
+static void
+wait_alone(struct mf_screen *s, uint32_t k)
+{
+   mf_wait(s, k);
+   if (!s->hw || !s->stats)
+      return;
+   uint32_t frames, cycles;
+   const uint64_t end = os_time_get_nano() + 2000000;
+   do
+      mf_hw_status(s->hw, &frames, &cycles);
+   while (frames == s->clocks.frames && os_time_get_nano() < end);
+   if (frames != s->clocks.frames) {
+      s->clocks.sum += cycles;
+      s->clocks.most = MAX2(s->clocks.most, cycles);
+      s->clocks.n++;
+   }
+   s->clocks.frames = frames;
+}
 uint32_t
 mf_run(struct mf_screen *s, const uint32_t *w, unsigned n)
 {
@@ -230,7 +302,7 @@ mf_run(struct mf_screen *s, const uint32_t *w, unsigned n)
    const uint32_t k = s->last;
    mtx_unlock(&s->lock);
    if (s->sync)
-      mf_wait(s, k);
+      wait_alone(s, k);
    return k;
 }
 static void
@@ -254,7 +326,7 @@ spoil(struct mf_screen
 uint32_t
 mf_give(struct mf_context *c, bool last)
 {
-   static const uint8_t len[10] = {1, 2, 4, 1, 1, 3, 9, 4, 2, 3};
+   static const uint8_t len[11] = {1, 2, 4, 1, 1, 3, 9, 4, 2, 3, 7};
    struct mf_screen *s = c->screen;
    mtx_lock(&s->lock);
    if (s->partial != c)
@@ -276,7 +348,8 @@ mf_give(struct mf_context *c, bool last)
          mf_split(w);
       s->runs++;
       send(s, c->cmd + c->given, c->ncmd - c->given, false);
-      send(s, w, 6, true);
+      if (!hold(c, w))
+         send(s, w, 6, true);
       mf_cmap_sent(c);
       s->partial = NULL;
    } else {
@@ -292,7 +365,7 @@ mf_give(struct mf_context *c, bool last)
    const uint32_t k = s->last;
    mtx_unlock(&s->lock);
    if (last && s->sync)
-      mf_wait(s, k);
+      wait_alone(s, k);
    return k;
 }
 
@@ -673,8 +746,25 @@ finish_picture(struct mf_screen *s, struct mf_context *c,
          sent = c->arena_busy[c->turn];
       c->show = false;
    }
+   if (shown) {
+      unsigned stride;
+      const bool scaled = !t->dt;
+      mtx_lock(&s->lock);
+      if (s->held.on) {
+         const bool it = scaled && s->held.at == mf_level(t, 0, 0, &stride);
+         end_held(s, it);
+         if (it)
+            sent = s->last;
+      }
+      s->scaled = scaled ? t : NULL;
+      mtx_unlock(&s->lock);
+   }
    if (s->grab > 0 && shown && t->cpp == 4 && ++s->grabs % s->grab == 0)
       grab(s, t);
+   if (shown) { /* mf_verts.c goes by them, with and without PND_ES2_STATS */
+      s->shown++;
+      s->large = s->verts_ask && r->width0 * r->height0 >= MF_LARGE;
+   }
    if (s->stats && shown) { /* one line a picture: what it cost */
       static struct pnd_es2_stats o, none;
       const struct pnd_es2_stats *g = s->hw ? &none : pnd_es2_get_stats(s->gpu);
@@ -683,7 +773,7 @@ finish_picture(struct mf_screen *s, struct mf_context *c,
               "pinedra picture %llu: %.1f ms, waited %.1f ms, %llu parts, %llu "
               "triangles, %llu quads, %llu pixels, %llu instructions, %llu "
               "tiles kept, %llu found by their signature\n",
-              (unsigned long long)++s->shown, (now - s->last_show) / 1e6,
+              (unsigned long long)s->shown, (now - s->last_show) / 1e6,
               s->ns / 1e6, (unsigned long long)s->runs,
               (unsigned long long)(g->triangles - o.triangles),
               (unsigned long long)(g->quads - o.quads),
@@ -702,6 +792,35 @@ finish_picture(struct mf_screen *s, struct mf_context *c,
                  "pinedra gpu %llu: %u frames finished, the last in %.2f ms\n",
                  (unsigned long long)s->shown, frames - frames0, cycles / 1e5);
          frames0 = frames;
+         if (s->clocks.n) {
+            fprintf(stderr,
+                    "pinedra gpu %llu, one part at a time: %u parts in %.2f ms, the "
+                    "longest %.2f ms\n",
+                    (unsigned long long)s->shown, s->clocks.n, s->clocks.sum / 1e5,
+                    s->clocks.most / 1e5);
+            s->clocks.sum = s->clocks.most = s->clocks.n = 0;
+         }
+      }
+      if (c && s->verts) {
+#define SINCE(X) (c->gv.X - c->gv_said.X)
+         fprintf(stderr,
+                 "pinedra vertices %llu: %llu draws by the GPU, %llu corners; "
+                 "by the CPU %llu for GL_EQUAL%s, %llu indexed constants, %llu "
+                 "other programs, %llu new, changed or few\n",
+                 (unsigned long long)s->shown, SINCE(draws), SINCE(corners),
+                 SINCE(equal), c->exact ? " (all)" : "", SINCE(indexed),
+                 SINCE(program), SINCE(rest));
+         if (s->passes && c->again_)
+            fprintf(stderr,
+                    "pinedra passes %llu: left to the CPU, draws (corners): few vertices "
+                    "%llu (%llu), too deep %llu (%llu), attributes %llu (%llu), a list "
+                    "of their own %llu (%llu), else %llu (%llu)\n",
+                    (unsigned long long)s->shown, SINCE(left[0]), SINCE(left_corners[0]),
+                    SINCE(left[1]), SINCE(left_corners[1]), SINCE(left[2]),
+                    SINCE(left_corners[2]), SINCE(left[3]), SINCE(left_corners[3]),
+                    SINCE(left[4]), SINCE(left_corners[4]));
+#undef SINCE
+         c->gv_said = c->gv;
       }
       s->last_show = now;
       s->ns = s->runs = 0;
@@ -764,6 +883,7 @@ fence_finish(struct pipe_screen *s, struct pipe_context *c,
              struct pipe_fence_handle *f, uint64_t t)
 {
    const uint32_t k = (uintptr_t)f;
+   unhold(mf_screen(s));
    if (t)
       mf_wait(mf_screen(s), k);
    return done(mf_screen(s), k);
@@ -785,6 +905,11 @@ destroy(struct pipe_screen *ps)
    mtx_destroy(&s->lock);
    slab_destroy_parent(&s->transfers);
    util_idalloc_mt_fini(&s->buffer_ids);
+   if (s->stats)
+      fprintf(stderr, "pinedra: %llu upload buffers took the memory of an earlier one\n", s->spared);
+   for (unsigned k = 0; k < ARRAY_SIZE(s->spares); k++)
+      align_free(s->spares[k]);
+   simple_mtx_destroy(&s->spare_lock);
    if (s->hw) {
       if (!s->overflow && mf_hw_overflow(s->hw))
          fprintf(stderr,
@@ -935,6 +1060,12 @@ mf_create_screen(struct sw_winsys *w)
                (!s->hw || i.level >= 8); /* one clock a quad for an instruction
                                             that writes one component or two */
    s->grey = s->narrow && (!s->hw || i.level >= 10); /* and for a grey END */
+   s->verts = !s->hw || i.level >= 11
+                 ? debug_get_num_option("PND_ES2_VERTS", 1)
+                 : 0; /* vertex programs on the GPU */
+   s->again = debug_get_bool_option("PND_ES2_AGAIN", true); /* GL_EQUAL passes take the first one's positions */
+   s->passes = s->again && s->verts && debug_get_bool_option("PND_ES2_PASSES", true);
+   s->verts_ask = s->verts && !debug_get_option("PND_ES2_VERTS", NULL);
    s->parts = debug_get_num_option(
       "PND_ES2_PARTS",
       !s->hw || i.level >= 3
@@ -951,6 +1082,8 @@ mf_create_screen(struct sw_winsys *w)
    s->portrait = debug_get_bool_option("PND_PORTRAIT", true);
    slab_create_parent(&s->transfers, sizeof(struct threaded_transfer), 16);
    util_idalloc_mt_init_tc(&s->buffer_ids);
+   s->spare = debug_get_bool_option("PND_ES2_SPARE", true);
+   simple_mtx_init(&s->spare_lock, mtx_plain);
    mtx_init(&s->lock, mtx_plain);
    util_vma_heap_init(&s->heap, base, s->hw ? s->size : s->size - 4096);
    s->heap.alloc_high = false;

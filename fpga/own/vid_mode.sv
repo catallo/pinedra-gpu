@@ -206,6 +206,25 @@ module vid_mode #(
     logic [1:0] ms;                                  // 0 idle, 1 writing, 2 a pause behind the write
     logic [3:0] mn;
     logic [7:0] rn;                                  // clocks of reset left
+    // The block gets only the writes that main and this module make: 0 the way of working, 2 start, 3 N, 4 M, 5 a C
+    // counter, 7 K, 8 bandwidth, 9 charge pump. The address stands here as one of eight codes, so that no other can come
+    // out, and only K has more than 18 bits (above them: a C counter's number, main's is 0): Quartus then leaves out what
+    // the block has for the rest (phase steps, the VCO's divider, direct access), some of its many ALMs
+    logic [2:0]  m_code;
+    logic [31:0] m_word;
+    always_comb begin
+        case (m_code)
+        3'd0:    m_addr = 6'd0;
+        3'd1:    m_addr = 6'd9;
+        3'd2:    m_addr = 6'd2;
+        3'd3:    m_addr = 6'd3;
+        3'd4:    m_addr = 6'd4;
+        3'd5:    m_addr = 6'd5;
+        3'd6:    m_addr = 6'd8;
+        default: m_addr = 6'd7;
+        endcase
+        m_data = {(m_code == 3'd7) ? m_word[31:18] : 14'd0, m_word[17:0]};
+    end
     initial begin rn = 8'd255; m_reset = 1'b1; end
 
     always_ff @(posedge mclk) begin
@@ -215,9 +234,19 @@ module vid_mode #(
 
         case (ms)
         2'd0: if (req_m[2] != m_ack) begin
-            m_addr  <= x_w[37:32];
-            m_data  <= x_w[31:0];
+            m_word  <= x_w[31:0];
             m_write <= 1'b1;
+            case (x_w[37:32])
+            6'd0:    m_code <= 3'd0;
+            6'd9:    m_code <= 3'd1;
+            6'd2:    m_code <= 3'd2;
+            6'd3:    m_code <= 3'd3;
+            6'd4:    m_code <= 3'd4;
+            6'd5:    m_code <= 3'd5;
+            6'd8:    m_code <= 3'd6;
+            6'd7:    m_code <= 3'd7;
+            default: m_write <= 1'b0;                // none of them: not written
+            endcase
             ms      <= 2'd1;
         end
         2'd1: if (!m_wait) begin

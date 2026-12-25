@@ -298,3 +298,273 @@ for name, size, elts in (
     line = "\n   if (mf_columns(tg, %s, %d, %s, count, vert)) return;\n" % (elts, size, "start" if not size else "0")
     if not s[j:].startswith(line):
         open(R + F, "w").write(s[:j] + line + s[j:])
+
+# Reference counts. Mesa puts a full barrier before and after every one, which is two dmb on ARMv7, about 12,000 in a picture
+# of 250 draws. Counting up needs none (whoever counts has a reference already); counting down has to be seen after what was
+# done with the object (release), and only the one who gets to 0 has to see all that (acquire), as in C++'s shared_ptr.
+# Every p_atomic_inc and p_atomic_dec_zero in what we build is a reference count, a statistic or a stamp of one thread.
+F = "src/util/u_atomic.h"
+change(
+    F,
+    "#define p_atomic_dec_zero(v) (__atomic_sub_fetch((v), 1, __ATOMIC_ACQ_REL) == 0)\n"
+    "#define p_atomic_inc(v) (void) __atomic_add_fetch((v), 1, __ATOMIC_ACQ_REL)\n",
+    "#define p_atomic_dec_zero(v) __extension__({ \\\n"
+    "   const int mf_zero = __atomic_sub_fetch((v), 1, __ATOMIC_RELEASE) == 0; \\\n"
+    "   if (mf_zero) \\\n"
+    "      __atomic_thread_fence(__ATOMIC_ACQUIRE); \\\n"
+    "   mf_zero; \\\n"
+    "})\n"
+    "#define p_atomic_inc(v) (void) __atomic_add_fetch((v), 1, __ATOMIC_RELAXED) /* pinedra: hook.py */\n",
+)
+F = "src/gallium/auxiliary/util/u_inlines.h"
+change(
+    F,
+    "         ASSERTED int count = p_atomic_inc_return(&src->count);\n         assert(count != 1); /* src had to be referenced */\n         debug_reference(src, get_desc, 1);",
+    "         p_atomic_inc(&src->count); /* pinedra: without barriers, u_atomic.h */\n         debug_reference(src, get_desc, 1);",
+)
+change(
+    F,
+    "         int count = p_atomic_dec_return(&dst->count);\n         assert(count != -1); /* dst had to be referenced */\n         debug_reference(dst, get_desc, -1);\n         if (!count)\n",
+    "         const bool last = p_atomic_dec_zero(&dst->count);\n         debug_reference(dst, get_desc, -1);\n         if (last)\n",
+)
+# and Mesa's small mutex: a barrier after taking it and one before giving it back
+F = "src/util/simple_mtx.h"
+change(
+    F,
+    "   uint32_t c;\n\n   c = __sync_val_compare_and_swap(&mtx->val, 0, 1);\n",
+    "   uint32_t c = 0;\n\n   __atomic_compare_exchange_n(&mtx->val, &c, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED);\n",
+)
+change(
+    F,
+    "   c = __sync_fetch_and_sub(&mtx->val, 1);\n",
+    "   c = __atomic_fetch_sub(&mtx->val, 1, __ATOMIC_RELEASE);\n",
+)
+change(
+    F,
+    "      mtx->val = 0;\n      futex_wake(&mtx->val, 1);",
+    "      __atomic_store_n(&mtx->val, 0, __ATOMIC_RELEASE);\n      futex_wake(&mtx->val, 1);",
+)
+
+# The cache of state objects (sampler, rasterizer, vertex layout ...) is asked some 850 times in such a picture. Its table had
+# a prime number of buckets, and the Cortex-A9 divides in software: a power of two and a multiplication instead. And the states
+# are compared here, word by word (they are 40 to 200 bytes, all of words, cso_construct_key), not by a call of memcmp.
+F = "src/gallium/auxiliary/cso_cache/cso_hash.h"
+change(
+    F,
+    "void cso_hash_init(struct cso_hash *hash);",
+    "/* pinedra: the bucket of a key, without a division (hook.py) */\n"
+    "#define MF_BUCKET(hash, key) (((key) * 0x9E3779B1u) >> (32 - (hash)->numBits))\n\n"
+    "void cso_hash_init(struct cso_hash *hash);",
+)
+change(F, "&hash->buckets[akey % hash->numBuckets]", "&hash->buckets[MF_BUCKET(hash, akey)]")
+F = "src/gallium/auxiliary/cso_cache/cso_hash.c"
+change(F, "   return (1 << numBits) + prime_deltas[numBits];", "   return 1 << numBits; /* pinedra: hook.py */")
+change(F, "&hash->buckets[h % hash->numBuckets]", "&hash->buckets[MF_BUCKET(hash, h)]")
+change(F, "(node->key % a.d->numBuckets) + 1", "MF_BUCKET(a.d, node->key) + 1")
+change(F, "&hash->buckets[node->key % hash->numBuckets]", "&hash->buckets[MF_BUCKET(hash, node->key)]")
+F = "src/gallium/auxiliary/cso_cache/cso_cache.h"
+change(
+    F,
+    "static inline unsigned\ncso_construct_key(",
+    "/* pinedra: as cso_construct_key, the size is one of whole words (hook.py) */\n"
+    "static inline bool\nmf_same_state(const void *a, const void *b, unsigned size)\n{\n"
+    "   typedef unsigned __attribute__((may_alias)) word;\n"
+    "   const word *x = (const word *)a, *y = (const word *)b;\n\n"
+    "   for (unsigned i = 0; i < size / 4; i++)\n      if (x[i] != y[i])\n         return false;\n   return true;\n}\n\n"
+    "static inline unsigned\ncso_construct_key(",
+)
+change(
+    "src/gallium/auxiliary/cso_cache/cso_cache.c",
+    "      if (!memcmp(iter_data, templ, size))\n",
+    "      if (mf_same_state(iter_data, templ, size))\n",
+)
+change(
+    "src/gallium/auxiliary/cso_cache/cso_context.c",
+    "          !memcmp(templates[i], templates[last],\n                  sizeof(struct pipe_sampler_state))) {",
+    "          mf_same_state(templates[i], templates[last],\n                        sizeof(struct pipe_sampler_state))) {",
+)
+
+# A program change made Mesa set the rasterizer state and the vertex arrays again, a tenth of the time of such a picture.
+# In OpenGL ES 2.0 the first depends on the programs only by whether the vertex shader writes gl_PointSize and the
+# fragment shader reads gl_PointCoord, the second only by which attributes the vertex shader reads. tests/states.c
+F = "src/mesa/state_tracker/st_context.h"
+put(F, "   unsigned last_num_vbuffers;\n", "   unsigned mf_raster_key, mf_array_key; /* pinedra: what the programs need of both (st_atom.c) */\n")
+F = "src/mesa/state_tracker/st_context.c"
+change(F, "      if (new_state & _NEW_PROGRAM)\n", "      if (new_state & _NEW_PROGRAM && ctx->API != API_OPENGLES2) /* pinedra: check_program_state() */\n")
+F = "src/mesa/state_tracker/st_atom.c"
+change(
+    F,
+    "      dirty |= ST_NEW_VIEWPORT;\n\n      if (ctx->Scissor.EnableFlags & u_bit_consecutive(0, num_viewports))\n         dirty |= ST_NEW_SCISSOR;\n   }\n",
+    """      dirty |= ST_NEW_VIEWPORT;
+
+      if (ctx->Scissor.EnableFlags & u_bit_consecutive(0, num_viewports))
+         dirty |= ST_NEW_SCISSOR;
+   }
+
+   /* pinedra (hook.py): the rasterizer and the arrays only if the programs need others than the last ones */
+   if (ctx->API == API_OPENGLES2 && !new_gp && !new_tep) {
+      const unsigned raster = 1 | (new_fp && new_fp->info.inputs_read & VARYING_BIT_PNTC ? 2 : 0) |
+                              (new_vp && new_vp->info.outputs_written & VARYING_BIT_PSIZ ? 4 : 0);
+      const unsigned arrays = new_vp ? ((struct st_vertex_program *)new_vp)->vert_attrib_mask : 0;
+
+      dirty &= ~(ST_NEW_RASTERIZER | ST_NEW_VERTEX_ARRAYS);
+      if (st->mf_raster_key != raster)
+         dirty |= ST_NEW_RASTERIZER;
+      if (st->mf_array_key != arrays)
+         dirty |= ST_NEW_VERTEX_ARRAYS;
+      st->mf_raster_key = raster;
+      st->mf_array_key = arrays;
+   } else {
+      dirty |= ST_NEW_RASTERIZER;
+      st->mf_raster_key = 0, st->mf_array_key = ~0u;
+   }
+""",
+)
+
+# Each change of a texture made Mesa convert, look up and bind the sampler states of all units of the program, though most
+# textures of a unit are filtered alike. mf_raw is what the sampler bound to each unit of the fragment shader was made from;
+# the units whose texture has that need nothing. Not for the cases in which st_convert_sampler() uses more than that:
+# integer and rectangle textures, a border colour, shadow comparison, a LOD bias of the unit, external textures.
+F = "src/mesa/state_tracker/st_context.h"
+put(
+    F,
+    "   unsigned mf_raster_key, mf_array_key; /* pinedra: what the programs need of both (st_atom.c) */\n",
+    "   struct pipe_sampler_state mf_raw[32]; /* pinedra: st_atom_sampler.c */\n   GLbitfield mf_raw_valid;\n",
+)
+F = "src/mesa/state_tracker/st_atom_sampler.c"
+change(
+    F,
+    """/**
+ * Update the gallium driver's sampler state for fragment, vertex or
+ * geometry shader stage.
+ */
+""",
+    """/* pinedra (hook.py): the units of the fragment shader whose sampler has to be bound, since what it is made from is not
+ * what the bound one was made from; notes that. */
+static GLbitfield
+mf_samplers_changed(struct st_context *st, const struct gl_program *prog)
+{
+   const struct gl_context *ctx = st->ctx;
+   GLbitfield mask = prog->SamplersUsed, changed = 0;
+
+   if (ctx->API != API_OPENGLES2 || prog->ExternalSamplersUsed) {
+      st->mf_raw_valid = 0;
+      return mask;
+   }
+   while (mask) {
+      const int k = u_bit_scan(&mask);
+      const struct gl_texture_unit *unit = &ctx->Texture.Unit[prog->SamplerUnits[k]];
+      const struct gl_texture_object *tex = unit->_Current;
+      const struct gl_sampler_object *samp = unit->Sampler ? unit->Sampler : &tex->Sampler;
+
+      if (tex->_IsIntegerFormat || tex->Target == GL_TEXTURE_RECTANGLE_ARB || tex->Target == GL_TEXTURE_BUFFER ||
+          samp->Attrib.IsBorderColorNonZero || samp->Attrib.CompareMode == GL_COMPARE_R_TO_TEXTURE ||
+          unit->LodBiasQuantized != 0) {
+         st->mf_raw_valid &= ~(1u << k);
+         changed |= 1u << k;
+      } else if (!(st->mf_raw_valid & 1u << k) ||
+                 !mf_same_state(&st->mf_raw[k], &samp->Attrib.state, sizeof(st->mf_raw[k]))) {
+         st->mf_raw[k] = samp->Attrib.state;
+         st->mf_raw_valid |= 1u << k;
+         changed |= 1u << k;
+      }
+   }
+   return changed;
+}
+
+/**
+ * Update the gallium driver's sampler state for fragment, vertex or
+ * geometry shader stage.
+ */
+""",
+)
+change(
+    F,
+    "      return;\n   }\n\n   if (!samplers)\n      samplers = local_samplers;\n\n   num_samplers = util_last_bit(samplers_used);\n",
+    """      return;
+   }
+
+   if (!samplers)
+      samplers = local_samplers;
+
+   num_samplers = util_last_bit(samplers_used);
+
+   if (shader_stage == PIPE_SHADER_FRAGMENT) {
+      /* pinedra: a unit left out here is NULL in states and keeps its sampler */
+      samplers_used = mf_samplers_changed(st, prog);
+      if (!samplers_used) {
+         if (out_num_samplers)
+            *out_num_samplers = num_samplers;
+         return;
+      }
+      num_samplers = util_last_bit(samplers_used);
+   }
+""",
+)
+
+# The same comparison by words, without a call, where a glVertexAttribPointer, a glUniform or a change of program asks
+# whether something is the same: a few words, for which memcmp took some 90 instructions.
+F = "src/mesa/main/varray.c"
+put(F, '#include "macros.h"\n', '#include "cso_cache/cso_cache.h" /* pinedra: mf_same_state() */\n')
+change(
+    F,
+    "       !memcmp(&new_format, &array->Format, sizeof(new_format)))",
+    "       mf_same_state(&new_format, &array->Format, sizeof(new_format)))",
+)
+F = "src/mesa/main/uniform_query.cpp"
+put(F, '#include "util/bitscan.h"\n', '#include "cso_cache/cso_cache.h" /* pinedra: mf_same_state() */\n')
+change(
+    F,
+    "      unsigned size = sizeof(storage[0]) * components * count * size_mul;\n\n      if (!memcmp(storage, values, size))\n"
+    "         return false;\n\n      if (flush)\n",
+    "      unsigned size = sizeof(storage[0]) * components * count * size_mul;\n\n      if (mf_same_state(storage, values, size))\n"
+    "         return false;\n\n      if (flush)\n",
+)
+F = "src/mesa/state_tracker/st_program.c"
+put(F, '#include "cso_cache/cso_context.h"\n', '#include "cso_cache/cso_cache.h" /* pinedra: mf_same_state() */\n')
+for v in "v", "fpv":
+    change(
+        F,
+        "      if (memcmp(&%s->key, key, sizeof(*key)) == 0) {" % v,
+        "      if (mf_same_state(&%s->key, key, sizeof(*key))) {" % v,
+    )
+# glUseProgram asked after each of the program's shaders whether draws are valid now; once after all of them is enough
+F = "src/mesa/main/shaderapi.c"
+change(
+    F,
+    "void\n_mesa_use_program(struct gl_context *ctx, gl_shader_stage stage,\n",
+    "/* pinedra (hook.py): true if the caller has to update what depends on it */\n"
+    "static bool\nmf_use_program(struct gl_context *ctx, gl_shader_stage stage,\n",
+)
+change(
+    F,
+    "      _mesa_reference_program(ctx, target, prog);\n      _mesa_update_allow_draw_out_of_order(ctx);\n"
+    "      _mesa_update_valid_to_render_state(ctx);\n      if (stage == MESA_SHADER_VERTEX)\n"
+    "         _mesa_update_vertex_processing_mode(ctx);\n      return;\n   }\n\n}\n",
+    "      _mesa_reference_program(ctx, target, prog);\n      if (stage == MESA_SHADER_VERTEX)\n"
+    "         _mesa_update_vertex_processing_mode(ctx);\n      return true;\n   }\n   return false;\n}\n\n"
+    "void\n_mesa_use_program(struct gl_context *ctx, gl_shader_stage stage,\n"
+    "                  struct gl_shader_program *shProg, struct gl_program *prog,\n"
+    "                  struct gl_pipeline_object *shTarget)\n{\n"
+    "   if (mf_use_program(ctx, stage, shProg, prog, shTarget)) {\n      _mesa_update_allow_draw_out_of_order(ctx);\n"
+    "      _mesa_update_valid_to_render_state(ctx);\n   }\n}\n",
+)
+change(
+    F,
+    "   for (int i = 0; i < MESA_SHADER_STAGES; i++) {\n      struct gl_program *new_prog = NULL;\n",
+    "   bool changed = false; /* pinedra: hook.py */\n\n"
+    "   for (int i = 0; i < MESA_SHADER_STAGES; i++) {\n      struct gl_program *new_prog = NULL;\n",
+)
+change(
+    F,
+    "      _mesa_use_program(ctx, i, shProg, new_prog, &ctx->Shader);\n   }\n",
+    "      changed |= mf_use_program(ctx, i, shProg, new_prog, &ctx->Shader);\n   }\n   if (changed) {\n"
+    "      _mesa_update_allow_draw_out_of_order(ctx);\n      _mesa_update_valid_to_render_state(ctx);\n   }\n",
+)
+change(
+    F,
+    "void\n_mesa_use_shader_program(struct gl_context *ctx,",
+    "static bool\nmf_use_program(struct gl_context *ctx, gl_shader_stage stage, struct gl_shader_program *shProg,\n"
+    "               struct gl_program *prog, struct gl_pipeline_object *shTarget);\n\n"
+    "void\n_mesa_use_shader_program(struct gl_context *ctx,",
+)

@@ -33,6 +33,7 @@ module tb_tile_renderer;
         .rf_rd, .rf_addr, .rf_bcnt, .rf_busy, .rf_dout_ready(rf_rdy),
         .wo_we, .wo_addr, .wo_bcnt, .wo_din, .wo_be, .wo_busy,
         .out_fb_base, .out_fb_w, .out_fb_h, .out_fb_stride, .bad_desc,
+        .v_we(1'b0), .v_i(3'd0), .v_w(32'd0), .v_start(1'b0), .v_w0(24'd0), .v_vsize(16'd0), .v_done(),
         .stat_tiles, .stat_records, .stat_pixels, .stat_cycles);
     logic [3:0]  a_busy, a_rdy;
     logic [28:0] a_addr [4];
@@ -89,7 +90,7 @@ module tb_tile_renderer;
         forever begin
             @(posedge clk);
             if (rq.size() > 0) begin
-                rq_t r = rq.pop_front();
+                automatic rq_t r = rq.pop_front();
                 while (cyc < r.t + 14) @(posedge clk);
                 for (int i = 0; i < int'(r.n); i++) begin
                     ddr_dout_ready <= 1; ddr_dout <= rd64(r.a + 29'(i));

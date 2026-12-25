@@ -20,7 +20,7 @@ set_global_assignment -name PHYSICAL_SYNTHESIS_COMBO_LOGIC OFF
 set_global_assignment -name PHYSICAL_SYNTHESIS_REGISTER_DUPLICATION ON
 set_global_assignment -name ALLOW_SHIFT_REGISTER_MERGING_ACROSS_HIERARCHIES OFF
 set_global_assignment -name TIMEQUEST_MULTICORNER_ANALYSIS ON
-set_global_assignment -name SEED 4
+set_global_assignment -name SEED 6
 
 # the core file MiSTer loads: a raw binary file, compressed
 set_global_assignment -name GENERATE_RBF_FILE ON

@@ -12,7 +12,7 @@ the GL core's; each program's start script chooses its library by the path it se
 | `hook.py` | Adds the driver to Mesa's tree, and the changes it needs in Mesa itself: array indices without integers, a pbuffer as the screen (with the overlay at its swap), faster vertex fetching, the draw module's guard band with GL's depth range, no names of extensions that the core cannot do |
 | `build.sh` | Downloads Mesa 21.3.9 (checked against its SHA-256) and builds it with the driver in the `pinedra-arm` image, for the MiSTer and for the PC |
 | `pack.sh` | The release's zip: the core at 125 and 100 MHz, the MiSTer's libraries, the licences and `SOURCE.txt` |
-| `tests/` | The checks on the PC build: `run.sh`, the compiler against the model (`test_compiler.py`, `shaders.py`, `tgsi.py`, `mf_compile_test.c`) and the scenes (`scenes.c`, `compare.py`), the scaler (`scaler.c`), depth and stencil loaded and kept (`depth.c`), the alpha of RGB textures (`alpha.c`), the extension string (`extensions.c`) |
+| `tests/` | The checks on the PC build: `run.sh`, the compiler against the model (`test_compiler.py`, `shaders.py`, `tgsi.py`, `mf_compile_test.c`) and the scenes (`scenes.c`, `compare.py`), the scaler (`scaler.c`), depth and stencil loaded and kept (`depth.c`), the alpha of RGB textures (`alpha.c`), the extension string (`extensions.c`), what Mesa leaves out between two draws (`states.c`). `calls.c` is no check: it measures what the GL calls cost the program's thread |
 
 ## Building
 
@@ -48,7 +48,7 @@ In CI on `main` and on pull requests that change the driver, `dev.c`, the ES2 pr
 1. **The shader compiler**: random fragment programs, compiled by `mf_compile.c`, run on the ES2 profile's Python
    model (`pinedra.es2.core`) and agree with the TGSI that Mesa gave, run on a floating-point interpreter. Once
    without the dot product, once with it (a core of level 3), and once with varyings that are 1 all over the draw.
-2. **The scaler's pictures**: `scaler.c` ends frames in 21 ways; those that `PND_ES2_SCALER=1` may leave to the core's
+2. **The scaler's pictures**: `scaler.c` ends frames in 23 ways; those that `PND_ES2_SCALER=1` may leave to the core's
    scaler are left out, and all others are drawn. The driver decides that in its direct path, which needs NEON, so this runs
    only on an ARM PC (CI's x86 runners skip it).
 3. **The scenes**: `scenes.c` draws 62 small scenes, one or more for each part of the driver, with the driver on the
@@ -69,7 +69,7 @@ results.
 | `PND_VSYNC=n` | The same, over `PND_ES2_VSYNC` and the program's interval, as with the GL driver (Pinedra Collection's Vertical sync: Off 0, On 1) |
 | `PND_HZ=n` | A fixed frame rate, 25 to 100, decimals too: the screen's mode at that rate, at twice it under 45, and every picture waits for one refresh of it, two under 45, unless `PND_VSYNC=0`. Which TVs take which rate, and the 1080p mode it needs, are as with the GL driver (`sdk/docs/06-environment.md`; `mf_rate.c`) |
 | `PND_VRR=1` | Pictures are shown when they are finished (variable refresh), on a TV that names a FreeSync range; `PND_VRR_MIN` (49): the lowest rate. Not beside `PND_HZ` |
-| `PND_ES2_SCALER=1` | Leave enlarging to the core's scaler: a window's picture that is one whole texture, drawn before by the program, enlarged by a whole number with the nearest pixel, is not drawn; the screen shows the texture. Saves 3.4 ms at 640 x 360. The picture is the same while MiSTer's video filter is off (nearest pixels) and the window has the screen's ratio as before; with a filter, or on the analog output, the size changes between such pictures and drawn ones. `2` also says why a picture does not qualify. Off by default |
+| `PND_ES2_SCALER=1` | Leave enlarging to the core's scaler: a window's picture that is one whole texture, drawn before by the program, enlarged by a whole number with the nearest pixel, is not drawn; the screen shows the texture. From the second such picture on that takes no frame of its own: the end of the texture's frame waits for the swap, so the GPU can prepare the next picture while it draws this one. Saves 3.4 ms at 640 x 360. The picture is the same while MiSTer's video filter is off (nearest pixels) and the window has the screen's ratio as before; with a filter, or on the analog output, the size changes between such pictures and drawn ones. `2` also says why a picture does not qualify. Off by default |
 | `PND_SAFE=n` | The CRT's visible area, percent (without it the core's OSD's, as for the OpenGL driver): a window of 640 x 480 or 320 x 240 reduced by it (the start script passes it, `pinedra_area.h`) gets that size's framebuffer, itself unscaled in the middle, black around it. Unlike the OpenGL driver a 640 x 480 window is not drawn reduced |
 | `PND_WIDE=0`, `PND_PORTRAIT=0` | A window wider than 4:3 (16:9: 640 x 360, 320 x 180) gets a 4:3 framebuffer of its width, black above and below, and a window on end one of its height, black at the sides (left edges on 16 pixels): the analog output spreads any framebuffer over the 4:3 screen, HDMI fits it by its size, so both keep the shape. These turn each off |
 | `PND_240P=1` | A 640 x 480 framebuffer is shown as 640 x 240, every second line, which a 15 kHz CRT shows without interlace; all 480 lines are still drawn |
@@ -77,6 +77,10 @@ results.
 | `PND_ES2_SIGS=0` | No signatures in the clear maps: the core writes a tile out that memory holds already, but for the clear map's colour (cores of level 6) |
 | `PND_ES2_CMAP=0` | No clear maps (SPEC_ES2 §7): the core writes every tile out, also one that holds the clear's colour in memory already (cores of level 5) |
 | `PND_ES2_PARTS=n` | Give the core a frame in parts of at least n triangles, so that it starts drawing sooner (200 from level 3 on; 0: whole frames) |
+| `PND_ES2_VERTS=0` | The ARM shades all vertices. Without it a core of level 11 shades those of draws whose part of the buffers (by 4 KB pages) has not changed for two pictures (`mf_verts.c`), in pictures of less than 1,024 x 768 pixels, skinned models (uniforms picked by an attribute) only where less than 640 x 480 are drawn. 1: in pictures of any size; 2: from the first picture on, small draws too, for tests.
+| `PND_ES2_AGAIN=0` | Passes with `GL_EQUAL` calculate their positions themselves. Without it they take those of the pass that wrote the depth, and its triangles that reach a pixel, if the position's instructions, constants, attributes and indices, the viewport, clipping and culling are the same and all come from buffer objects (`mf_again.c`). |
+| `PND_ES2_PASSES=0` | The ARM shades all of such passes. Without it, on a core of level 11, it calculates only the positions, once, for the pass that writes the depth, and the GPU does the rest in every pass whose vertices have not changed for some frames; the indices may be new in each picture (`placed()` in `mf_context.c`, `mf_rows.c`). The depth is exact, as the draw's nearest one goes to the core as a polygon offset; draws whose depths are more than 2^17 steps apart, and triangles that need clipping, stay with the ARM |
+| `PND_ES2_SPARE=0` | The memory of Mesa's upload buffers of 1 MB (a program's own arrays) goes back to the system each time. Without it up to four are kept for the next ones, which saves a page fault for every 4 KB copied. |
 | `PND_ES2_HELP=0` | A large draw's vertices on the program's CPU alone; without it a second thread takes pieces of them when its CPU is free (`mf_help.c`) |
 | `PND_ES2_LINK=0` | Send a varying's components also where they are equal or constant |
 | `PND_ES2_PACK=0`, `PND_ES2_NARROW=0` | Each varying in a register of its own, also on a core of level 9; no instructions of one clock (level 8, for a grey colour level 10) |
@@ -87,9 +91,9 @@ results.
 | `PND_ES2_PLAIN=0` | Read textures also where they are of one colour |
 | `PND_ES2_MB=n` | The C model's memory, in MB (256); on a MiSTer the core's window sets it |
 | `PND_ES2_GPU=hw`, `model` | The core, or the C model (PC build only) |
-| `PND_ES2_STATS=1`, `PND_ES2_TRACE=1`, `2` | A line for each picture, on a MiSTer with a second one: how many frames the core finished since the line before, and how long the last took; for each frame of the core, with its draws and whether depth was loaded and kept; each draw in a frame of its own |
-| `PND_ES2_DEBUG=1`, `PND_ES2_SYNC=1`, `PND_ES2_VS=exec`, `check` | Print shaders and refused formats; wait for the core after each frame; vertex shaders interpreted, or both ways and compared |
-| `PND_ES2_LESS=n`, `PND_ES2_DUMP=n` | Leave out parts of the core's work to see what they cost (bits in `mf_context.c`; wrong pictures); write the commands of a frame after picture n and the memory they read to `/tmp/pinedra.dump` |
+| `PND_ES2_STATS=1`, `PND_ES2_TRACE=1`, `2` | A line for each picture, on a MiSTer with a second one: how many frames the core finished since the line before, and how long the last took, and on a core of level 11 one with the draws whose vertices the GPU shaded and why others stayed with the ARM, and one with the reasons for passes over a level (`PND_ES2_PASSES`); for each frame of the core, with its draws and whether depth was loaded and kept; each draw in a frame of its own |
+| `PND_ES2_DEBUG=1`, `PND_ES2_SYNC=1`, `PND_ES2_VS=exec`, `check` | Print shaders and refused formats; wait for the core after each frame (with `PND_ES2_STATS=1` on a MiSTer, a line with the time of all frames of a picture together, in units of 100,000 clocks); vertex shaders interpreted, or both ways and compared |
+| `PND_ES2_LESS=n`, `PND_ES2_DUMP=n` | Leave out parts of the core's work to see what they cost (bits in `mf_context.c`; wrong pictures); write the commands of a frame after picture n and the memory they read to `/tmp/pinedra.dump` or the file in `PND_ES2_DUMP_FILE` |
 
 ## Licences
 

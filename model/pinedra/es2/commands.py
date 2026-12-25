@@ -3,7 +3,7 @@
 from ..commands import header
 
 (OP_NOP, OP_SET_REG, OP_DRAW, OP_CLEAR, OP_FRAME_END, OP_FENCE, OP_BIND_TEXTURE, OP_SET_FB, OP_SET_DEPTH,
- OP_SET_CLEAR_MAP) = range(10)
+ OP_SET_CLEAR_MAP, OP_VERTS) = range(11)
 
 PACKET_WORDS = {
     OP_NOP: 1,
@@ -16,6 +16,7 @@ PACKET_WORDS = {
     OP_SET_FB: 4,
     OP_SET_DEPTH: 2,
     OP_SET_CLEAR_MAP: 3,
+    OP_VERTS: 7,
 }
 FORGET = 1  # SET_CLEAR_MAP word 1 bit 0: the map's bits are not valid (for one frame)
 SIGS = 2  # SET_CLEAR_MAP word 1 bit 1 (level 6): the map has the tiles' signatures after its bits
@@ -59,6 +60,14 @@ class CommandWriter:
     def draw(self, vertex_base, count, varyings=0, index_base=0):
         assert 0 <= varyings <= 8
         self.words += [header(OP_DRAW, VARYINGS + varyings), vertex_base, count, index_base]
+
+    def verts(self, prog, size, uniforms, source, target, count, inputs, varyings):
+        """Vertices through a program (level 11, ES2 §4.1). size: as SHADER_SIZE. inputs: the components of each input
+        register. varyings: how many the program writes; VARYING_SIZE has their components"""
+        assert 1 <= len(inputs) <= 8 and 0 <= varyings <= 8 and not (prog | uniforms) & 15 and not (source | target) & 7
+        a = sum(n - 1 << 2 * k for k, n in enumerate(inputs))
+        w0 = OP_VERTS << 24 | a << 8 | len(inputs) - 1 << 4 | varyings
+        self.words += [w0, prog, size, uniforms, source, target, count]
 
     def clear(self, color=True, depth=True, stencil=True):
         mask = (1 if color else 0) | (2 if depth else 0) | (4 if stencil else 0)

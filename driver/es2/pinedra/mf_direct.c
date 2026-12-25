@@ -15,6 +15,7 @@
 #include "draw/draw_vs.h"
 #include "util/format/u_format.h"
 #include "util/u_draw.h"
+#include "util/os_time.h"
 #include "util/u_memory.h"
 #include "mf_driver.h"
 
@@ -539,8 +540,8 @@ mf_direct_light(struct mf_context *c, const uint16_t *t, unsigned tris)
  * its draws (c->guard), as far as the GPU's guard band takes positions
  * (±8192 pixels, SPEC F3), less the margin set_viewport() keeps; else up to the
  * viewport's edge. The plane is x <= w / g (and y, with the other axis's) */
-static float
-guard(const struct mf_context *c, int axis)
+float
+mf_direct_guard(const struct mf_context *c, int axis)
 {
    const float s = fabsf(c->viewport.scale[axis]),
                t = fabsf(c->viewport.translate[axis]);
@@ -554,7 +555,7 @@ guard(const struct mf_context *c, int axis)
  * has no gl_VertexID), so the draw takes the way of indices that use few of a
  * range (listed): the shader runs once a vertex. The table of a draw is kept
  * while its vertices are the same: the same places, and no change to their
- * bytes since, by the buffer's generation (mf_resource.gen) or, for the
+ * bytes since, by the buffer's generation (mf_store.gen) or, for the
  * program's own arrays and buffers written while mapped (persistent), by a
  * copy of the different ones. Finding the same vertices costs about as much as the shader
  * that it saves (glmark2's horse, 0.5 us a vertex on the A9), so a draw whose
@@ -851,6 +852,14 @@ struct shade {
    bool kept;
    uint8_t any[2], every[2]; /* the planes that a vertex is beyond, and all */
 };
+/* whole numbers to 17 bits, a half away from zero, as mf_f24() */
+static inline int32x4_t
+round17(int32x4_t x)
+{
+   const uint32x4_t u = vreinterpretq_u32_f32(vcvtq_f32_s32(x));
+   return vcvtq_s32_f32(vreinterpretq_f32_u32(
+      vbicq_u32(vaddq_u32(u, vdupq_n_u32(0x40)), vdupq_n_u32(0x7F))));
+}
 static void
 shade_part(void *data, unsigned from, unsigned to, unsigned who)
 {
@@ -860,7 +869,7 @@ shade_part(void *data, unsigned from, unsigned to, unsigned who)
    const struct pipe_rasterizer_state *const r = &c->rast->draw;
    const float *const sc = c->viewport.scale, *const tr = c->viewport.translate;
    const unsigned n = b->n, pos = b->pos;
-   const bool late = b->late, kept = j->kept;
+   const bool late = b->late, kept = j->kept, coarse = b->coarse;
    const float32x4_t zero = vdupq_n_f32(0), sx = vdupq_n_f32(sc[0]),
                      sy = vdupq_n_f32(sc[1]), sz = vdupq_n_f32(sc[2]),
                      tx = vdupq_n_f32(tr[0]), ty = vdupq_n_f32(tr[1]),
@@ -868,7 +877,7 @@ shade_part(void *data, unsigned from, unsigned to, unsigned who)
                      magic = vdupq_n_f32(12582912);
    const int32x4_t mbits = vdupq_n_s32(0x4B400000);
    const bool half = r->clip_halfz;
-   const float32x4_t gx = vdupq_n_f32(guard(c, 0)), gy = vdupq_n_f32(guard(c, 1));
+   const float32x4_t gx = vdupq_n_f32(mf_direct_guard(c, 0)), gy = vdupq_n_f32(mf_direct_guard(c, 1));
    const unsigned ucp = r->clip_plane_enable;
    float32x4_t up[2][4];
    for (unsigned k = 0; k < 2; k++)
@@ -939,11 +948,15 @@ shade_part(void *data, unsigned from, unsigned to, unsigned who)
                         wz = vaddq_f32(vmulq_f32(vmulq_f32(z, i), sz), tz);
       /* 24.8, to the nearest, halves to even: the last bits of a number
        * around 1.5 * 2^23. Right up to 16384, so for all that is not clipped */
-      const int32x4x2_t xy = {
+      int32x4x2_t xy = {
          {vsubq_s32(vreinterpretq_s32_f32(vaddq_f32(vmulq_f32(wx, by), magic)),
                     mbits),
           vsubq_s32(vreinterpretq_s32_f32(vaddq_f32(vmulq_f32(wy, by), magic)),
                     mbits)}};
+      if (coarse) {
+         xy.val[0] = round17(xy.val[0]);
+         xy.val[1] = round17(xy.val[1]);
+      }
       vst1q_s32((int32_t *)o, xy.val[0]);
       vst1q_s32((int32_t *)o + 4, xy.val[1]);
 #ifdef __arm__
@@ -971,7 +984,8 @@ shade_part(void *data, unsigned from, unsigned to, unsigned who)
          vreinterpretq_s32_u32(vcvtq_u32_f32(
             vaddq_f32(vmulq_f32(wz, vdupq_n_f32(16777215)), vdupq_n_f32(.5f)))),
          vdupq_n_s32(0xFFFFFF));
-      vst1q_s32(oz, vandq_s32(q, vreinterpretq_s32_u32(vcgtq_f32(wz, zero))));
+      int32x4_t zi = vandq_s32(q, vreinterpretq_s32_u32(vcgtq_f32(wz, zero)));
+      vst1q_s32(oz, zi);
 #else
       float t[4];
       vst1q_f32(t, wz);
@@ -984,18 +998,70 @@ shade_part(void *data, unsigned from, unsigned to, unsigned who)
 }
 
 /* Fills c->batch. False: the draw module's turn, nothing has been done */
+const char *
+mf_direct_plain(const struct mf_context *c, const struct pipe_draw_info *info)
+{
+   const struct pipe_rasterizer_state *r = &c->rast->draw;
+   const struct tgsi_shader_info *s = &c->vs->draw->info;
+   const unsigned size = info->index_size;
+   if (!mf_triangles(info->mode, 12))
+      return "points and lines";
+   if (info->instance_count != 1 || info->view_mask ||
+       (size && info->primitive_restart))
+      return "instances and restarted strips";
+   if (r->fill_front != PIPE_POLYGON_MODE_FILL ||
+       r->fill_back != PIPE_POLYGON_MODE_FILL || r->flatshade ||
+       r->flatshade_first || r->poly_stipple_enable || r->clamp_vertex_color)
+      return "unfilled or flat polygons";
+   /* GL's user clip planes on the position (glClipPlane: Neverball's
+    * reflections), the first two: bits 6 and 7 of a vertex's mask, as the draw
+    * module's */
+   if (r->clip_plane_enable & ~3u)
+      return "more than two clip planes";
+   if (!r->depth_clip_near || !r->depth_clip_far ||
+       s->num_written_clipdistance || s->num_written_culldistance ||
+       s->writes_clipvertex || s->writes_edgeflag || s->writes_viewport_index)
+      return "special clipping";
+   if (c->draw->identity_viewport ||
+       s->properties[TGSI_PROPERTY_VS_WINDOW_SPACE_POSITION])
+      return "window coordinates";
+   const float *sc = c->viewport.scale, *tr = c->viewport.translate;
+   if (!(fabsf(sc[0]) + fabsf(tr[0]) < 16000 &&
+         fabsf(sc[1]) + fabsf(tr[1]) < 16000))
+      return "a huge viewport";
+   return NULL;
+}
+/* The vertices of an earlier pass into the batch, for what the ARM has to do with
+ * them. The GPU takes a pass without */
+void
+mf_direct_taken(struct mf_batch *b)
+{
+   const struct mf_kept *const k = &b->kept;
+   const unsigned n = b->n;
+   memset(b->need, 0, DIV_ROUND_UP(n, 4));
+   for (unsigned v = 0; v < n; v += 4)
+      memcpy(b->soa + v / 4 * b->step, k->win + 4 * v, 64);
+   memcpy(b->xy, k->xy, n * sizeof *b->xy);
+   memcpy(b->mask, k->mask, n);
+}
+#define STAGE(K)                                                               \
+   do {                                                                        \
+      if (c->screen->direct == 3)                                              \
+         mf_stage[K] = os_time_get_nano();                                     \
+   } while (0)
 bool
 mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
                 const struct pipe_draw_start_count_bias *d)
 {
    struct mf_batch *b = &c->batch;
-   const struct pipe_rasterizer_state *r = &c->rast->draw;
-   const struct draw_context *draw = c->draw;
    const struct tgsi_shader_info *s = &c->vs->draw->info;
    struct mf_attr *const at = b->at;
    const unsigned size = info->index_size;
    unsigned count = d->count;
    const void *elts = NULL;
+   b->ranged = false;
+   b->again = NULL;
+   b->kept.ready = NULL;
    if (!c->screen->direct)
       return false;
    c->why = NULL;
@@ -1005,33 +1071,14 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
       b->tris = 0;
       return true;
    }
-   if (info->instance_count != 1 || info->view_mask ||
-       (size && info->primitive_restart))
-      return no(c, "instances and restarted strips");
-   if (r->fill_front != PIPE_POLYGON_MODE_FILL ||
-       r->fill_back != PIPE_POLYGON_MODE_FILL || r->flatshade ||
-       r->flatshade_first || r->poly_stipple_enable || r->clamp_vertex_color)
-      return no(c, "unfilled or flat polygons");
-   /* GL's user clip planes on the position (glClipPlane: Neverball's
-    * reflections), the first two: bits 6 and 7 of a vertex's mask, as the draw
-    * module's */
-   if (r->clip_plane_enable & ~3u)
-      return no(c, "more than two clip planes");
-   if (!r->depth_clip_near || !r->depth_clip_far ||
-       s->num_written_clipdistance || s->num_written_culldistance ||
-       s->writes_clipvertex || s->writes_edgeflag || s->writes_viewport_index)
-      return no(c, "special clipping");
-   if (draw->identity_viewport ||
-       s->properties[TGSI_PROPERTY_VS_WINDOW_SPACE_POSITION])
-      return no(c, "window coordinates");
+   const char *const why = mf_direct_plain(c, info);
+   if (why)
+      return no(c, why);
    const float *sc = c->viewport.scale, *tr = c->viewport.translate;
-   if (!(fabsf(sc[0]) + fabsf(tr[0]) < 16000 &&
-         fabsf(sc[1]) + fabsf(tr[1]) < 16000))
-      return no(c, "a huge viewport");
    if (!mf_vs_ready(c->vs, c->cb[0].size))
       return no(c, "an interpreted shader");
    const unsigned nin = s->num_inputs, nout = s->num_outputs;
-   const int pos = draw_find_shader_output(draw, TGSI_SEMANTIC_POSITION, 0);
+   const int pos = c->vs->pos;
    if (nin > MAX_ATTR || nin > c->velems->count || pos < 0 || pos >= (int)nout)
       return no(c, "missing attributes");
 
@@ -1051,9 +1098,9 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
          if (from > have || bytes > have - from)
             return no(c, "buffers too small");
          p = mf_resource(v->buffer.resource)->data;
-         if (i < nin && !mf_resource(v->buffer.resource)->persistent)
-            gen[i] = __atomic_load_n(&mf_resource(v->buffer.resource)->gen,
-                                     __ATOMIC_RELAXED);
+         const struct mf_store *const m = mf_resource(v->buffer.resource)->store;
+         if (i < nin && m && !m->persistent)
+            gen[i] = __atomic_load_n(&m->gen, __ATOMIC_RELAXED);
          if (v->stride)
             limit = MIN2(limit, (have - from - bytes) / v->stride + 1);
       }
@@ -1066,6 +1113,43 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
          return no(c, "a format");
    }
 
+   STAGE(0);
+   struct mf_kept *const kept = &b->kept;
+   if (mf_again_find(c, info, d, kept) && kept->highest < limit) {
+      /* an earlier pass's: only the program is left, for mf_direct_light() */
+      const unsigned n = kept->n;
+      b->lowest = kept->lowest;
+      b->highest = kept->highest;
+      b->ranged = true;
+      b->tris = kept->tris;
+      if (!b->tris)
+         return true;
+      b->flat = NULL;
+      b->mode = PIPE_PRIM_TRIANGLES;
+      b->from = b->again = kept->t;
+      b->from_size = 2;
+      b->base = b->first = 0;
+      b->use = kept->use;
+      b->listed = b->late = true;
+      b->n = n;
+      b->nout = nout;
+      b->nin = nin;
+      b->pos = pos;
+      for (unsigned k = 0; k < nout && k < PIPE_MAX_SHADER_OUTPUTS; k++)
+         b->written[k] = mf_vs_written(c->vs, k);
+      b->step = 16 * (nout + 1);
+      room(b, DIV_ROUND_UP(n, 4) * b->step, n, 0);
+      if (!b->soa || !b->mask || !b->xy || !b->renamed || !b->need || !b->used)
+         return no(c, "memory");
+      b->clipped = kept->clipped; /* the vertices: mf_direct_taken() */
+      b->edge[0] = c->guard ? tr[0] - fabsf(sc[0]) : 0;
+      b->edge[1] = c->guard ? tr[1] - fabsf(sc[1]) : 0;
+      b->edge[2] = c->guard ? tr[0] + fabsf(sc[0]) : 1 << 15;
+      b->edge[3] = c->guard ? tr[1] + fabsf(sc[1]) : 1 << 15;
+      return true;
+   }
+
+   STAGE(1);
    /* the vertices: a range of them, or a list if few of a range are used */
    unsigned first = d->start, n = count;
    bool listed = false;
@@ -1107,6 +1191,9 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
          return no(c, "indices out of range");
       n = hi - lo + 1;
       first = lo + d->index_bias;
+      b->lowest = first;
+      b->highest = top;
+      b->ranged = true;
       /* more vertices between the least and the greatest index than indices:
        * only those used (a range of twice as many shaded 3.4 vertices a
        * triangle in Celeste's merged mountain, against 0.95) */
@@ -1147,8 +1234,12 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
    } else {
       if ((uint64_t)first + n > limit)
          return no(c, "vertices beyond the buffer");
+      b->lowest = first;
+      b->highest = first + n - 1;
+      b->ranged = true;
       b->nin = nin;
-      const unsigned u = c->screen->dedup && info->mode == PIPE_PRIM_TRIANGLES &&
+      const unsigned u = c->screen->dedup && !c->split &&
+                               info->mode == PIPE_PRIM_TRIANGLES &&
                                count >= DEDUP_MIN
                             ? dedup(c, gen, first, count)
                             : 0;
@@ -1165,6 +1256,7 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
          b->base = 0;
       }
    }
+   STAGE(2);
    b->mode = info->mode;
    b->tris = mf_triangles(info->mode, count);
    b->n = n;
@@ -1191,7 +1283,9 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
       varying(b, reads, &j.g, j.in[w]);
       j.kept = flat(b, reads, j.in[w], &j.f[w]);
    }
+   STAGE(3);
    mf_share(c, n, VERTS, shade_part, &j);
+   STAGE(4);
    const uint8_t any = j.any[0] | j.any[1], every = j.every[0] & j.every[1];
    b->clipped = any != 0;
    b->edge[0] = c->guard ? tr[0] - fabsf(sc[0]) : 0;
@@ -1711,7 +1805,7 @@ mf_direct_clip(struct mf_context *c, const uint16_t *tri, unsigned n)
    struct draw_context *draw = c->draw;
    const bool half = c->rast->draw.clip_halfz;
    const float *sc = c->viewport.scale, *tr = c->viewport.translate;
-   const float gx = guard(c, 0), gy = guard(c, 1); /* as mf_direct_shade() */
+   const float gx = mf_direct_guard(c, 0), gy = mf_direct_guard(c, 1); /* as mf_direct_shade() */
    const float plane[6][4] = {{-gx, 0, 0, 1}, {gx, 0, 0, 1},
                               {0, -gy, 0, 1}, {0, gy, 0, 1},
                               {0, 0, 1, 1},   {0, 0, -1, 1}};
@@ -1777,6 +1871,16 @@ mf_direct_clip(struct mf_context *c, const uint16_t *tri, unsigned n)
    memcpy(draw->plane, kept, sizeof kept);
 }
 #else
+const char *
+mf_direct_plain(const struct mf_context *c, const struct pipe_draw_info *info)
+{
+   return "no NEON";
+}
+float
+mf_direct_guard(const struct mf_context *c, int axis)
+{
+   return 1;
+}
 bool
 mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
                 const struct pipe_draw_start_count_bias *d)
@@ -1808,6 +1912,10 @@ mf_direct_used_some(struct mf_batch *b, const uint16_t *t, const uint8_t *cross,
    return b->n;
 }
 void
+mf_direct_taken(struct mf_batch *b)
+{
+}
+void
 mf_direct_renamed(const struct mf_batch *b, const uint16_t *t, uint16_t *o,
                   unsigned n)
 {
@@ -1834,6 +1942,7 @@ mf_direct_clip(struct mf_context *c, const uint16_t *tri, unsigned n)
 {
 }
 #endif
+uint64_t mf_stage[MF_STAGES];
 void
 mf_direct_free(struct mf_batch *b)
 {

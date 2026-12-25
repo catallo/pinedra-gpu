@@ -173,22 +173,47 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
   asks for them. gl_FragCoord: the pixel's centre with y down, depth as z / 2^24 rounded as above, and 1/w.
   gl_FrontFacing: 1.0 or -1.0 in x. The driver sends gl_PointCoord as a varying.
 
-**The record** of a triangle in the bin heap (`CORE.md` §3.2) has 15 + 3n words for n components of varyings in all,
-0 to 32, filled up with zeros to lines of eight words. That is 2 to 14 lines. Its entry in a tile's list has the lines in
+### 4.1 Vertex programs (level 11)
+
+`VERTS` computes vertices of the layout above with a program, for the `DRAW`s behind it. Opcode 0x0A, 7 words:
+
+| Word | Content |
+|---|---|
+| 0 | `[31:24]` 0x0A; `[23:8]` the components of input registers 0 to 7, minus 1, two bits each, register 0 lowest; `[6:4]` the number of input registers, minus 1; `[3:0]` the number of varyings, 0 to 8; bit 7 is 0 |
+| 1 | the program's address |
+| 2 | `[9:0]` its instructions, minus 1; `[16:10]` its uniform slots; both as in `SHADER_SIZE` |
+| 3 | the uniforms' address |
+| 4 | the input's address |
+| 5 | the output's address |
+| 6 | the number of vertices, up to 65,536; 0: nothing happens |
+
+- **Input.** A vertex has its input registers one after another, each with its components as f24 in the low bits of 32-bit
+  words, filled up to 8 or 16 bytes. Input n is in register n when the program starts; a missing y or z is 0, a missing
+  w 1. What the other registers hold then is not defined.
+- **Program.** §3.2's, for four vertices in a quad's place, without `TEX`, `KILL`, `DDX` and `DDY`: the first two are
+  BAD_PROGRAM. An `ALU` instruction with wmask 0 writes all four components of its result to output `dst`, not to a
+  register, and is none of one clock. `END` writes its result to output `dst` too, and its wmask is 15.
+- **Output 0** is x, y, z and 1/w in the window: the program divides by w and applies the viewport, z times 0xFFFFFF. x and y
+  become S14.8, a half away from zero, at most 0x1FFFFF in size; z a whole number from 0 to 0xFFFFFF; 1/w a binary32.
+- **Output 1 + n** is varying n, as binary32. How many components it has says `VARYING_SIZE`, which has to be set before.
+- The packet is done when the last vertex is in memory.
+
+**The record** of a triangle in the bin heap (`CORE.md` §3.2) has 12 + 2n words for n components of varyings in all,
+0 to 32, filled up with zeros to lines of eight words. That is 2 to 10 lines. Its entry in a tile's list has the lines in
 `[3:0]` and in `[5:4]` the padding at the end, in pairs of words, which the renderer does not read.
 
 | Word | Content |
 |---|---|
 | 0 | as `CORE.md` §3.1, but bits 8 and 9 are 0, `[56]` is 1 for a front face, and `[62:57]` is n |
 | 1 | `[11:0]` and `[23:12]` as in the GL core, the rest 0 |
-| 2 | 0 |
-| 3 to 8 | the edges, as in the GL core |
-| 9 to 11 | Z: C0, C1, C2 |
-| 12 to 14 | 1/w |
-| 15 + 3c to 17 + 3c | component c, the varyings' components counted through |
+| 2 to 7 | the edges, as in words 3 to 8 of the GL core |
+| 8, 9 | Z |
+| 10, 11 | 1/w |
+| 12 + 2c, 13 + 2c | component c, the varyings' components counted through |
 
-A coefficient has its 48 bits in `[47:0]`. C0 of 1/w and of a component has the exponent in `[55:48]`. The other bits
-are 0, without the sign extension of the GL core. Where a varying begins says `VARYING_SIZE` in the state.
+A plane's first word is C1 in `[31:0]` and C2 in `[63:32]`, the second C0 in `[31:0]` and, for 1/w and a component, the
+exponent in `[39:32]`; the other bits are 0. A coefficient is the binary32 that setup computed. The renderer makes its 48
+bits of fixed point (SPEC §9.3.7) when it takes the record, so no bit of a picture depends on the format. Where a varying begins says `VARYING_SIZE` in the state.
 
 ## 5. Textures (built)
 
@@ -237,7 +262,8 @@ are 0, without the sign extension of the GL core. Where a varying begins says `V
 
 - `STENCIL_FUNC` and `STENCIL_OP` are for front faces only. The stored value is the first operand, as in SPEC
   §9.10.3. A clear uses the front faces' write mask.
-- Early depth rejection follows SPEC §9.10.8, with the stencil state of the triangle's own side. `KILL` takes the part of the alpha test there: with it, depth and
+- Early depth rejection follows SPEC §9.10.8, with the stencil state of the triangle's own side. It also covers EQUAL,
+  by LEQUAL's test: while no draw of the tile can raise the depth, a pixel behind the stored depth cannot become equal to it. `KILL` takes the part of the alpha test there: with it, depth and
   stencil are written after the program.
 
 ## 7. Render targets (built)
@@ -290,11 +316,11 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 
 - **Identity:** control word 0x10 `[31:0]` is **"PES2"** in place of "PNDR". Each driver so refuses the other
   core. `[63:32]`, the level, starts at 1 for the profile. Level 2 added the derivatives of §3.2; on level 1 they give
-  1 / x and 1 / sqrt(abs(x)). Level 3 added the dot product of §3.2; on level 2 it gives a derivative. Level 4 added MIN and MAX blending (§6); before it, equation 3 gives `D·fd − S·fs`. Level 5 added the clear map of §7; before it, `SET_CLEAR_MAP` is a bad packet. Level 6 added its signatures; before it, `SIGS` is not looked at. Level 7 added the texels of §3.4. Level 8 added the fraction of §3.2 and the narrow instructions of §3.3; before it, `SCL` 7 gives a dot product, and `nn` and `SHADER_SIZE` `[25]` are not looked at. Level 9 let the varying of such a texel stay (§3.4). Level 10 added the narrow `END` of §3.3; before it, an `END` that is marked as narrow gives wrong colours. The version at 0x58 is written as in the GL core, but the number is the profile's own, from 1.0.0 (level 10): `ES2_VER_*` in `fpga/own/pinedra_top.sv`, the same as its OSD's V line. A core of the profile built before says the GL core's, 1.6.3.
+  1 / x and 1 / sqrt(abs(x)). Level 3 added the dot product of §3.2; on level 2 it gives a derivative. Level 4 added MIN and MAX blending (§6); before it, equation 3 gives `D·fd − S·fs`. Level 5 added the clear map of §7; before it, `SET_CLEAR_MAP` is a bad packet. Level 6 added its signatures; before it, `SIGS` is not looked at. Level 7 added the texels of §3.4. Level 8 added the fraction of §3.2 and the narrow instructions of §3.3; before it, `SCL` 7 gives a dot product, and `nn` and `SHADER_SIZE` `[25]` are not looked at. Level 9 let the varying of such a texel stay (§3.4). Level 10 added the narrow `END` of §3.3; before it, an `END` that is marked as narrow gives wrong colours. Level 11 added the vertex programs of §4.1; before it, `VERTS` is a bad packet. The version at 0x58 is written as in the GL core, but the number is the profile's own, from 1.0.0 (level 10; 1.1.0 is level 11): `ES2_VER_*` in `fpga/own/pinedra_top.sv`, the same as its OSD's V line. A core of the profile built before says the GL core's, 1.6.3.
   The level is the profile's driver's alone. What the core shares with the GL core has the GL core's level of the
   shared files it was built with, its interface level, and that is what every other program asks for (`CORE.md` §6,
-  "Levels"): 21 at levels 1 to 10. A build with newer shared files raises the profile's level too, and writes the
-  interface level at 0xC0.
+  "Levels"): 21 at levels 1 to 10, which do not write it, and 22 at level 11, the first with the word at 0xC0. A build
+  with newer shared files raises the profile's level too.
 - **Macro:** **`PND_ES2`**, in the way of `PND_CLK125`. The project's file list chooses the modules, and the
   macro only the instances that differ in name or ports. That is one: `core_top` in `fpga/own/pinedra_top.sv`, with
   `ES2` = 1, `VERSION` = the profile's level, the profile's version (`ES2_VER_*`) and the name of the setup program. With the macro in `Pinedra.qsf`, as
@@ -362,6 +388,15 @@ warning. The model used there is the C version in `model/es2_c/`.
 - Level 10 (2026-12-22), at 125 MHz (`PND_CLK125`): 41,119 ALMs (98 %), 100 DSP blocks, 536 memory blocks (97 %). Of five
   seeds two meet 125 MHz in all corners: 9 (setup 0.223 ns, hold 0.046 ns) and 6 (0.097 and 0.018 ns). Seeds 4, 3 and 11
   miss setup by 0.037, 0.123 and 0.587 ns.
+- Level 11 (2026-12-24), at 125 MHz: 38,830 to 38,939 ALMs (93 %), 100 DSP blocks, about 547 memory blocks (99 %), for the three of six
+  seeds that meet all corners: 6 (0.080 ns), 4 (0.079 ns) and 11 (0.038 ns). Seeds 3 and 2 miss a hold by 0.064 and 0.095 ns, 1 misses
+  setup by 1.015 ns. `ES2_VERTEX.md` has what was made smaller for it, and the times.
+  With the interface level at 0xC0 (core 1.1.0): two of five seeds meet every corner, 6 by 0.030 ns at 39,029 ALMs and 4 by
+  0.013 ns at 38,984; 9, 11 and 2 miss by 0.001, 0.075 and 0.126 ns.
+  With early rejection for EQUAL three of the five meet every corner: 2 by 0.047 ns at 39,002 ALMs, 11 by 0.025 ns at 38,962 and
+  6, the project's, by 0.015 ns at 40,792; 9 and 4 miss by 0.016 and 0.114 ns.
+  Slack at "125 MHz", here and above, is against a core clock analysed as 100 MHz (`Pinedra.sdc`): no analysis covers the 25 % above it,
+  only what the core drew on devices.
 - The core starts one instruction for a quad every two clocks, or a narrow one (§3.3) every clock. A program of one texture read and one
   multiplication takes 8 clocks a quad in simulation, with texels 60 clocks after their request.
 - Setup is a pipeline over the triangles' components: a triangle takes 11 clocks for each component of its varyings and 22
@@ -404,3 +439,5 @@ results equal to the model's in every byte of its 62 test scenes.
 | E20 | Texels at a varying's own coordinates come before the program (level 7) | Most programs read so. The latency falls into the time in which a quad waits for its context |
 | E21 | The program marks its narrow instructions in advance (levels 8 and 10) | The core picks an instruction before it has read it |
 | E22 | The varying of such a texel may stay, and the texel goes behind the inputs (level 9) | z and w then carry a second varying, and a register less from the planes is two clocks a quad |
+| E23 | Vertex programs run on the shader core between two records, and write whole vertices to memory (level 11) | There is no room for a unit of their own. The front end reads them as it reads the driver's, and the driver chooses the draws |
+| E24 | A record keeps its planes as binary32, and the renderer makes the fixed point | Two words a plane instead of three, and the same bits in every picture. Records are the core's own: no packet and no level changes |

@@ -278,7 +278,7 @@ module setup_int #(
     // the next word of the header; with COMPS the slopes before the edges' values
     task automatic header();
         logic [3:0] lines, n;
-        lines = VC ? 4'((7'd22 + 7'(fmt) + {6'(fmt), 1'b0}) >> 3) : (flags[0] && flags[1]) ? 4'd6 : (flags[0] || flags[1]) ? 4'd5 : 4'd4;
+        lines = VC ? 4'((7'd19 + {6'(fmt), 1'b0}) >> 3) : (flags[0] && flags[1]) ? 4'd6 : (flags[0] || flags[1]) ? 4'd5 : 4'd4;
         n = !VC || hcnt < 4'd2 ? hcnt : hcnt < 4'd5 ? hcnt + 4'd3 : hcnt - 4'd3;
         hdr_we <= 1'b1;
         case (n)
@@ -287,12 +287,12 @@ module setup_int #(
                 hdr_wdata <= {VC ? {1'b0, 6'(fmt), side} : 8'd0, by0, bx0, stidx, 3'd0, tl, !VC && flags[1], !VC && flags[0],
                               lines, 4'd0}; end
             4'd1: begin hdr_waddr <= {slot, 4'd1}; hdr_wdata <= {40'd0, by1, bx1}; end
-            4'd2: begin hdr_waddr <= {slot, 4'd3}; hdr_wdata <= 64'(ee[0]); end
-            4'd3: begin hdr_waddr <= {slot, 4'd4}; hdr_wdata <= 64'(ee[1]); end
-            4'd4: begin hdr_waddr <= {slot, 4'd5}; hdr_wdata <= 64'(ee[2]); end
-            4'd5: begin hdr_waddr <= {slot, 4'd6}; hdr_wdata <= {32'(dxe[0]), 32'(-dye[0])}; end
-            4'd6: begin hdr_waddr <= {slot, 4'd7}; hdr_wdata <= {32'(dxe[1]), 32'(-dye[1])}; end
-            default: begin hdr_waddr <= {slot, 4'd8}; hdr_wdata <= {32'(dxe[2]), 32'(-dye[2])}; end
+            4'd2: begin hdr_waddr <= {slot, VC ? 4'd2 : 4'd3}; hdr_wdata <= 64'(ee[0]); end
+            4'd3: begin hdr_waddr <= {slot, VC ? 4'd3 : 4'd4}; hdr_wdata <= 64'(ee[1]); end
+            4'd4: begin hdr_waddr <= {slot, VC ? 4'd4 : 4'd5}; hdr_wdata <= 64'(ee[2]); end
+            4'd5: begin hdr_waddr <= {slot, VC ? 4'd5 : 4'd6}; hdr_wdata <= {32'(dxe[0]), 32'(-dye[0])}; end
+            4'd6: begin hdr_waddr <= {slot, VC ? 4'd6 : 4'd7}; hdr_wdata <= {32'(dxe[1]), 32'(-dye[1])}; end
+            default: begin hdr_waddr <= {slot, VC ? 4'd7 : 4'd8}; hdr_wdata <= {32'(dxe[2]), 32'(-dye[2])}; end
         endcase
         hcnt <= hcnt + 4'd1;
     endtask

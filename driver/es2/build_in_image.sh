@@ -98,6 +98,22 @@ if [ $WHAT != arm ]; then
         -L$O/lib -lEGL -lGLESv2 -lm
     gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/cmap.c -o $O/cmap \
         -L$O/lib -lEGL -lGLESv2 -lm
+    gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/verts.c -o $O/verts \
+        -L$O/lib -lEGL -lGLESv2 -lm
+    gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/equal.c -o $O/equal \
+        -L$O/lib -lEGL -lGLESv2 -lm
+    gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/again.c -o $O/again \
+        -L$O/lib -lEGL -lGLESv2 -lm
+    gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/stream.c -o $O/stream \
+        -L$O/lib -lEGL -lGLESv2 -lm
+    gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/states.c -o $O/states \
+        -L$O/lib -lEGL -lGLESv2
+    gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/calls.c -o $O/calls \
+        -L$O/lib -lEGL -lGLESv2 -lm
+    gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/pages.c -o $O/pages \
+        -L$O/lib -lEGL -lGLESv2 -lm
+    gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/skin.c -o $O/skin \
+        -L$O/lib -lEGL -lGLESv2 -lm
     gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/extensions.c -o $O/extensions \
         -L$O/lib -lEGL -lGLESv2 -lm
     gcc -O2 -std=gnu11 -Wall -Wextra -Werror -DDRIVER_VERSION="\"$(cat /repo/driver/VERSION)\"" \

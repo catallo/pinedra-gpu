@@ -14,6 +14,7 @@ struct pnd_es2_stats {
     uint64_t triangles, culled, quads, pixels, killed, instructions, frames;
     uint64_t kept; /* tiles the clear map left in memory (SPEC_ES2 §7) */
     uint64_t same; /* tiles whose signature was the map's: not written (level 6) */
+    uint64_t vertices; /* computed by VERTS (level 11) */
 };
 enum { PND_ES2_OK, PND_ES2_BAD_PACKET, PND_ES2_BAD_ADDRESS, PND_ES2_BAD_PROGRAM, PND_ES2_NO_MEMORY };
 

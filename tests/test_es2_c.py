@@ -35,6 +35,8 @@ def units():
         ("u8", ct.c_uint32, [ct.c_uint32]),
         ("s16", ct.c_int32, [ct.c_uint32]),
         ("from8", ct.c_uint32, [ct.c_uint32]),
+        ("fixed", ct.c_int32, [ct.c_uint32, ct.c_int, ct.c_uint32]),
+        ("tof32", ct.c_uint32, [ct.c_uint32]),
         ("tof", ct.c_uint32, [ct.c_uint64, ct.c_int, ct.c_int]),
         ("recip", ct.c_uint32, [ct.c_uint32]),
         ("f32", ct.c_double, [ct.c_double]),
@@ -95,6 +97,9 @@ def test_units():
         eq("scalar", L.t_scalar(op, x), scalar.scalar(op, x), op, x)
         eq("u8", L.t_u8(a), conv.f24_to_u8(a), a)
         eq("s16", L.t_s16(a), conv.f24_to_s18(a), a)
+        k = R.choice([(8, 0x1FFFFF), (0, 0xFFFFFF)])
+        eq("fixed", L.t_fixed(a, *k), conv.f24_to_fixed(a, *k), a, *k)
+        eq("tof32", L.t_tof32(a), conv.f24_to_f32(a), a)
         m, e = R.getrandbits(R.randrange(1, 54)), R.randrange(-130, 60)
         eq("tof", L.t_tof(m, e, s), interp.to_f24(m, e, s), m, e)
         m = 1 << 26 | R.getrandbits(26)
@@ -438,14 +443,7 @@ def rand_scene(R):
 
 def run(k):
     """scene k on both models: the C model's error, the words that differ, the counters that differ"""
-    s = rand_scene(random.Random(k))
-    m = Memory(s.mem.size)
-    m.data[:] = s.mem.data
-    c, py = cmodel.Gpu(m), Gpu(s.mem)
-    py.execute(s.cw.words)
-    e, st = c.run(s.cw.words), c.stats
-    words = [i for i in range(0, len(m.data), 4) if m.data[i : i + 4] != s.mem.data[i : i + 4]]
-    return e, words, {q: (py.stats[q], st[q]) for q in st if py.stats[q] != st[q]}
+    return compare(rand_scene(random.Random(k)))
 
 
 def test_scenes():
@@ -454,6 +452,58 @@ def test_scenes():
         e, words, counters = run(k)
         assert not e and not words and not counters, (
             f"scene {k}: error {e}, {len(words)} words differ, counters {counters}"
+        )
+
+
+def rand_vertices(R):
+    """Vertices through random programs (ES2 §4.1): any instructions but TEX, KILL and derivatives, every output"""
+    s = Scene(8, 8, 4 << 20)
+    for _ in range(R.randrange(1, 4)):
+        inputs = [R.randrange(1, 5) for _ in range(R.randrange(1, 9))]
+        sizes = [R.randrange(1, 5) for _ in range(R.randrange(0, 9))]
+        prog = [i for i in rand_program(R, len(inputs)) if i["kind"] not in (core.TEX, core.KILL)]
+        for i in prog:
+            if i["kind"] == core.SCL and i["op"] in (core.DDX, core.DDY):
+                i["op"] = core.DP3
+            if i["kind"] == core.END:
+                i["dst"] = R.randrange(9)
+        for o in range(9):
+            if R.random() < 0.9:
+                a = [core.src(R.randrange(16), [R.randrange(4) for _ in range(4)]) for _ in range(3)]
+                prog.insert(R.randrange(len(prog)), core.ins(core.ALU, R.randrange(8), o, *a, wmask=0))
+        value = lambda: R.choice([R.uniform(-2, 2), R.uniform(-2000, 2000), 10 ** R.uniform(-12, 12), 0.0, 1.0])
+        uni = s.put("programs", pack_uniforms([[value() for _ in range(4)] for _ in range(20)]), 16)
+        at = s.put("programs", core_bytes(prog), 16)
+        n = R.randrange(1, 23)
+        words = [R.getrandbits(8) << 24 | f24.enc(value()) for _ in range(n * sum(k + 1 & ~1 for k in inputs))]
+        source = s.put("vertices", struct.pack("<%dI" % len(words), *words), 8)
+        target = s.put("vertices", bytes(n * (16 + (4 * sum(sizes) + 7 & ~7))), 8)
+        s.cw.set_reg(S.VARYING_SIZE, sum(k - 1 << 2 * j for j, k in enumerate(sizes)))
+        s.cw.verts(at, len(prog) - 1 | 20 << 10, uni, source, target, n, inputs, len(sizes))
+    return s
+
+
+def core_bytes(prog):
+    return b"".join(core.encode(i).to_bytes(16, "little") for i in prog)
+
+
+def compare(s):
+    m = Memory(s.mem.size)
+    m.data[:] = s.mem.data
+    c, py = cmodel.Gpu(m), Gpu(s.mem)
+    py.execute(s.cw.words)
+    e, st = c.run(s.cw.words), c.stats
+    same = m.data == s.mem.data  # word by word only to name those that differ
+    words = [] if same else [i for i in range(0, len(m.data), 4) if m.data[i : i + 4] != s.mem.data[i : i + 4]]
+    return e, words, {q: (py.stats[q], st[q]) for q in st if py.stats[q] != st[q]}
+
+
+def test_vertices():
+    """vertices through random programs: the same memory and counters"""
+    for k in range(SCENES * 5):
+        e, words, counters = compare(rand_vertices(random.Random(k)))
+        assert not e and not words and not counters, (
+            f"vertices {k}: error {e}, {len(words)} words differ, counters {counters}"
         )
 
 

@@ -33,7 +33,7 @@ enum {
     STENCIL_OP_BACK,
     BLEND_ALPHA
 };
-enum { OP_NOP, OP_SET_REG, OP_DRAW, OP_CLEAR, OP_FRAME_END, OP_FENCE, OP_BIND_TEXTURE, OP_SET_FB, OP_SET_DEPTH, OP_SET_CLEAR_MAP };
+enum { OP_NOP, OP_SET_REG, OP_DRAW, OP_CLEAR, OP_FRAME_END, OP_FENCE, OP_BIND_TEXTURE, OP_SET_FB, OP_SET_DEPTH, OP_SET_CLEAR_MAP, OP_VERTS };
 enum { DISCARD = 1, OFFSCREEN = 2, KEEP_DEPTH = 4, LOAD_DEPTH = 8 };
 enum { K_ALU, K_SCL, K_TEX, K_KILL, K_LOOP, K_BRK, K_ENDLOOP, K_END };
 enum { RGBA8888, RGB565, RGBA5551, RGBA4444, L8, A8, LA88, ROWS = 8 };
@@ -406,6 +406,21 @@ static int32_t f24_to_s18(f24 f)
     int e = ex(f);
     int32_t m = e >= 76 ? 0x7FFFFFFF : e < 45 ? 0 : (int32_t)((uint32_t)(0x10000 | (f & 0xFFFF)) << 14 >> (75 - e));
     return f >> 23 ? -m : m;
+}
+
+/* a whole number of 2^-frac, a half away from zero, its size at most top */
+static int32_t f24_to_fixed(f24 f, int frac, uint32_t top)
+{
+    int e = ex(f), s = 79 - frac - e;
+    uint32_t m = 0x10000 | (f & 0xFFFF);
+    m = !e || s > 17 ? 0 : s < -14 ? top : s > 0 ? ((m >> (s - 1)) + 1) >> 1 : m << -s;
+    m = m > top ? top : m;
+    return f >> 23 ? -(int32_t)m : (int32_t)m;
+}
+
+static uint32_t f24_to_f32(f24 f)
+{
+    return !ex(f) ? 0 : (f >> 23) << 31 | (uint32_t)(ex(f) + 64) << 23 | (f & 0xFFFF) << 7;
 }
 
 /* m * 2^e with the mantissa rounded to 17 bits */
@@ -850,10 +865,9 @@ static void sample_quad(struct pnd_es2 *g, const struct tex *t, f24 res[4][4], b
 }
 
 /* ---- programs (core.py) ---- */
-static const struct program *program(struct pnd_es2 *g, const struct state *s)
+static const struct program *program(struct pnd_es2 *g, uint32_t a, uint32_t z, uint32_t u)
 {
-    uint32_t a = s->r[SHADER_PROG], z = s->r[SHADER_SIZE], n = (z & 1023) + 1, u = s->r[SHADER_UNI],
-             slots = z >> 10 & 127;
+    uint32_t n = (z & 1023) + 1, slots = z >> 10 & 127;
     struct program *p;
     for (p = g->progs; p; p = p->next)
         if (p->prog == a && p->n == n && p->uni == u && p->slots == slots)
@@ -904,9 +918,10 @@ static const struct program *program(struct pnd_es2 *g, const struct state *s)
     return p;
 }
 
-/* A quad through its program: kept pixels, and their colours */
+/* A quad through its program: kept pixels, and their colours. out: four vertices through theirs instead, what they
+   write (SPEC_ES2 §4.1) */
 static int quad(struct pnd_es2 *g, const struct program *p, const struct state *s, f24 reg[4][16][4], int alive,
-                uint8_t color[4][4])
+                uint8_t color[4][4], f24 (*out)[16][4])
 {
     int run = 15;
     uint32_t pc = 0, loop = 0, steps = 0;
@@ -959,6 +974,14 @@ static int quad(struct pnd_es2 *g, const struct program *p, const struct state *
                 for (int c = 0; c < 4; c++)
                     res[q][c] = lane(deriv ? 0 : i->op, i->sat, o[0][c], o[1][c], o[2][c]);
         }
+        if (out && (i->kind == K_TEX || i->kind == K_KILL)) {
+            fail(g, PND_ES2_BAD_PROGRAM);
+            return 0;
+        }
+        if (out && (i->kind == K_END || (i->kind == K_ALU && !i->mask)))
+            for (int q = 0; q < 4; q++)
+                if (run >> q & 1)
+                    memcpy(out[q][i->dst], res[q], sizeof res[q]);
         switch (i->kind) {
         case K_TEX: sample_quad(g, &s->tex[i->samp], res, i->bias); /* fall through */
         case K_ALU:
@@ -1123,7 +1146,7 @@ static void draw_tile(struct pnd_es2 *g, const struct rec *r, int tx, int ty)
             }
             if (!cov)
                 continue;
-            if (!p && !(p = program(g, s)))
+            if (!p && !(p = program(g, s->r[SHADER_PROG], s->r[SHADER_SIZE], s->r[SHADER_UNI])))
                 return;
             if (flags >> 24 & 1 && (p->high || n > 8)) {
                 fail(g, PND_ES2_BAD_PROGRAM);
@@ -1148,7 +1171,7 @@ static void draw_tile(struct pnd_es2 *g, const struct rec *r, int tx, int ty)
                 for (int i = 0; i < 4; i++)
                     memcpy(reg[i][to], res[i], sizeof res[i]);
             }
-            int alive = quad(g, p, s, reg, cov, color);
+            int alive = quad(g, p, s, reg, cov, color, NULL);
             g->stats.killed += __builtin_popcount(cov & ~alive);
             g->stats.pixels += __builtin_popcount(alive);
             for (int i = 0; i < 4; i++)
@@ -1424,6 +1447,57 @@ static void draw(struct pnd_es2 *g, int nvar, uint32_t vb, uint32_t count, uint3
     }
 }
 
+/* Vertices through a program, written as draw() reads them (SPEC_ES2 §4.1). a: the inputs' components, two bits each,
+   b: how many inputs and varyings */
+static void verts(struct pnd_es2 *g, uint32_t a, uint32_t b, const uint32_t *w)
+{
+    const struct program *p = program(g, w[1], w[2], w[3]);
+    const int nin = (b >> 4 & 7) + 1, nvar = b & 15;
+    uint32_t in = 0, nc = 0;
+    if (!p)
+        return;
+    if (nvar > 8) {
+        fail(g, PND_ES2_BAD_PACKET);
+        return;
+    }
+    for (int k = 0; k < nin; k++)
+        in += (a >> 2 * k & 2) + 2; /* a register begins with 8 bytes */
+    for (int k = 0; k < nvar; k++)
+        nc += (g->now.r[VARYING_SIZE] >> 2 * k & 3) + 1;
+    const uint32_t step = 4 * in, stride = 16 + ((4 * nc + 7) & ~7u);
+    for (uint32_t first = 0; first < w[6] && !g->err; first += 4) {
+        f24 reg[4][16][4] = {0}, out[4][16][4] = {0};
+        uint8_t none[4][4];
+        const int have = w[6] - first < 4 ? (int)(w[6] - first) : 4;
+        for (int q = 0; q < have; q++) {
+            uint64_t at = w[4] + (uint64_t)(first + q) * step;
+            for (int k = 0; k < nin; k++) {
+                reg[q][k][3] = ONE;
+                for (uint32_t c = 0; c <= (a >> 2 * k & 3); c++)
+                    reg[q][k][c] = rd32(g, at + 4 * c) & 0xFFFFFF;
+                at += 4 * ((a >> 2 * k & 2) + 2);
+            }
+        }
+        quad(g, p, NULL, reg, 15, none, out);
+        for (int q = 0; q < have; q++) {
+            uint64_t at = w[5] + (uint64_t)(first + q) * stride;
+            const f24 *o = out[q][0];
+            const int32_t z = f24_to_fixed(o[2], 0, 0xFFFFFF);
+            wr32(g, at, f24_to_fixed(o[0], 8, 0x1FFFFF));
+            wr32(g, at + 4, f24_to_fixed(o[1], 8, 0x1FFFFF));
+            wr32(g, at + 8, z < 0 ? 0 : z);
+            wr32(g, at + 12, f24_to_f32(o[3]));
+            at += 16;
+            for (int k = 0; k < nvar; k++)
+                for (uint32_t c = 0; c <= (g->now.r[VARYING_SIZE] >> 2 * k & 3); c++, at += 4)
+                    wr32(g, at, f24_to_f32(out[q][1 + k][c]));
+            if (nc & 1)
+                wr32(g, at, 0);
+            g->stats.vertices++;
+        }
+    }
+}
+
 struct pnd_es2 *pnd_es2_new(void *mem, size_t size)
 {
     struct pnd_es2 *g = calloc(1, sizeof *g);
@@ -1462,11 +1536,11 @@ const struct pnd_es2_stats *pnd_es2_get_stats(const struct pnd_es2 *g)
 
 int pnd_es2_run(struct pnd_es2 *g, const uint32_t *w, size_t n)
 {
-    static const uint8_t len[10] = {1, 2, 4, 1, 1, 3, 9, 4, 2, 3};
+    static const uint8_t len[11] = {1, 2, 4, 1, 1, 3, 9, 4, 2, 3, 7};
     for (size_t i = 0; i < n;) {
         uint32_t op = w[i] >> 24, a = w[i] >> 16 & 255, b = w[i] & 0xFFFF;
         const uint32_t *p = w + i;
-        if (op > 9 || i + len[op] > n)
+        if (op > 10 || i + len[op] > n)
             return fail(g, PND_ES2_BAD_PACKET);
         switch (op) {
         case OP_SET_REG:
@@ -1504,6 +1578,7 @@ int pnd_es2_run(struct pnd_es2 *g, const uint32_t *w, size_t n)
             g->cmap = p[1];
             g->cmap_color = p[2];
             break;
+        case OP_VERTS: verts(g, w[i] >> 8 & 0xFFFF, b, p); break;
         }
         i += len[op];
     }

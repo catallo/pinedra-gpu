@@ -21,8 +21,9 @@ both. This file lists what comes from elsewhere or has other terms.
 Designer (Qsys) generates them from the settings in `fpga/own/ip/hps_gen.tcl` and
 `fpga/own/ip/ip_gen.tcl`. The generated files are Intel's output and come with Intel's terms, as their
 headers state: their use is for programming logic devices made by Intel. Two source files of the PLL
-reconfiguration block are not copied here. `fpga/own/ip/intel.qip` takes them from the Quartus
-installation. `fpga/own/ip/README.md` says how to generate all of them again.
+reconfiguration block are not copied here. `fpga/own/ip/intel.qip` takes one from the Quartus
+installation, and `fpga/own/ip/pll_one.sh` makes the build's changed copy of the other from there.
+`fpga/own/ip/README.md` says how to generate all of them again.
 
 The generator scripts, `intel.qip`, `intel.sdc` and the rest of `fpga/own/` are Pinedra's own.
 
