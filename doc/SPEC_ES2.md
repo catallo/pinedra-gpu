@@ -393,6 +393,8 @@ warning. The model used there is the C version in `model/es2_c/`.
   setup by 1.015 ns. `ES2_VERTEX.md` has what was made smaller for it, and the times.
   With the interface level at 0xC0 (core 1.1.0): two of five seeds meet every corner, 6 by 0.030 ns at 39,029 ALMs and 4 by
   0.013 ns at 38,984; 9, 11 and 2 miss by 0.001, 0.075 and 0.126 ns.
+  With early rejection for EQUAL: 11 meets every corner by 0.025 ns at 38,962 ALMs and 6, the project's, by 0.015 ns at 40,792;
+  9 and 4 miss by 0.016 and 0.114 ns.
   Slack at "125 MHz", here and above, is against a core clock analysed as 100 MHz (`Pinedra.sdc`): no analysis covers the 25 % above it,
   only what the core drew on devices.
 - The core starts one instruction for a quad every two clocks, or a narrow one (§3.3) every clock. A program of one texture read and one
