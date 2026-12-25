@@ -141,10 +141,18 @@ be wrong. If no draw of that picture wrote depth from the same bytes, nothing sa
 vertices are the ARM's from there on, until no such draw has come for 240 pictures (twice as many each time it happens again). Several passes with `GL_LEQUAL` are not looked for.
 
 Several passes over a level are the exception (`PND_ES2_PASSES`, on by default): its vertices stay the same, its list of triangles is
-new in every picture, and later passes want the depth of the first. The ARM calculates the positions once, rounds x, y and z to the
-17 bits of the shader core and leaves out the triangles that reach no pixel. For each pass it copies the remaining vertices'
-attributes behind these positions, and a program without the position's instructions makes the varyings. All passes, and draws that
-stay with the ARM, have the same numbers, so `GL_EQUAL` holds between them.
+new in every picture, and later passes want the depth of the first. The ARM calculates the positions once and leaves out the triangles
+that reach no pixel. For each pass it copies the remaining vertices' attributes behind these positions, and a program without the
+position's instructions makes the varyings. All passes, and draws that stay with the ARM, have the same numbers, so `GL_EQUAL` holds
+between them.
+
+The depths keep their 24 bits, though the shader core has 17: each vertex gets how far it is behind the draw's nearest one, and that
+one's depth is the draw's polygon offset, which the core adds in binary32. Up to 2^17 steps apart, that is exact. Draws that reach
+further, or have a polygon offset of their own, stay with the ARM in all passes. (Rounded depths, tried first, were wrong in either
+direction: OpenCE's level is within the last 4,000 of the 2^24 steps, and a step of 17 bits is 128 there.) The core's setup takes about
+160 clocks more for a triangle with an offset. In two pictures of OpenCE at 640 x 480, simulated with offsets on 7,200 and 7,500
+triangles, a picture took 0.2 % longer, as the setup of one runs while the one before is drawn. x and y are rounded to 17 bits, which
+changes them only from 512 pixels on.
 
 The driver on the C model, with this path against without:
 

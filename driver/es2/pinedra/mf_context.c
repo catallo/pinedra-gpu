@@ -1088,7 +1088,8 @@ state(struct mf_context *c, unsigned bytes)
    if (c->screen->less & LESS_PIXELS)
       reg(c, DEPTH, 1 | 1 << 1); /* LESS, and the buffer is cleared to 0 */
    reg(c, OFFSET_FACTOR, r->offset_tri && !c->lines ? f2u(r->offset_scale) : 0);
-   reg(c, OFFSET_UNITS, r->offset_tri && !c->lines ? f2u(r->offset_units) : 0);
+   reg(c, OFFSET_UNITS,
+       r->offset_tri && !c->lines ? f2u(r->offset_units) : f2u((float)c->z_near));
    const bool two = c->zsa->stencil[1].enabled;
    stencil(c, &c->zsa->stencil[0], c->ref.ref_value[0], STENCIL_FUNC,
            STENCIL_OP);
@@ -1761,7 +1762,9 @@ f24x4(uint32_t *o, const float *x)
 }
 static uint32_t vertex_uniform(const struct mf_context *, const struct mf_scalar *);
 
-/* the window positions as four words of a vertex each: x, y in pixels, z, 1/w */
+enum { EXACT = 1 << 17 }; /* whole numbers up to this one have their exact 17 bits */
+/* the window positions as four words of a vertex each: x, y in pixels, z behind the
+ * nearest one, 1/w */
 static bool
 positions(const struct mf_kept *k)
 {
@@ -1776,6 +1779,19 @@ positions(const struct mf_kept *k)
          return false;
       }
    }
+   /* The GPU has 17 bits for a depth of 24. So it gets how far each is behind the
+      nearest one, and adds that one as a polygon offset: exact, as both are whole
+      numbers. Not the vertices beyond a plane: their triangles are the CPU's */
+   int32_t near = 0xFFFFFF, far = 0;
+   for (unsigned v = 0; v < k->n; v++)
+      if (!k->clipped || !k->mask[v]) {
+         const int32_t z = ((const int32_t *)k->win)[v / 4 * 16 + 8 + v % 4];
+         near = MIN2(near, z);
+         far = MAX2(far, z);
+      }
+   near = far <= EXACT ? 0 : MIN2(near, far);
+   r->near = near;
+   r->deep = far - near > EXACT;
    for (unsigned v = 0; v < k->n; v += 4) {
       const float *const w = k->win + 4 * v;
       const int32_t *const i = (const int32_t *)w;
@@ -1785,13 +1801,13 @@ positions(const struct mf_kept *k)
       const float32x4_t to = vdupq_n_f32(1 / 256.f);
       vst1q_f32(f[0], vmulq_f32(vcvtq_f32_s32(vld1q_s32(i)), to));
       vst1q_f32(f[1], vmulq_f32(vcvtq_f32_s32(vld1q_s32(i + 4)), to));
-      vst1q_f32(f[2], vcvtq_f32_s32(vld1q_s32(i + 8)));
+      vst1q_f32(f[2], vcvtq_f32_s32(vsubq_s32(vld1q_s32(i + 8), vdupq_n_s32(near))));
       vst1q_f32(f[3], vld1q_f32(w + 12));
 #else
       for (unsigned l = 0; l < 4; l++) {
          f[0][l] = i[l] * (1 / 256.f);
          f[1][l] = i[4 + l] * (1 / 256.f);
-         f[2][l] = i[8 + l];
+         f[2][l] = i[8 + l] - near;
          f[3][l] = w[12 + l];
       }
 #endif
@@ -1843,7 +1859,10 @@ placed(struct mf_context *c, const struct mf_kept *k, unsigned *drawn)
          if (!rows->chunk[k->use[i] / MF_ROWS] && !mf_rows_make(c, rows, k->use[i] / MF_ROWS))
             return false;
    }
-   if (!positions(k) || !k->ready->in)
+   const struct pipe_rasterizer_state *const p = &c->rast->gl;
+   if (p->offset_tri && (p->offset_scale || p->offset_units))
+      return false; /* the sum with the depth would not be exact */
+   if (!positions(k) || !k->ready->in || k->ready->deep)
       return false;
    struct mf_ready *const r = k->ready;
    unsigned bytes = 16;
@@ -1854,7 +1873,10 @@ placed(struct mf_context *c, const struct mf_kept *k, unsigned *drawn)
                   size = n * (bytes + words * 4) + MAX2(slots, 1) * 16 + r->in * 6 + 1024;
    if (size + 4096 > c->arena_size)
       return false;
-   if (!state(c, size)) /* nothing of it is in the picture */
+   c->z_near = r->near;
+   const bool in_picture = state(c, size);
+   c->z_near = 0;
+   if (!in_picture)
       return true;
    if (r->ia_seq != c->seq) {
       r->ia = arena(c, r->in * 6);

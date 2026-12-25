@@ -297,8 +297,8 @@ give(struct kept *e, struct mf_kept *o)
    *o = (struct mf_kept){e->n, e->tris, e->lowest, e->highest, e->clipped, e->use,
                          e->win, e->xy, e->mask, e->t, e->coarse ? &e->ready : NULL};
 }
-/* The GPU's numbers have 17 bits, so positions that the ARM finds for passes that the
- * GPU may draw are rounded in the same way, and every draw with a depth test that reads
+/* The GPU's numbers have 17 bits, so x and y that the ARM finds for passes that the GPU
+ * may draw are rounded in the same way (the depth is exact: positions()), and every draw with a depth test that reads
  * these vertices has the same ones, whoever shades it. This holds from one frame to the
  * next only: a pass before has full ones. A draw that cannot have them ends it */
 /* The entry of the buffer that a draw's positions come from, or WANTED. Without the

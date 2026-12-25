@@ -16,6 +16,8 @@
  *   part      only some of the triangles
  *   client    the same triangles from the program's own memory
  *   above     nothing, and over it a sheet of another buffer, 20 of the depth's 2^24 steps nearer: it must have no holes
+ *   deep      nothing, but the depths are up to 2^24 steps apart, not at most 2^17 as in the other cases
+ *   offset    a polygon offset in all passes
  *   viewport  the viewport
  *   cull      which side is left out
  *   code      the position is calculated in another way
@@ -61,6 +63,7 @@ static void draw(GLuint p, const float *m, int place, size_t from, int count, si
     glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, (void *)from);
 }
 #define IN "attribute vec3 p; attribute vec2 t; attribute vec3 n; uniform mat4 m; "
+#define RANGE 0.007f /* of the depth, at its far end, as a game's level has it */
 #define PLACE "gl_Position = m * vec4(p, 1.0); "
 #define SELECT "vec4 q = m * vec4(p, 1.0); gl_Position = q.w != 0.0 ? q : vec4(0.0, 0.0, 0.0, -1.0); "
 int main(int argc, char **argv)
@@ -117,6 +120,12 @@ int main(int argc, char **argv)
         glEnableVertexAttribArray(k);
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_CULL_FACE);
+    if (!CASE("deep"))
+        glDepthRangef(1 - RANGE, 1);
+    if (CASE("offset")) {
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(0.7f, 3);
+    }
     glBlendFunc(GL_ONE, GL_ONE);
     glClearColor(0.1f, 0.1f, 0.1f, 1);
     for (int f = 0; f < 8; f++) {
@@ -168,7 +177,7 @@ int main(int argc, char **argv)
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, e);
         if (CASE("above")) {
             for (int k = 0; k < 4; k++)
-                M2[4 * k + 2] -= 40 / 16777216.f * M2[4 * k + 3];
+                M2[4 * k + 2] -= 40 / (16777216.f * RANGE) * M2[4 * k + 3];
             glDepthFunc(GL_LEQUAL);
             glBindBuffer(GL_ARRAY_BUFFER, b2);
             draw(glow, M2, 0, 0, I, 0);

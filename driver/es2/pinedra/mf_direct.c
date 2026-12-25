@@ -851,15 +851,13 @@ struct shade {
    bool kept;
    uint8_t any[2], every[2]; /* the planes that a vertex is beyond, and all */
 };
-/* whole numbers to 17 bits: with 0x40 to the nearest, a half away from zero, as mf_f24(),
- * with 0x7F up. Depths go up, away from the eye: what is in front of such a surface by less
- * than a step, and has all of its 24 bits, stays in front */
+/* whole numbers to 17 bits, a half away from zero, as mf_f24() */
 static inline int32x4_t
-round17(int32x4_t x, uint32_t add)
+round17(int32x4_t x)
 {
    const uint32x4_t u = vreinterpretq_u32_f32(vcvtq_f32_s32(x));
    return vcvtq_s32_f32(vreinterpretq_f32_u32(
-      vbicq_u32(vaddq_u32(u, vdupq_n_u32(add)), vdupq_n_u32(0x7F))));
+      vbicq_u32(vaddq_u32(u, vdupq_n_u32(0x40)), vdupq_n_u32(0x7F))));
 }
 static void
 shade_part(void *data, unsigned from, unsigned to, unsigned who)
@@ -955,8 +953,8 @@ shade_part(void *data, unsigned from, unsigned to, unsigned who)
           vsubq_s32(vreinterpretq_s32_f32(vaddq_f32(vmulq_f32(wy, by), magic)),
                     mbits)}};
       if (coarse) {
-         xy.val[0] = round17(xy.val[0], 0x40);
-         xy.val[1] = round17(xy.val[1], 0x40);
+         xy.val[0] = round17(xy.val[0]);
+         xy.val[1] = round17(xy.val[1]);
       }
       vst1q_s32((int32_t *)o, xy.val[0]);
       vst1q_s32((int32_t *)o + 4, xy.val[1]);
@@ -986,16 +984,12 @@ shade_part(void *data, unsigned from, unsigned to, unsigned who)
             vaddq_f32(vmulq_f32(wz, vdupq_n_f32(16777215)), vdupq_n_f32(.5f)))),
          vdupq_n_s32(0xFFFFFF));
       int32x4_t zi = vandq_s32(q, vreinterpretq_s32_u32(vcgtq_f32(wz, zero)));
-      if (coarse)
-         zi = vminq_s32(round17(zi, 0x7F), vdupq_n_s32(0xFFFFFF));
       vst1q_s32(oz, zi);
 #else
       float t[4];
       vst1q_f32(t, wz);
       for (int l = 0; l < 4; l++)
          oz[l] = mf_depth24(t[l]);
-      if (coarse)
-         vst1q_s32(oz, vminq_s32(round17(vld1q_s32(oz), 0x7F), vdupq_n_s32(0xFFFFFF)));
 #endif
    }
    j->any[who] |= any;

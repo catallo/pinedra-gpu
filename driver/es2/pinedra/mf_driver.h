@@ -395,7 +395,8 @@ struct mf_dedup {
 struct mf_ready {
    uint32_t (*pos)[4]; /* the positions as an input of a vertex program */
    unsigned room, in;  /* in: triangles that are not clipped */
-   bool made;
+   bool made, deep;    /* deep: their depths are too far apart for 17 bits */
+   int32_t near;       /* what is taken off their depths, the draw's polygon offset */
    uint32_t ia;        /* their indices, in the frame ia_seq */
    uint64_t ia_seq;
 };
@@ -412,8 +413,8 @@ struct mf_kept {
 };
 struct mf_batch {
    struct mf_kept kept; /* this draw's, if ready is not NULL */
-   bool coarse; /* x, y and z rounded to the GPU's 17 bits: other passes over these
-                   vertices may be the GPU's */
+   bool coarse; /* x and y rounded to the GPU's 17 bits, which changes them from 512
+                   pixels on: other passes over these vertices may be the GPU's */
    const float *flat; /* this draw's, or NULL */
    float *soa;
    uint8_t *mask;
@@ -528,6 +529,7 @@ struct mf_context {
    } gv, gv_said;
    unsigned long long *counted; /* which of these has the draw's corners, or NULL */
    unsigned long long placed;   /* draws */
+   int32_t z_near; /* the depth that state() adds to the draw's (struct mf_ready) */
    /* the frame, or part of one, being collected */
    uint32_t *cmd;
    unsigned ncmd, cmd_room;
