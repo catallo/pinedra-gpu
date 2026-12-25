@@ -938,6 +938,32 @@ lost(const struct mf_context *c, const struct mf_vprog *v, const float (*clip)[4
    return o;
 }
 
+/* Are the points from clip[0] as far as the sum of its distances to the others
+   surely inside all planes, and clip[0] in the viewport? Most groups of a model
+   on the screen are, and this takes far less than each plane's distances. The
+   bounds are wider than those and so is the margin: never yes where they say no */
+static bool
+within(const struct mf_context *c, const float (*clip)[4], unsigned n)
+{
+   const struct pipe_rasterizer_state *r = &c->rast->draw;
+   float far[4] = {0}, deep = 0;
+   const float back = clip[0][3] - clip[0][2]; /* small: z is close to w */
+   for (unsigned i = 1; i < n; i++) {
+      for (int x = 0; x < 4; x++)
+         far[x] += fabsf(clip[i][x] - clip[0][x]);
+      deep += fabsf(clip[i][3] - clip[i][2] - back);
+   }
+   const float w = clip[0][3], x = fabsf(clip[0][0]), y = fabsf(clip[0][1]), z = clip[0][2],
+               least = w - far[3], most = w + far[3], tiny = (most + fabsf(z) + far[2]) * (1 / 2048.f);
+   if (r->clip_plane_enable || !(x <= w && y <= w))
+      return false;
+   const float a = mf_direct_guard(c, 0) * (x + far[0]), b = mf_direct_guard(c, 1) * (y + far[1]);
+#define CLEAR(D) (least - (D) > (most + (D)) * (1 / 2048.f))
+   return CLEAR(a) && CLEAR(b) && back - deep > (fabsf(back) + deep) * (1 / 2048.f) &&
+          (r->clip_halfz ? 0 : least) + z - far[2] > tiny;
+#undef CLEAR
+}
+
 /* Where a skinned model is, as a whole: MF_OUT if all its groups are beyond the
    same plane, so that no triangle comes back, MF_IN if they are all inside all.
    With its addresses given the position is of degree 1 in each component it
@@ -992,6 +1018,10 @@ where(struct mf_context *c, const struct mf_still *s, const struct mf_vprog *v)
          }
          if (lost(c, v, clip, nr + 1))
             return MF_ACROSS;
+         if (within(c, clip, nr + 1)) {
+            all = 0;
+            continue;
+         }
          for (unsigned p = 0; p < planes; p++) {
             float base = 0, far = 0;
             for (unsigned i = 0; i <= nr; i++) {
