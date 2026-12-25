@@ -3,6 +3,7 @@
 /* Textures, render targets and buffers: where texels lie (SPEC 5 and 7, P 8.2),
  * and the CPU's access to them. */
 #include "mf_driver.h"
+#include "mf_dxt.h"
 #if defined(__ARM_NEON)
 #include <arm_neon.h>
 #endif
@@ -793,12 +794,15 @@ unmap(struct pipe_context *pipe, struct pipe_transfer *p)
       const unsigned aw = align(b->width, 4), ah = align(b->height, 4);
       uint8_t *rgba = util_format_is_compressed(r->base.format)
                          ? MALLOC((size_t)aw * ah * 4)
-                         : NULL; /* Mesa decodes whole blocks */
+                         : NULL; /* mf_dxt() writes whole blocks */
       for (int z = 0; z < b->depth; z++) {
          if (rgba)
-            util_format_read_4ub(r->base.format, rgba, aw * 4,
-                                 t->copy + z * p->layer_stride, p->stride, 0, 0,
-                                 b->width, b->height);
+            mf_dxt(r->base.format == PIPE_FORMAT_DXT1_RGB    ? 0
+                   : r->base.format == PIPE_FORMAT_DXT1_RGBA ? 1
+                   : r->base.format == PIPE_FORMAT_DXT3_RGBA ? 3
+                                                             : 5,
+                   rgba, aw * 4, t->copy + z * p->layer_stride, p->stride,
+                   b->width, b->height);
          copy(c->screen, r, p->level, b->z + z, b->x, b->y, b->width, b->height,
               rgba ? rgba : t->copy + z * p->layer_stride,
               rgba ? aw * 4 : p->stride, true);
