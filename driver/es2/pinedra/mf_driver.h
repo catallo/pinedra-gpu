@@ -318,6 +318,7 @@ struct mf_vs {
     * they read, in the order in which they come: mf_again.c */
    const struct mf_place *place;
    unsigned place_input[4], place_const[16], place_inputs, place_consts;
+   uint8_t place_reads[16]; /* the constants' components */
 }; /* lean: gives the position only. NULL if that saves little */
 bool mf_vs_ready(struct mf_vs *, unsigned const_bytes);
 float *mf_vs_places(struct mf_vs *, bool lean,

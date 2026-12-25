@@ -7,6 +7,7 @@
  *   small     nothing, the sheet is far away: most triangles reach no pixel
  *   away      nothing, all of it is beside the picture
  *   place     the second program has the position as another input: it may be taken
+ *   select    a selection on w at the end, and other numbers in the programs' other parts: it may be taken
  *   matrix    a constant of the position
  *   vertices  the vertices, changed between the passes
  *   indices   the indices, changed between the passes
@@ -58,6 +59,7 @@ static void draw(GLuint p, const float *m, int place, size_t from, int count)
 }
 #define IN "attribute vec3 p; attribute vec2 t; attribute vec3 n; uniform mat4 m; "
 #define PLACE "gl_Position = m * vec4(p, 1.0); "
+#define SELECT "vec4 q = m * vec4(p, 1.0); gl_Position = q.w != 0.0 ? q : vec4(0.0, 0.0, 0.0, -1.0); "
 int main(int argc, char **argv)
 {
     static const EGLint ca[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_RED_SIZE, 8,
@@ -76,13 +78,15 @@ int main(int argc, char **argv)
     EGLContext x = eglCreateContext(d, g, EGL_NO_CONTEXT, xa);
     eglMakeCurrent(d, s, s, x);
     const int place = CASE("place");
-    const GLuint base = program(IN "varying vec2 u; void main() { " PLACE "u = t; }",
+    const int sel = CASE("select");
+    const GLuint base = program(sel ? IN "varying vec2 u; void main() { " SELECT "u = fract(t * 0.125 + 0.015625); }" : IN "varying vec2 u; void main() { " PLACE "u = t; }",
                                 "precision mediump float; varying vec2 u; void main() { gl_FragColor = vec4(0.3 * u, 0.2, 1.0); }", 0),
                  /* many instructions that are not the position's, and few */
                  light = program(CASE("code") ? IN "varying vec4 k; void main() { gl_Position = m[0] * p.x + (m[1] * p.y + (m[2] * p.z + m[3])); vec3 a = normalize(n + 0.2 * p); k = vec4(max(dot(a, vec3(0.5, 0.6, 0.62)), 0.0) * abs(a), 1.0); }"
+                                 : sel ? IN "varying vec4 k; void main() { " SELECT "k = vec4(t * 0.7 + 0.2, n.z * 0.3, 1.0); }"
                                               : IN "varying vec4 k; void main() { vec3 a = normalize(n + 0.2 * p); k = vec4(max(dot(a, vec3(0.5, 0.6, 0.62)), 0.0) * abs(a), 1.0); " PLACE "}",
                                  "precision mediump float; varying vec4 k; void main() { gl_FragColor = 0.6 * k; }", place),
-                 glow = program(IN "varying vec4 k; void main() { " PLACE "k = vec4(1.0 - t, t.x, 1.0); }",
+                 glow = program(sel ? IN "varying vec4 k; void main() { " SELECT "k = vec4(1.0 - t, t.x, 1.0); }" : IN "varying vec4 k; void main() { " PLACE "k = vec4(1.0 - t, t.x, 1.0); }",
                                 "precision mediump float; varying vec4 k; void main() { gl_FragColor = 0.3 * k; }", 0);
     for (int y = 0; y <= N; y++)
         for (int i = 0; i <= N; i++) {

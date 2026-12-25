@@ -27,7 +27,8 @@ enum {
 
 /* ---- the instructions of a position ---- */
 /* In a form that does not depend on the rest of the program: temporaries, inputs and
- * constants numbered as they come, immediates by value. Each form is there once, so
+ * constants numbered as they come, immediates by value. Of both only the components that
+ * are read count: the compiler fills the others with what other parts need. Each form is there once, so
  * that two programs have the same one if the pointers are the same. They stay */
 struct mf_place {
    struct mf_place *next;
@@ -138,6 +139,7 @@ mf_vs_place(struct mf_vs *v)
    }
    f->ok &= !out;
    v->place_consts = v->place_inputs = 0;
+   memset(v->place_reads, 0, sizeof v->place_reads);
    for (unsigned i = 0; i < n && f->ok; i++) {
       if (!live[i])
          continue;
@@ -148,19 +150,22 @@ mf_vs_place(struct mf_vs *v)
                 q->Instruction.NumSrcRegs << 10 | q->Instruction.Texture << 14);
       for (int k = 0; k < q->Instruction.NumSrcRegs; k++) {
          const struct tgsi_src_register *r = &q->Src[k].Register;
+         const unsigned reads = tgsi_util_get_inst_usage_mask(q, k);
          unsigned at = 0;
          if (r->File == TGSI_FILE_TEMPORARY)
             at = temp(f, r->Index);
          else if (r->File == TGSI_FILE_INPUT)
             at = number(v->place_input, &v->place_inputs, INPUTS, r->Index, &f->ok);
-         else if (r->File == TGSI_FILE_CONSTANT)
+         else if (r->File == TGSI_FILE_CONSTANT) {
             at = number(v->place_const, &v->place_consts, CONSTS, r->Index, &f->ok);
+            v->place_reads[at] |= reads;
+         }
          else if (r->Index < 0 || (unsigned)r->Index >= ni)
             f->ok = false;
          put(f, r->File | at << 4 | r->SwizzleX << 16 | r->SwizzleY << 18 | r->SwizzleZ << 20 |
                    r->SwizzleW << 22 | r->Absolute << 24 | r->Negate << 25);
          for (unsigned x = 0; f->ok && r->File == TGSI_FILE_IMMEDIATE && x < 4; x++)
-            put(f, imm[r->Index][x]);
+            put(f, reads >> x & 1 ? imm[r->Index][x] : 0);
       }
       put(f, d->File == TGSI_FILE_OUTPUT ? d->WriteMask : 16 | d->WriteMask | temp(f, d->Index) << 8);
    }
@@ -259,7 +264,9 @@ key_of(const struct mf_context *c, const struct pipe_draw_info *info,
    for (unsigned i = 0; i < v->place_consts; i++) {
       if ((v->place_const[i] + 1) * 16 > c->cb[0].size)
          return false;
-      memcpy(k->consts[i], (const float *)c->cb[0].data + 4 * v->place_const[i], 16);
+      for (unsigned x = 0; x < 4; x++)
+         if (v->place_reads[i] >> x & 1)
+            k->consts[i][x] = ((const float *)c->cb[0].data)[4 * v->place_const[i] + x];
    }
    memcpy(k->scale, c->viewport.scale, 12);
    memcpy(k->translate, c->viewport.translate, 12);
