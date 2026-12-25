@@ -795,6 +795,7 @@ float mf_direct_guard(const struct mf_context *, int axis);
    the search for an earlier pass, the indices, the setting up, the shader */
 enum { MF_STAGES = 5 };
 extern uint64_t mf_stage[MF_STAGES];
+void mf_direct_taken(struct mf_batch *);
 bool mf_direct_shade(struct mf_context *, const struct pipe_draw_info *,
                      const struct pipe_draw_start_count_bias *);
 void mf_direct_triangles(struct mf_context *, uint16_t *t, unsigned cull,

@@ -2036,10 +2036,7 @@ direct(struct mf_context *c, const struct pipe_draw_info *info,
       }
    }
    uint16_t *const t = b->tri;
-   if (b->again) {
-      memcpy(t, b->again, n * 6);
-      memset(b->vis, 1, n);
-   } else {
+   if (!b->again) {
       mf_direct_triangles(c, t, cull, c->screen->direct == 2);
       mf_again_keep(c, t, cull);
    }
@@ -2053,6 +2050,10 @@ direct(struct mf_context *c, const struct pipe_draw_info *info,
       }
       /* those across a plane are the CPU's, in every pass */
       total = 0;
+      if (b->again && b->clipped) {
+         mf_direct_taken(b);
+         memcpy(t, b->again, n * 6);
+      }
       for (unsigned j = 0; b->clipped && j < n; j++) {
          const uint16_t *const i = t + 3 * j;
          const uint8_t m0 = b->mask[i[0]], m1 = b->mask[i[1]], m2 = b->mask[i[2]];
@@ -2067,6 +2068,11 @@ direct(struct mf_context *c, const struct pipe_draw_info *info,
       c->var = v;
       early(c, drawn);
       return true;
+   }
+   if (b->again) {
+      mf_direct_taken(b);
+      memcpy(t, b->again, n * 6);
+      memset(b->vis, 1, n);
    }
    if (b->coarse) {
       c->gv.left[why]++;

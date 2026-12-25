@@ -1031,6 +1031,19 @@ mf_direct_plain(const struct mf_context *c, const struct pipe_draw_info *info)
       return "a huge viewport";
    return NULL;
 }
+/* The vertices of an earlier pass into the batch, for what the ARM has to do with
+ * them. The GPU takes a pass without */
+void
+mf_direct_taken(struct mf_batch *b)
+{
+   const struct mf_kept *const k = &b->kept;
+   const unsigned n = b->n;
+   memset(b->need, 0, DIV_ROUND_UP(n, 4));
+   for (unsigned v = 0; v < n; v += 4)
+      memcpy(b->soa + v / 4 * b->step, k->win + 4 * v, 64);
+   memcpy(b->xy, k->xy, n * sizeof *b->xy);
+   memcpy(b->mask, k->mask, n);
+}
 uint64_t mf_stage[MF_STAGES];
 #define STAGE(K)                                                               \
    do {                                                                        \
@@ -1129,12 +1142,7 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
       room(b, DIV_ROUND_UP(n, 4) * b->step, n, 0);
       if (!b->soa || !b->mask || !b->xy || !b->renamed || !b->need || !b->used)
          return no(c, "memory");
-      memset(b->need, 0, DIV_ROUND_UP(n, 4));
-      for (unsigned v = 0; v < n; v += 4)
-         memcpy(b->soa + v / 4 * b->step, kept->win + 4 * v, 64);
-      memcpy(b->xy, kept->xy, n * sizeof *b->xy);
-      memcpy(b->mask, kept->mask, n);
-      b->clipped = kept->clipped;
+      b->clipped = kept->clipped; /* the vertices: mf_direct_taken() */
       b->edge[0] = c->guard ? tr[0] - fabsf(sc[0]) : 0;
       b->edge[1] = c->guard ? tr[1] - fabsf(sc[1]) : 0;
       b->edge[2] = c->guard ? tr[0] + fabsf(sc[0]) : 1 << 15;
@@ -1903,6 +1911,10 @@ mf_direct_used_some(struct mf_batch *b, const uint16_t *t, const uint8_t *cross,
                     unsigned n)
 {
    return b->n;
+}
+void
+mf_direct_taken(struct mf_batch *b)
+{
 }
 void
 mf_direct_renamed(const struct mf_batch *b, const uint16_t *t, uint16_t *o,
