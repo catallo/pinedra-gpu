@@ -2726,6 +2726,8 @@ destroy(struct pipe_context *p)
       util_blitter_destroy(c->blitter);
    if (c->draw)
       draw_destroy(c->draw);
+   if (p->const_uploader && p->const_uploader != p->stream_uploader)
+      u_upload_destroy(p->const_uploader);
    if (p->stream_uploader)
       u_upload_destroy(p->stream_uploader);
    util_unreference_framebuffer_state(&c->fb);
@@ -2808,7 +2810,14 @@ mf_create_context(struct pipe_screen *s, void *priv, unsigned flags)
    p->get_query_result = query_result;
    p->set_active_query_state = query_active;
    mf_init_context_resources(p);
-   p->stream_uploader = p->const_uploader = u_upload_create_default(p);
+   p->stream_uploader = u_upload_create_default(p);
+   /* The constants, 150 to 200 KB a picture, go around in a few small buffers
+      that the second-level cache still holds, not through 1 MB. */
+   p->const_uploader = u_upload_create(
+      p, 64 * 1024,
+      PIPE_BIND_VERTEX_BUFFER | PIPE_BIND_INDEX_BUFFER |
+         PIPE_BIND_CONSTANT_BUFFER,
+      PIPE_USAGE_STREAM, 0);
    c->arena_size = ARENA;
    c->arena_next = true;
    for (int i = 0; i < MF_ARENAS; i++)
@@ -2830,7 +2839,8 @@ mf_create_context(struct pipe_screen *s, void *priv, unsigned flags)
    r->release_vertices = release;
    r->destroy = render_destroy;
    struct draw_stage *v = c->draw ? draw_vbuf_stage(c->draw, r) : NULL;
-   if (!c->arena || !c->no_tex || !v || !p->stream_uploader) {
+   if (!c->arena || !c->no_tex || !v || !p->stream_uploader ||
+       !p->const_uploader) {
       destroy(p);
       return NULL;
    }
