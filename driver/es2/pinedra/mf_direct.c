@@ -1022,7 +1022,6 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
                 const struct pipe_draw_start_count_bias *d)
 {
    struct mf_batch *b = &c->batch;
-   const struct draw_context *draw = c->draw;
    const struct tgsi_shader_info *s = &c->vs->draw->info;
    struct mf_attr *const at = b->at;
    const unsigned size = info->index_size;
