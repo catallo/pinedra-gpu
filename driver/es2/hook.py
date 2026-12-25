@@ -344,3 +344,41 @@ change(
     "      mtx->val = 0;\n      futex_wake(&mtx->val, 1);",
     "      __atomic_store_n(&mtx->val, 0, __ATOMIC_RELEASE);\n      futex_wake(&mtx->val, 1);",
 )
+
+# The cache of state objects (sampler, rasterizer, vertex layout ...) is asked some 850 times in such a picture. Its table had
+# a prime number of buckets, and the Cortex-A9 divides in software: a power of two and a multiplication instead. And the states
+# are compared here, word by word (they are 40 to 200 bytes, all of words, cso_construct_key), not by a call of memcmp.
+F = "src/gallium/auxiliary/cso_cache/cso_hash.h"
+change(
+    F,
+    "void cso_hash_init(struct cso_hash *hash);",
+    "/* pinedra: the bucket of a key, without a division (hook.py) */\n"
+    "#define MF_BUCKET(hash, key) (((key) * 0x9E3779B1u) >> (32 - (hash)->numBits))\n\n"
+    "void cso_hash_init(struct cso_hash *hash);",
+)
+change(F, "&hash->buckets[akey % hash->numBuckets]", "&hash->buckets[MF_BUCKET(hash, akey)]")
+F = "src/gallium/auxiliary/cso_cache/cso_hash.c"
+change(F, "   return (1 << numBits) + prime_deltas[numBits];", "   return 1 << numBits; /* pinedra: hook.py */")
+change(F, "&hash->buckets[h % hash->numBuckets]", "&hash->buckets[MF_BUCKET(hash, h)]")
+change(F, "(node->key % a.d->numBuckets) + 1", "MF_BUCKET(a.d, node->key) + 1")
+change(F, "&hash->buckets[node->key % hash->numBuckets]", "&hash->buckets[MF_BUCKET(hash, node->key)]")
+F = "src/gallium/auxiliary/cso_cache/cso_cache.h"
+change(
+    F,
+    "static inline unsigned\ncso_construct_key(",
+    "/* pinedra: as cso_construct_key, the size is one of whole words (hook.py) */\n"
+    "static inline bool\nmf_same_state(const void *a, const void *b, unsigned size)\n{\n"
+    "   const unsigned *x = (const unsigned *)a, *y = (const unsigned *)b;\n\n"
+    "   for (unsigned i = 0; i < size / 4; i++)\n      if (x[i] != y[i])\n         return false;\n   return true;\n}\n\n"
+    "static inline unsigned\ncso_construct_key(",
+)
+change(
+    "src/gallium/auxiliary/cso_cache/cso_cache.c",
+    "      if (!memcmp(iter_data, templ, size))\n",
+    "      if (mf_same_state(iter_data, templ, size))\n",
+)
+change(
+    "src/gallium/auxiliary/cso_cache/cso_context.c",
+    "          !memcmp(templates[i], templates[last],\n                  sizeof(struct pipe_sampler_state))) {",
+    "          mf_same_state(templates[i], templates[last],\n                        sizeof(struct pipe_sampler_state))) {",
+)
