@@ -15,6 +15,7 @@
  *   list      the same triangles from another place in the index buffer
  *   part      only some of the triangles
  *   client    the same triangles from the program's own memory
+ *   above     nothing, and over it a sheet of another buffer, 20 of the depth's 2^24 steps nearer: it must have no holes
  *   viewport  the viewport
  *   cull      which side is left out
  *   code      the position is calculated in another way
@@ -70,7 +71,7 @@ int main(int argc, char **argv)
     EGLDisplay d = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     EGLConfig g;
     EGLint n;
-    GLuint b, e;
+    GLuint b, b2, e;
     if (argc < 3 || !eglInitialize(d, 0, 0) || !eglChooseConfig(d, ca, &g, 1, &n) || !n)
         return 1;
     const char *const way = argv[1];
@@ -106,6 +107,9 @@ int main(int argc, char **argv)
         }
     glGenBuffers(1, &b);
     glGenBuffers(1, &e);
+    glGenBuffers(1, &b2);
+    glBindBuffer(GL_ARRAY_BUFFER, b2);
+    glBufferData(GL_ARRAY_BUFFER, sizeof sheet, sheet, GL_STATIC_DRAW);
     glBindBuffer(GL_ARRAY_BUFFER, b);
     glBufferData(GL_ARRAY_BUFFER, sizeof sheet, sheet, GL_STATIC_DRAW);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, e);
@@ -162,6 +166,14 @@ int main(int argc, char **argv)
             for (int r = 0; r < rows; r++)
                 draw(k ? glow : light, M2, k ? 0 : place, CASE("client") ? (size_t)idx : CASE("list") ? 2 * I : 0, CASE("part") ? I / 2 : I / rows, r * (N + 1) * sizeof *sheet);
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, e);
+        if (CASE("above")) {
+            for (int k = 0; k < 4; k++)
+                M2[4 * k + 2] -= 40 / 16777216.f * M2[4 * k + 3];
+            glDepthFunc(GL_LEQUAL);
+            glBindBuffer(GL_ARRAY_BUFFER, b2);
+            draw(glow, M2, 0, 0, I, 0);
+            glBindBuffer(GL_ARRAY_BUFFER, b);
+        }
         glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, px);
         char name[512];
         snprintf(name, sizeof name, "%s/f%02d.rgba", argv[2], f);
