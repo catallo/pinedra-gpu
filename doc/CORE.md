@@ -272,7 +272,9 @@ level 22 took it for the OSD's lines). A variant that needs a word there
 gets it by a change to this table, a pull request here, so that two cores
 never take the same one. Words that a variant took below 0x8000 before
 this rule (2026-12-26) stay where they are, and its own document names
-them. SPEC D59.
+them. So do single bits it took in a shared word: 0x48 [24:20] and [31]
+are a variant's under the position's tag, and this table gives them no
+other meaning. SPEC D59.
 
 **Levels: what a core says of itself, and who asks for what.** A core
 says two things about itself. A program asks for the one that is meant
