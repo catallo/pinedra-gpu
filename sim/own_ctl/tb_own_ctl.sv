@@ -83,6 +83,9 @@ module tb_own_ctl;
     logic         opt_set = 0;
     logic [15:0]  osd_hide = 16'd0;                  // the menu lines the core hides (23.1)
     logic [287:0] vmeas = 288'd0;
+    logic         str_we = 0;                        // a program's OSD lines: a character for the string
+    logic [9:0]   str_wa = 10'd0;
+    logic [7:0]   str_wd = 8'd0;
     ctl_core u_core (.ctl_word(word), .ans(ans_core), .*);
 
     // ---- what the design did ----
@@ -706,6 +709,26 @@ module tb_own_ctl;
         for (int i = 0; i < 9; i++) chk(aw[i] == {8'd0, str_ref[i]}, "0x14 again");
         ctl(16'h0114, 3);
         zeros(3, "0x0114 is not the string's command");
+        // a program's lines: characters written from 96 on are the string's, those before stay the core's
+        chk(str_ref[95] == ";" && str_ref[94] == ".", "the core's part ends at character 95, its separator line filled up");
+        for (int k = 0; k < 300; k++) begin
+            logic [9:0] a;
+            logic [7:0] d;
+            a = (k < 40) ? 10'(k * 2) : (k < 60) ? 10'(76 + k - 40) : 10'(96 + $urandom_range(927));
+            if (k == 60) a = 10'd96;
+            if (k == 61) a = 10'd1023;
+            d = 8'(32 + $urandom_range(94));
+            @(posedge clk);
+            str_we <= 1'b1; str_wa <= a; str_wd <= d;
+            @(posedge clk);
+            str_we <= 1'b0;
+            if (a >= 10'd96) str_ref[a] = d;
+        end
+        repeat (4) @(posedge clk);
+        ctl(16'h0014, 1030);
+        for (int i = 0; i < 1024; i++)
+            chk(aw[i] == {8'd0, str_ref[i]}, $sformatf("0x14 after a program's lines: character %0d", i));
+        for (int i = 1024; i < 1030; i++) chk(aw[i] == 16'd0, "0x14: 0 beyond the string");
     endtask
 
     task automatic t_options();

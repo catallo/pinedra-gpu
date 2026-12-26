@@ -24,7 +24,7 @@ enum {
     R_SCISSOR_MIN = 0x00, R_SCISSOR_MAX, R_CULL, R_DEPTH, R_POLY_OFFSET_FACTOR, R_POLY_OFFSET_UNITS,
     R_STENCIL_FUNC, R_STENCIL_OP, R_ALPHA_TEST, R_BLEND, R_BLEND_COLOR, R_LOGIC_OP, R_COLOR_MASK,
     R_FOG, R_FOG_COLOR, R_MULTISAMPLE, R_TEXENV0, R_TEXENV1 = 0x14, R_CLEAR_COLOR = 0x18,
-    R_CLEAR_DEPTH, R_CLEAR_STENCIL, R_FB_CONFIG, R_NUM = 0x20
+    R_CLEAR_DEPTH, R_CLEAR_STENCIL, R_FB_CONFIG, R_BLEND_ALPHA, R_NUM = 0x20
 };
 
 /* texture formats and classes (SPEC §8) */
@@ -405,6 +405,7 @@ typedef struct {
     uint64_t tri_at_frame, vtx_at_frame; /* triangles_out and vertex_bytes when the frame began (stats) */
     int depth_mask;
     GLenum blend_src, blend_dst, blend_eq;
+    GLenum blend_srca, blend_dsta;       /* alpha's own factors (glBlendFuncSeparate; the color's after glBlendFunc) */
     double blend_color[4];
     GLenum alpha_func;
     double alpha_ref;

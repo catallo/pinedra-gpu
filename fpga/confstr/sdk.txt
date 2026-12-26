@@ -12,6 +12,11 @@ Pinedra SDK;;
 -;
 # The Video page as Pinedra's (pinedra.txt), without its masks: every line for every program, saved
 # under the program's core name
+# a program's own OSD lines go over the string from here on (core 1.7.0, identity level 22:
+# fpga/mkconfstr.py lays the string out in two parts at this line, doc/CORE.md §6). The line before it is
+# a separator (-;), which carries the filling up to character 96, and the J, jn and V lines stay the
+# string's last: main counts every item that begins with a letter when a line is chosen, drawn or not
+@lines
 P1,Video;
 P1O[7],Aspect ratio,Original,Full screen;
 P1-;
@@ -38,4 +43,4 @@ jn,A,B,X,Y,L,R,Select,Start;
 # new seed; release/pack.sh writes it into pinedra/VERSIONS. The core writes the same number into
 # its control block (doc/CORE.md §6, 0x58, from 1.1.0): rtl/core/core_top.sv's VER_MAJOR, VER_MINOR
 # and VER_PATCH, which fpga/mkconfstr.py compares with this line at every compile
-V,v1.6.3
+V,v1.7.0

@@ -457,6 +457,24 @@ int dev_osd_area(pnd_dev *d)
     return v >= 1 && v <= 20 ? 100 - (int)v : 0;
 }
 
+/* the OSD's option word (WHICH 0: the control block's 0x2010, hps_io's status[63:0]) or the word of
+ * its pulsed lines (1: 0x2018, a bit flips each time its line is chosen), for a game's own lines
+ * (osd.c). The core writes a word's halves together and a program reads them one after the other:
+ * read until two looks agree (three at most). 0 in emulation */
+uint64_t dev_osd_word(pnd_dev *d, int which)
+{
+    if (d->emulate)
+        return 0;
+    volatile uint32_t *p = reg32(d, PND_CTRL + (which ? 0x2018 : 0x2010));
+    uint64_t a = (uint64_t)p[1] << 32 | p[0], b;
+    for (int i = 0; i < 3; i++, a = b) {
+        b = (uint64_t)p[1] << 32 | p[0];
+        if (a == b)
+            break;
+    }
+    return a;
+}
+
 /* the core's own version (doc/CORE.md §6, 0x58: written after its reset with the identity, from
  * level 15; core 1.1.0): 1 and MAJOR, MINOR, PATCH in v; 0 for an older core or emulation (the
  * word holds what an earlier core left in memory then: only the level tells) */

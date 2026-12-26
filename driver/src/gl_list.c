@@ -305,7 +305,9 @@ static void replay(const lcall *c)
     case L_ENABLE: (a[1] != 0.0 ? glEnable : glDisable)(e0); break;
     case L_BIND_TEXTURE: glBindTexture(e0, (GLuint)a[1]); break;
     case L_ACTIVE_TEXTURE: glActiveTexture(e0); break;
-    case L_BLEND_FUNC: glBlendFunc(e0, e1); break;
+    case L_BLEND_FUNC:                  /* two values, or four with alpha's own factors */
+        if (c->n == 4) glBlendFuncSeparate(e0, e1, (GLenum)a[2], (GLenum)a[3]); else glBlendFunc(e0, e1);
+        break;
     case L_BLEND_COLOR: glBlendColor(f[0], f[1], f[2], f[3]); break;
     case L_ALPHA_FUNC: glAlphaFunc(e0, f[1]); break;
     case L_DEPTH_FUNC: glDepthFunc(e0); break;

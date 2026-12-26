@@ -128,6 +128,19 @@ int pnd_gl_hud(int mode);
  * asks the same without code. */
 int pnd_gl_hdr(int mode);
 
+/* The game's own lines in MiSTer's OSD (driver 0.5.86, a core of interface level 22;
+ * docs/08-shipping.md, "The game's own lines in the OSD"). NAME is a line's name in the game's file
+ * of them, in any case.
+ * pnd_gl_osd_value: an option's choice as the OSD has it now, counted from 0. Before pnd_gl_open the
+ * choice the game was started with (PND_OSD_<NAME>). -1: no option of that name, which is also the
+ * answer when no lines were put (an older core, a start without the launcher).
+ * pnd_gl_osd_pressed: 1 when the player chose the action since the call before, else 0. -1: no
+ * action of that name.
+ * Each costs a read of the core's memory: ask once a frame or less often, from one thread at a
+ * time. An SDL2 program takes them by dlsym, as pnd_gl_preserve above. */
+int pnd_gl_osd_value(const char *name);
+int pnd_gl_osd_pressed(const char *name);
+
 /* ---- The driver's own GL extensions (driver 0.5.44 to 0.5.47; named in GL_EXTENSIONS), for hardware
  * of the late 1990s that ordered translucent polygons by itself and took vertices in screen coordinates.
  * The functions are the library's symbols and pnd_gl_get_proc's (with -lGL: declared here; loading

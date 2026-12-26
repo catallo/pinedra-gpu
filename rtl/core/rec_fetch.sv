@@ -70,7 +70,7 @@ module rec_fetch #(
     logic        cq_wr;
     logic [19:0] cq_din, cq_dout;
     logic [4:0]  cq_count;
-    sync_fifo #(.W(20), .DEPTH(16), .RAMSTYLE("MLAB")) u_cq (.clk, .rst, .wr(cq_wr), .din(cq_din), .pop(c_pop),
+    sync_fifo #(.W(20), .DEPTH(16), .RAMSTYLE("MLAB, no_rw_check")) u_cq (.clk, .rst, .wr(cq_wr), .din(cq_din), .pop(c_pop),
         .dout(cq_dout), .dvalid(c_v), .count(cq_count));
     assign {c_kind, c_tx, c_ty, c_lines} = cq_dout;
 
@@ -78,7 +78,7 @@ module rec_fetch #(
     logic        tq_wr, tq_v, tq_pop;
     logic [BW+1:0] tq_din, tq_dout;
     logic [4:0]  tq_count;
-    sync_fifo #(.W(BW + 2), .DEPTH(16), .RAMSTYLE("MLAB")) u_tq (.clk, .rst, .wr(tq_wr), .din(tq_din), .pop(tq_pop),
+    sync_fifo #(.W(BW + 2), .DEPTH(16), .RAMSTYLE("MLAB, no_rw_check")) u_tq (.clk, .rst, .wr(tq_wr), .din(tq_din), .pop(tq_pop),
         .dout(tq_dout), .dvalid(tq_v), .count(tq_count));
 
     // a record's beats into groups: its length from the header beat (beat 0), the padding dropped;
@@ -119,7 +119,7 @@ module rec_fetch #(
     logic [15:0] sr_idx;
     logic [4:0]  sr_count;
     wire         sr_wr = rec_beat && ub == '0 && (!pv || m_dout[31:16] != pst);
-    sync_fifo #(.W(16), .DEPTH(16), .RAMSTYLE("MLAB")) u_sr (.clk, .rst, .wr(sr_wr), .din(m_dout[31:16]),
+    sync_fifo #(.W(16), .DEPTH(16), .RAMSTYLE("MLAB, no_rw_check")) u_sr (.clk, .rst, .wr(sr_wr), .din(m_dout[31:16]),
         .pop(sr_pop), .dout(sr_idx), .dvalid(sr_v), .count(sr_count));
     logic [5:0]  sres;                      // snapshot groups reserved: in their FIFO or on the way
 

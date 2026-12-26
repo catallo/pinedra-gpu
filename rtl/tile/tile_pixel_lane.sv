@@ -50,6 +50,7 @@ module tile_pixel_lane #(
     input  logic [31:0] st_stencil_func,   // [0] en, [3:1] func, [15:8] ref, [23:16] cmask, [31:24] wmask
     input  logic [31:0] st_stencil_op,     // [2:0] sfail, [5:3] dpfail, [8:6] dppass
     input  logic [31:0] st_blend,          // [0] en, [4:1] fs, [8:5] fd, [10:9] eq
+    input  logic [31:0] st_blend_alpha,    // [0] alpha has its own: [4:1] fs, [8:5] fd, [10:9] eq (BLEND_ALPHA, D58)
     input  logic [31:0] st_blend_color,    // RGBA, r in the low byte
     input  logic [31:0] st_logic,          // [0] en, [4:1] op
     input  logic [3:0]  st_color_mask,     // r g b a
@@ -108,6 +109,7 @@ module tile_pixel_lane #(
         logic        s_en;  logic [2:0] s_func; logic [7:0] s_ref; logic [7:0] s_cmask; logic [7:0] s_wmask;
         logic [2:0]  s_sfail, s_dpfail, s_dppass;
         logic        b_en;  logic [3:0] b_fs, b_fd; logic [1:0] b_eq;
+        logic [3:0]  b_fsa, b_fda; logic [1:0] b_eqa;     // the alpha channel's: BLEND_ALPHA's or the color's
         logic [31:0] b_const;
         logic        l_en;  logic [3:0] l_op;
         logic [3:0]  cmask;
@@ -132,6 +134,9 @@ module tile_pixel_lane #(
             slots[st_slot].b_fs     <= st_blend[4:1];
             slots[st_slot].b_fd     <= st_blend[8:5];
             slots[st_slot].b_eq     <= st_blend[10:9];
+            slots[st_slot].b_fsa    <= st_blend_alpha[0] ? st_blend_alpha[4:1]  : st_blend[4:1];
+            slots[st_slot].b_fda    <= st_blend_alpha[0] ? st_blend_alpha[8:5]  : st_blend[8:5];
+            slots[st_slot].b_eqa    <= st_blend_alpha[0] ? st_blend_alpha[10:9] : st_blend[10:9];
             slots[st_slot].b_const  <= st_blend_color;
             slots[st_slot].l_en     <= st_logic[0];
             slots[st_slot].l_op     <= st_logic[4:1];
@@ -541,10 +546,12 @@ module tile_pixel_lane #(
         // ADD: src fs + dst fd, SUBTRACT: src fs - dst fd, REVERSE_SUBTRACT: dst fd - src fs
         for (int c = 0; c < 4; c++) begin
             logic signed [8:0] fs, fd;
-            fs = $signed({1'b0, factor(stx.b_fs, jx.src, jx.jdst, stx.b_const, c)});
-            fd = $signed({1'b0, factor(stx.b_fd, jx.src, jx.jdst, stx.b_const, c)});
-            fs3[c] <= stx.b_eq[1] ? -fs : fs;
-            fd3[c] <= (stx.b_eq == 2'd1) ? -fd : fd;
+            logic [1:0]        eq;                 // alpha (c = 3) with its own factors and equation
+            fs = $signed({1'b0, factor(c == 3 ? stx.b_fsa : stx.b_fs, jx.src, jx.jdst, stx.b_const, c)});
+            fd = $signed({1'b0, factor(c == 3 ? stx.b_fda : stx.b_fd, jx.src, jx.jdst, stx.b_const, c)});
+            eq = c == 3 ? stx.b_eqa : stx.b_eq;
+            fs3[c] <= eq[1] ? -fs : fs;
+            fd3[c] <= (eq == 2'd1) ? -fd : fd;
         end
         lres3 <= logic_op(stx.l_op, jx.src, jx.jdst);
         // ---- 4: products ----

@@ -190,12 +190,24 @@ static GLenum win_factor(GLenum f)
     return f == GL_DST_ALPHA ? GL_ONE : f == GL_ONE_MINUS_DST_ALPHA || f == GL_SRC_ALPHA_SATURATE ? GL_ZERO : f;
 }
 
+/* Alpha's own blend factors (glBlendFuncSeparate): the core has them from identity level 22 (core 1.7.0) as
+ * BLEND_ALPHA, register 0x1C (SPEC D58), whose bit 0 says that alpha does not use the color's. An older core
+ * keeps no such register and blends alpha with the color's factors: nothing is written for it. */
+static int alpha_factors(void)
+{
+    return g->dev && dev_core_version(g->dev) >= 22;
+}
+
 static void sync_blend(void)
 {
     int s = blend_factor(win_factor(g->blend_src)), d = blend_factor(win_factor(g->blend_dst)), e = blend_eq(g->blend_eq);
     if (s < 0 || d < 0 || e < 0)
         return;
     set_reg(R_BLEND, ON(CAP_BLEND) | (s << 1) | (d << 5) | (e << 9));
+    if (alpha_factors()) {
+        int sa = blend_factor(win_factor(g->blend_srca)), da = blend_factor(win_factor(g->blend_dsta));
+        set_reg(R_BLEND_ALPHA, sa < 0 || da < 0 || (sa == s && da == d) ? 0 : 1 | (sa << 1) | (da << 5) | (e << 9));
+    }
     set_reg(R_BLEND_COLOR, rgba_pack(g->blend_color));
 }
 
@@ -729,7 +741,7 @@ void pnd_gl_create(pnd_dev *dev, const pnd_gl_config *cfg)
     default_texgen(&g->tg[1]);
     g->cull_face = GL_BACK, g->front_face = GL_CCW, g->depth_func = GL_LESS, g->depth_mask = 1;
     g->poly_mode[0] = g->poly_mode[1] = GL_FILL;
-    g->blend_src = GL_ONE, g->blend_dst = GL_ZERO, g->blend_eq = GL_FUNC_ADD;
+    g->blend_src = g->blend_srca = GL_ONE, g->blend_dst = g->blend_dsta = GL_ZERO, g->blend_eq = GL_FUNC_ADD;
     g->alpha_func = GL_ALWAYS;
     g->st_func = GL_ALWAYS, g->st_cmask = 0xFF, g->st_wmask = 0xFF;
     g->st_sfail = g->st_dpfail = g->st_dppass = GL_KEEP;
@@ -1493,22 +1505,25 @@ void glDepthMask(GLboolean flag)
 void glBlendFunc(GLenum src, GLenum dst)
 {
     LISTED(L_BLEND_FUNC, src, dst);
-    g->blend_src = src, g->blend_dst = dst;
+    g->blend_src = g->blend_srca = src, g->blend_dst = g->blend_dsta = dst;
     sync_blend();
 }
 
-/* OpenGL 1.4's: the core has one pair of factors for color and alpha (SPEC 0x09 BLEND), so the color pair
- * holds for alpha too, and GL_EXT_blend_func_separate is not announced (0.5.73). A note the first time the
- * alpha pair differs, for a port that counts on it (a second pass with the color mask off does it) */
+/* OpenGL 1.4's and GL_EXT_blend_func_separate's: alpha with factors of its own, from core 1.7.0 on (identity
+ * level 22: BLEND_ALPHA, SPEC D58; driver 0.5.86). A core before it has one pair for color and alpha, so the
+ * color pair holds for alpha too and the extension is not announced (0.5.73): a note the first time the alpha
+ * pair differs there, for a port that counts on it (a second pass with the color mask off does it) */
 void glBlendFuncSeparate(GLenum src, GLenum dst, GLenum srca, GLenum dsta)
 {
     static int said;
-    if (!said && (srca != src || dsta != dst)) {
+    LISTED(L_BLEND_FUNC, src, dst, srca, dsta);
+    if (!said && !alpha_factors() && (srca != src || dsta != dst)) {
         said = 1;
         fprintf(stderr, "pinedra: glBlendFuncSeparate: the alpha factors (0x%x, 0x%x) are not the color ones and are "
-                "not applied: the GPU blends alpha with the color factors\n", srca, dsta);
+                "not applied: this core blends alpha with the color factors (core 1.7.0 has alpha's own)\n", srca, dsta);
     }
-    glBlendFunc(src, dst);
+    g->blend_src = src, g->blend_dst = dst, g->blend_srca = srca, g->blend_dsta = dsta;
+    sync_blend();
 }
 
 void glBlendEquation(GLenum eq) { g->blend_eq = eq; sync_blend(); }
@@ -2394,7 +2409,7 @@ typedef struct {
     double user_plane[MAX_CLIP_PLANES][4];
     GLenum alpha_func;
     double alpha_ref;
-    GLenum blend_src, blend_dst, blend_eq;
+    GLenum blend_src, blend_dst, blend_eq, blend_srca, blend_dsta;
     double blend_color[4];
     GLenum logic_op;
     int color_mask[4];
@@ -2453,7 +2468,8 @@ static void attrib_groups(attrib *a, int save)
         F(matrix_mode), F(user_plane),
             CAPS(CAPB(CAP_NORMALIZE) | CAPB(CAP_RESCALE_NORMAL) | (((1u << MAX_CLIP_PLANES) - 1) << CAP_CLIP0));
     if (m & GL_COLOR_BUFFER_BIT)
-        F(alpha_func), F(alpha_ref), F(blend_src), F(blend_dst), F(blend_eq), F(blend_color), F(logic_op),
+        F(alpha_func), F(alpha_ref), F(blend_src), F(blend_dst), F(blend_srca), F(blend_dsta), F(blend_eq), F(blend_color),
+            F(logic_op),
             F(color_mask), F(clear_color), CAPS(CAPB(CAP_ALPHA_TEST) | CAPB(CAP_BLEND) | CAPB(CAP_COLOR_LOGIC_OP));
     if (m & GL_TEXTURE_BIT)
         F(unit_tex), F(env), F(tg), F(texgen_on), F(active_unit), CAPS(CAPB(CAP_TEX2D0) | CAPB(CAP_TEX2D1));

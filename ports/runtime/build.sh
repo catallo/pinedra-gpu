@@ -129,6 +129,10 @@ done
 $CC -shared $ARCH -Wl,-soname,libGL.so.1 -Wl,--version-script=/repo/ports/runtime/libGL.map -Wl,--no-undefined \
     -o /w/runtime/lib/libGL.so.1 ./*.o -lm -lpthread -ldl
 ln -sf libGL.so.1 /w/runtime/lib/libGL.so
+# what the library exports are GL functions, the two of GLU it has and the calls of the driver itself: the version script takes
+# every name that begins with gl, a helper so named by mistake too, and a name once released stays
+bad=$(arm-linux-gnueabihf-nm -D --defined-only /w/runtime/lib/libGL.so.1 | awk "\$2 == \"T\" && \$3 !~ /^(glu?[A-Z]|pnd_gl_)/ { print \$3 }")
+[ -z "$bad" ] || { echo "libGL.so.1 exports what is neither a GL or GLU function nor a pnd_gl_ call: $bad"; exit 1; }
 
 echo "=== segv_report.so (ports/tools: where a game died, preloaded by launch.sh)"
 $CC -shared -fPIC -O2 -Wall -Wextra $ARCH -o /w/runtime/lib/segv_report.so /repo/ports/tools/segv_report.c

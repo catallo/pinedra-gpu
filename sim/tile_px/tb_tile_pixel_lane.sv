@@ -10,7 +10,7 @@ module tb_tile_pixel_lane;
 
     logic st_wr = 0;
     logic [1:0] st_slot = 0;
-    logic [31:0] st_depth = 0, st_stencil_func = 0, st_stencil_op = 0, st_blend = 0, st_blend_color = 0, st_logic = 0;
+    logic [31:0] st_depth = 0, st_stencil_func = 0, st_stencil_op = 0, st_blend = 0, st_blend_alpha = 0, st_blend_color = 0, st_logic = 0;
     logic [31:0] st_multisample = 0;
     logic st_msaa = 0;
     logic [3:0] st_color_mask = 0;
@@ -70,7 +70,7 @@ module tb_tile_pixel_lane;
         string tag;
         int a, sl, cv, ms;
         logic [31:0] c [4], zz [4];
-        logic [31:0] r0, r1, r2, r3, r4, r5, r6, r7, col;
+        logic [31:0] r0, r1, r2, r3, r4, r5, r6, r7, r8, col;
         logic [95:0] zh;
         logic [127:0] ec [512], ez [512];
         fd = $fopen("vectors.txt", "r");
@@ -95,12 +95,12 @@ module tb_tile_pixel_lane;
                     ez[a] = {zz[3], zz[2], zz[1], zz[0]};
                 end
             end else if (tag == "S") begin
-                rc = $fscanf(fd, "%d %h %h %h %h %h %h %h %h %d", sl, r0, r1, r2, r3, r4, r5, r6, r7, ms);
+                rc = $fscanf(fd, "%d %h %h %h %h %h %h %h %h %d %h", sl, r0, r1, r2, r3, r4, r5, r6, r7, ms, r8);
                 dir_we <= 0; direct <= 0;
                 tick();
                 while (busy) begin tick(); waits++; end
                 st_wr <= 1; st_slot <= 2'(sl); st_depth <= r0; st_stencil_func <= r1; st_stencil_op <= r2;
-                st_blend <= r3; st_blend_color <= r4; st_logic <= r5; st_color_mask <= 4'(r6);
+                st_blend <= r3; st_blend_alpha <= r8; st_blend_color <= r4; st_logic <= r5; st_color_mask <= 4'(r6);
                 st_multisample <= r7; st_msaa <= ms[0];
                 tick();
                 st_wr <= 0;

@@ -428,7 +428,8 @@ module dut_tile_pixel_lane (input logic clk, input logic [804:0] d, output logic
     tile_pixel_lane u (
         .clk(clk), .rst(1'b0),
         .st_wr(d[0]), .st_slot(d[2:1]), .st_depth(d[34:3]), .st_stencil_func(d[66:35]), .st_stencil_op(d[98:67]),
-        .st_blend(d[130:99]), .st_blend_color(d[162:131]), .st_logic(d[194:163]), .st_color_mask(d[198:195]),
+        .st_blend(d[130:99]), .st_blend_alpha(d[98:67]),     // alpha's own factors: the stencil op's bits again
+        .st_blend_color(d[162:131]), .st_logic(d[194:163]), .st_color_mask(d[198:195]),
         .st_multisample(d[230:199]), .st_msaa(d[231]),
         .op_valid(d[232]), .op_ready(q[0]), .op_addr({d[643], d[241:233]}), .op_color(d[273:242]), .op_z(d[369:274]),
         .op_cov(d[373:370]), .op_slot(d[375:374]), .busy(q[1]),

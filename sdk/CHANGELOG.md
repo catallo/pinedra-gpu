@@ -25,6 +25,36 @@ documentation or examples too, so a number always names one SDK. The core has it
 listed in each release's `VERSIONS` (a new core comes with a new driver version). The driver is
 still at 0.5: version 1.0.0 is the one that freezes `pinedra.h`.
 
+## 0.5.86 (2026-12-26)
+
+A new core, 1.7.0, and the driver for it. The driver also runs on the older cores, where it does what 0.5.85
+did. What is new below needs the core of this release.
+
+- **Your game's own lines in MiSTer's OSD.** A text file names your game's options and actions.
+  `standalone/pinedra_osd.py` puts them into the core's menu before your program starts, and the program finds
+  the player's choices in its environment, or asks while it runs with `pnd_gl_osd_value` and
+  `pnd_gl_osd_pressed` (`include/pinedra.h`). MiSTer keeps the choices with its own "Save settings", as for any
+  core. A port no longer needs a build of MiSTer's main program of its own to have options in the OSD.
+  `standalone/launcher.sh` takes the file as a third part of a line in `launcher.txt`
+  (`docs/08-shipping.md`, "The game's own lines in the OSD").
+- **`glBlendFuncSeparate` with alpha's own factors.** The core blends alpha with a pair of its own, and the
+  extension string has `GL_EXT_blend_func_separate`. A port that drew its layers a second time for their alpha,
+  with the color mask off, can drop that pass where the extension is listed. On an older core the color
+  factors hold for alpha as before, and the extension is not listed (`docs/03-opengl.md`).
+- **A three-point texture filter**, by Turbochop: with `PND_THREE_POINT=1` the core draws `GL_LINEAR` textures
+  with three-point interpolation inside each mip level, the look of the Nintendo 64. Bilinear stays the
+  default (`docs/06-environment.md`).
+- **The OSD on a turned screen.** With `osd_rotate` in MiSTer.ini the core draws MiSTer's OSD turned, for a
+  screen that stands on its side. Before, the menu lay on its side over a Pinedra game.
+- **A fixed frame rate leaves a Direct Video picture alone.** `PND_HZ` with a rate other than 60 switched HDMI
+  to a 1080p mode whenever the screen's EDID lists one. With `direct_video` in MiSTer.ini that took the
+  picture from a CRT behind a DAC. The driver now reads MiSTer.ini and leaves the mode alone there.
+- **480i and 576i:** the field sync begins at a line sync or half a line before one, and both fields have the
+  same count of lines above the picture. With Direct Video the picture's last line is no longer left out in
+  every other field.
+- The core is 1.7.0, at 125 MHz (`core/Pinedra SDK.rbf`) and at 100 MHz (`core/Pinedra SDK 100 MHz.rbf`).
+  It reports interface level 22.
+
 ## 0.5.85 (2026-12-25)
 
 For ports shipped on their own. The driver is 0.5.84's under the new number, and the core is 1.6.3, as in 0.5.84.

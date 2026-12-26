@@ -433,7 +433,7 @@ module tile_renderer #(
             tile_pixel_lane u_lane (
                 .clk(clk), .rst(rst),
                 .st_wr(st_wr), .st_slot(nsl), .st_depth(regs[3]), .st_stencil_func(regs[6]), .st_stencil_op(regs[7]),
-                .st_blend(regs[9]), .st_blend_color(regs[10]), .st_logic(regs[11]), .st_color_mask(regs[12][3:0]),
+                .st_blend(regs[9]), .st_blend_alpha(regs[28]), .st_blend_color(regs[10]), .st_logic(regs[11]), .st_color_mask(regs[12][3:0]),
                 .st_multisample(regs[15]), .st_msaa(msaa),
                 .op_valid(fifo_dvalid[l] && !kill), .op_ready(lane_ready[l]),
                 .op_addr(fifo_dout[l][143:134]), .op_color(fifo_dout[l][133:102]), .op_z(fifo_dout[l][101:6]),

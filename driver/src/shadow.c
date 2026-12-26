@@ -28,7 +28,7 @@ typedef struct {
     int active_unit;
     GLuint unit_tex[2];
     GLenum env_mode[2];
-    GLenum blend_src, blend_dst;
+    GLenum blend_src, blend_dst, blend_srca, blend_dsta;
     double viewport[4], vp_scale[2], vp_user[4];
     int safe;
     double light_pos[8][4];
@@ -46,7 +46,7 @@ static shadow sh;
 
 typedef struct {
     GLbitfield mask;
-    GLenum matrix_mode, blend_src, blend_dst;
+    GLenum matrix_mode, blend_src, blend_dst, blend_srca, blend_dsta;
     GLuint unit_tex[2];
     GLenum env_mode[2];
     int active_unit;
@@ -134,7 +134,7 @@ void shadow_start(void)
     sh.active_unit = g->active_unit;
     for (int u = 0; u < 2; u++)
         sh.unit_tex[u] = g->unit_tex[u], sh.env_mode[u] = g->env[u].mode;
-    sh.blend_src = g->blend_src, sh.blend_dst = g->blend_dst;
+    sh.blend_src = g->blend_src, sh.blend_dst = g->blend_dst, sh.blend_srca = g->blend_srca, sh.blend_dsta = g->blend_dsta;
     memcpy(sh.viewport, g->viewport, sizeof sh.viewport);
     sh.vp_scale[0] = g->cfg.vp_scale[0], sh.vp_scale[1] = g->cfg.vp_scale[1];
     memcpy(sh.vp_user, g->vp_user, sizeof sh.vp_user);
@@ -376,13 +376,13 @@ void shadow_glTexEnviv(GLenum target, GLenum pname, const GLint *v)
 void shadow_glBlendFunc(GLenum src, GLenum dst)
 {
     SLISTED(L_BLEND_FUNC, src, dst);
-    sh.blend_src = src, sh.blend_dst = dst;
+    sh.blend_src = sh.blend_srca = src, sh.blend_dst = sh.blend_dsta = dst;
 }
 
 void shadow_glBlendFuncSeparate(GLenum src, GLenum dst, GLenum srca, GLenum dsta)
 {
-    (void)srca, (void)dsta;
-    shadow_glBlendFunc(src, dst);
+    SLISTED(L_BLEND_FUNC, src, dst, srca, dsta);
+    sh.blend_src = src, sh.blend_dst = dst, sh.blend_srca = srca, sh.blend_dsta = dsta;
 }
 
 void shadow_glViewport(GLint x, GLint y, GLsizei w, GLsizei h)
@@ -458,7 +458,7 @@ static void groups(sattrib *a, int save)
     if (m & GL_TRANSFORM_BIT)
         F(matrix_mode);
     if (m & GL_COLOR_BUFFER_BIT)
-        F(blend_src), F(blend_dst);
+        F(blend_src), F(blend_dst), F(blend_srca), F(blend_dsta);
     if (m & GL_TEXTURE_BIT)
         F(unit_tex), F(env_mode), F(active_unit), F(texgen_on);
     if (m & GL_LIST_BIT)
@@ -605,7 +605,9 @@ static void replay(const scall *c)
     case L_FRUSTUM: shadow_glFrustum(a[0], a[1], a[2], a[3], a[4], a[5]); break;
     case L_BIND_TEXTURE: shadow_glBindTexture(e0, (GLuint)a[1]); break;
     case L_ACTIVE_TEXTURE: shadow_glActiveTexture(e0); break;
-    case L_BLEND_FUNC: shadow_glBlendFunc(e0, e1); break;
+    case L_BLEND_FUNC:
+        if (c->n == 4) shadow_glBlendFuncSeparate(e0, e1, (GLenum)a[2], (GLenum)a[3]); else shadow_glBlendFunc(e0, e1);
+        break;
     case L_COLOR: shadow_glColor4d(a[0], a[1], a[2], a[3]); break;
     case L_TEXENVI: shadow_glTexEnvi(e0, e1, (GLint)a[2]); break;
     case L_TEXENVF: shadow_glTexEnvf(e0, e1, f[2]); break;
@@ -681,8 +683,10 @@ int shadow_query(GLenum pname, double *v)
     case GL_MATRIX_MODE: v[0] = sh.matrix_mode; return 1;
     case GL_LIST_INDEX: v[0] = sh.list_compiling; return 1;
     case GL_LIST_BASE: v[0] = sh.list_base; return 1;
-    case GL_BLEND_SRC: v[0] = sh.blend_src; return 1;
-    case GL_BLEND_DST: v[0] = sh.blend_dst; return 1;
+    case GL_BLEND_SRC: case GL_BLEND_SRC_RGB: v[0] = sh.blend_src; return 1;
+    case GL_BLEND_DST: case GL_BLEND_DST_RGB: v[0] = sh.blend_dst; return 1;
+    case GL_BLEND_SRC_ALPHA: v[0] = sh.blend_srca; return 1;
+    case GL_BLEND_DST_ALPHA: v[0] = sh.blend_dsta; return 1;
     case GL_CURRENT_COLOR:              /* as floats or doubles only (entry.c) */
         memcpy(v, sh.cur_color, sizeof sh.cur_color);
         return 4;

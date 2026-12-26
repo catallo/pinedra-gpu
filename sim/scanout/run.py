@@ -211,13 +211,14 @@ def reference(mode, args, nfields, first):
     # the position (doc/CORE.md section 7): the syncs move against the picture; pixels nearer
     # than 2 before or 24 (31 kHz: 16) after the line sync blank, the line before the field
     # sync and the lines after it, and the first lines of a field that follow the field sync
-    # by fewer than 8 (31 kHz: 16) lines (counted in the shorter field)
+    # by fewer than 8 (31 kHz: 16) lines (counted in the shorter field; interlaced, the sync
+    # ends inside its last line, which is not counted)
     dx, dy = 2 * args.get('hpos', 0), args.get('vpos', 0)
     hsb, hse, vsb, vse = hsb - dx, hse - dx, vsb - dy, vse - dy
     hg_b = hsb - 2
     hg_w = max(0, hse + (16 if m31 else 24) - htot)
     vg_b = vsb - 1
-    vg_t = max(0, (16 if m31 else 8) - ((vtot - 1 if il else vtot) - vse))
+    vg_t = max(0, (16 if m31 else 8) - ((vtot - 2 if il else vtot) - vse))
     w, h = args.get('w', 640), args.get('h', 480)
     stride, base = args.get('stride', 2560), args.get('base', 0x30000000)
     blank = w == 0 or h == 0
@@ -260,8 +261,11 @@ def reference(mode, args, nfields, first):
                 if not started:
                     continue
                 hs = hsb <= x < hse
-                if il and f:
-                    vs = (v == vsb - 1 and x >= hhalf) or (vsb - 1 < v < vse - 1) or (v == vse - 1 and x < hhalf)
+                if il:
+                    # interlaced (core 1.6.5): the field sync begins and ends with a line sync's
+                    # beginning, in the field of the lower lines half a line before that place
+                    vsx = hsb - hhalf if f else hsb
+                    vs = (v == vsb and x >= vsx) or (vsb < v < vse) or (v == vse and x < vsx)
                 else:
                     vs = vsb <= v < vse
                 rgb = hsh((row + 4 * sxs[x]) & M) & 0xFFFFFF if de and not blank else 0

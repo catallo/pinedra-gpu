@@ -49,6 +49,18 @@
 // the framework's direct video to HDMI needs. The fetch and the lines stay as
 // they are; the field syncs' half line in the interlaced modes too.
 //
+// The field sync's place in a line. Progressive, it begins and ends where a
+// line begins (h 0). Interlaced (core 1.6.5), it begins and ends with a line
+// sync's beginning in the field of the upper lines, and half a line before
+// that place in the field of the lower lines: what tells the two fields apart
+// to whatever looks at the syncs as numbers (a receiver behind direct video;
+// MiSTer's cores send theirs so, through its video_cleaner), and the composite
+// sync's edges then all lie on the half-line grid. Until 1.6.4 the interlaced
+// field syncs began where a line begins too, and half a line before that:
+// both the line's blanking (130 pixels) away from that grid. (A report of
+// 480i jumping on an arcade monitor behind a direct video board, 240p steady
+// there, led to the change.)
+//
 // Line l of a field is fetched into half l & 1 of a two-line buffer while
 // line l - 1 is shown, line 0 in the vertical blank. The mode, the position
 // and the framebuffer are taken at the end of each field's active lines.
@@ -110,8 +122,8 @@ module scanout #(
     logic       m31, mil, blank;
     logic       mhalf;                // 15 kHz: the line half a pixel longer (cfg_scan's ld odd)
     logic [1:0] mbl;                  // cfg_blend as it holds for this field (0 unless interlaced and narrow enough)
-    logic [9:0] h_tot, hs_b, hs_e, h_half, hg_b, hg_w;
-    logic [9:0] v_act, v_tot, vs_b, vs_e, vs_b1, vs_e1, v_out, vg_b, vg_t;
+    logic [9:0] h_tot, hs_b, hs_e, hg_b, hg_w;
+    logic [9:0] v_act, v_tot, vs_b, vs_e, vs_h1, v_out, vg_b, vg_t;
     logic [31:0] l_base;
     logic [11:0] l_w, l_h;
     logic [13:0] l_stride;
@@ -170,9 +182,9 @@ module scanout #(
     wire signed [11:0] s_vsb = $signed({2'b00, bvsb}) - dy;
     wire signed [11:0] s_vse = $signed({2'b00, bvse}) - dy;
     // the lines from the field sync's end to the shorter field's end, and the guard's lines the
-    // next field misses of them
+    // next field misses of them (interlaced, the sync ends inside the line s_vse: a line less)
     wire signed [11:0] s_vgt = (b31 ? 12'sd16 : 12'sd8)
-                             - ($signed({2'b00, bvtot}) - (bil ? 12'sd1 : 12'sd0) - s_vse);
+                             - ($signed({2'b00, bvtot}) - (bil ? 12'sd2 : 12'sd0) - s_vse);
     logic [9:0] p_hsb, p_hse, p_hgw, p_vsb, p_vse, p_vgt;
     logic       q31, qil, qhalf;
     logic [9:0] qvact, qhtot, qvtot;
@@ -231,14 +243,12 @@ module scanout #(
                 hs_e  <= p_hse;
                 hg_b  <= p_hsb - 10'd2;                      // the picture blank from here ...
                 hg_w  <= p_hgw;                              // ... and before this
-                h_half <= q31 ? 10'd400 : qhtot >> 1;
                 mhalf <= qhalf;
                 v_act <= qvact;
                 v_tot <= qvtot;
                 vs_b  <= p_vsb;
                 vs_e  <= p_vse;
-                vs_b1 <= p_vsb - 10'd1;                      // the field of the lower lines: a half line earlier
-                vs_e1 <= p_vse - 10'd1;
+                vs_h1 <= p_hsb - (qhtot >> 1);               // the field of the lower lines: half a line before the line sync
                 vg_b  <= p_vsb - 10'd1;                      // lines blank from here ...
                 vg_t  <= p_vgt;                              // ... and before this
                 v_out <= qil ? {qvact[8:0], 1'b0} : qvact;
@@ -249,10 +259,10 @@ module scanout #(
         end
         if (rst) begin
             m31 <= 1'b1; mil <= 1'b0; blank <= 1'b1; mbl <= 2'd0; mhalf <= 1'b0; stl <= 2'd0; retimed <= 1'b0;
-            h_tot <= 10'd794; hs_b <= 10'd653; hs_e <= 10'd749; h_half <= 10'd400;
+            h_tot <= 10'd794; hs_b <= 10'd653; hs_e <= 10'd749;
             hg_b <= 10'd651; hg_w <= 10'd0;
             v_act <= 10'd480; v_tot <= 10'd525; vs_b <= 10'd490; vs_e <= 10'd492;
-            vs_b1 <= 10'd489; vs_e1 <= 10'd491; v_out <= 10'd480; vg_b <= 10'd489; vg_t <= 10'd0;
+            vs_h1 <= 10'd256; v_out <= 10'd480; vg_b <= 10'd489; vg_t <= 10'd0;
             h <= 10'd792; v <= 10'd479; fld <= 1'b0; nfld <= 1'b0;
         end
     end
@@ -300,13 +310,16 @@ module scanout #(
     logic        a_de, a_hs, a_vs, a_f1, a_sel;
     wire  [10:0] hsum = {1'b0, hacc} + {1'b0, rh};
     wire         hcarry = (hsum >= 11'(ACT_W));
+    // interlaced: where in its lines the field sync begins and ends (the line sync's beginning, or half
+    // a line before it)
+    wire  [9:0]  vs_h = fld ? vs_h1 : hs_b;
 
     always_ff @(posedge clk) begin
         if (ce) begin
             a_de  <= (h < ACT_W) && (v < v_act) && (h < hg_b) && (h >= hg_w) && (v < vg_b) && (v >= vg_t);
             a_hs  <= (h >= hs_b) && (h < hs_e);
-            a_vs  <= (mil && fld) ? ((v == vs_b1 && h >= h_half) || (v > vs_b1 && v < vs_e1) || (v == vs_e1 && h < h_half))
-                                  : (v >= vs_b && v < vs_e);
+            a_vs  <= mil ? ((v == vs_b && h >= vs_h) || (v > vs_b && v < vs_e) || (v == vs_e && h < vs_h))
+                         : (v >= vs_b && v < vs_e);
             a_f1  <= fld;
             a_sel <= sx[0];
             lb_ra <= {v[0], sx[10:1]};

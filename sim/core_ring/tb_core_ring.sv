@@ -76,6 +76,9 @@ module tb_core_ring;
     logic [36:0] pad_ev = '0;
     logic [63:0] status = '0;
     logic [15:0] osd_hide;                 // identity level 16: nothing hidden or held here
+    logic        str_we;                 // a program's OSD lines for the framework's string
+    logic [9:0]  str_wa;
+    logic [7:0]  str_wd;
     logic        pic_fill;                 // core 1.5.0: Full screen (option bit 7), not used here
     logic        opt_set;
     logic [63:0] opt_new;

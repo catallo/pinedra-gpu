@@ -15,14 +15,20 @@
 
 module core_top #(
     parameter logic [31:0] CTRL = 32'h3100_0000,
-    parameter logic [31:0] VERSION = 32'd21,     // identity level (doc/CORE.md §6): 21 = core 1.6.3
+    parameter logic [31:0] VERSION = 32'd22,     // identity level (doc/CORE.md §6): 22 = core 1.7.0
     // the core's version (SemVer, doc/DISTRIBUTION.md "Versions"), written after reset with the
     // identity into the control block's 0x58 (level 15 on): the V line of fpga/confstr/pinedra.txt
     // says the same, which fpga/mkconfstr.py checks at every compile. A new number is a new
     // design: it is set before a seed sweep, not after
     parameter logic [15:0] VER_MAJOR = 16'd1,
-    parameter logic [15:0] VER_MINOR = 16'd6,
-    parameter logic [15:0] VER_PATCH = 16'd3,     // 1.6.3: the analog path takes the scanout's pixels where they start (vid_pe)
+    parameter logic [15:0] VER_MINOR = 16'd7,     // 1.7.0 (identity level 22): a program's own lines in the OSD (cmd_proc.sv, the
+                                                  // framework's string) and the interface level's word at 0xC0; three points within
+                                                  // a texture level on request (descriptor word 1 bit 27, tex_filter.sv); the 1.6.5
+                                                  // work, which was never released by itself, and one W18 for both fields (vid_meter.sv)
+    parameter logic [15:0] VER_PATCH = 16'd0,     // 1.6.5: the interlaced modes' field sync begins with a line sync's beginning, or half
+                                                  // a line before one (scanout.sv). 1.6.4 was a test core only (equalizing pulses in the
+                                                  // interlaced composite sync: no effect where it was tried, not kept). 1.6.3: the
+                                                  // analog path takes the scanout's pixels where they start (vid_pe)
                                                   // falls, as MiSTer's (I/O boards' DAC: static with 1.6.1). 1.6.1: an I/O board with an expander (A/V Pro 9.2): the
                                                   // sound pins from registers in their I/O cells, the mode
                                                   // switch after two agreeing reads (fpga/own, as MiSTer's
@@ -90,6 +96,11 @@ module core_top #(
     output logic [15:0] osd_hide,
     output logic        opt_set,
     output logic [63:0] opt_new,
+    // a program's own OSD lines (identity level 22), a character a clock for the framework's string (cmd_proc.sv,
+    // CTRL + 0x3000 and 0x60 [23:16])
+    output logic        str_we,
+    output logic [9:0]  str_wa,
+    output logic [7:0]  str_wd,
     // "Full screen" (option bit 7, the OSD's Video page; core 1.5.0): the framework reports no aspect
     // ratio for the picture while it is 1, so MiSTer's scaler fills the HDMI mode with it
     // (doc/FRAMEWORK_INTERFACE.md section 26); the analog scanout does not change
@@ -339,8 +350,12 @@ module core_top #(
     logic [11:0] clr_x0, clr_y0, clr_x1, clr_y1;
     logic [2:0]  clr_mask;
     logic [15:0] clr_state;
+    // the interface level of this file and the files it instantiates, in the GL core's numbering: the GL
+    // core's own level, and what a variant built with them tells every program but its own driver
+    // (doc/CORE.md section 6, "Levels"). It rises here with the GL core's level, for every variant at once
+    localparam logic [15:0] IFACE = 16'd22;
     cmd_proc #(.CTRL(CTRL), .VERSION(VERSION), .RELEASE({VER_MAJOR, VER_MINOR, VER_PATCH}),
-        .CLK_MHZ(CLK_MHZ == 100 ? 16'd0 : 16'(CLK_MHZ)), .POLL(POLL), .ES2(ES2)) u_cp (
+        .CLK_MHZ(CLK_MHZ == 100 ? 16'd0 : 16'(CLK_MHZ)), .IFACE(IFACE), .POLL(POLL), .ES2(ES2)) u_cp (
         .clk, .rst, .m_rd(m_rd[1]), .m_we(m_we[1]), .m_addr(m_addr[1]), .m_bcnt(m_bcnt[1]), .m_din(m_din[1]),
         .m_be(m_be[1]), .m_busy(m_busy[1]), .m_dout(dq_cp), .m_dout_ready(m_rdy[1]),
         .r_start, .r_desc, .r_done, .r_bad, .r_cycles(st_cyc),
@@ -350,7 +365,7 @@ module core_top #(
         .clr_valid, .clr_ready, .clr_x0, .clr_y0, .clr_x1, .clr_y1, .clr_mask, .clr_state,
         .fe_req, .fe_done, .table_base, .b_overflow, .b_ovf_clear, .st_stall, .st_underrun, .st_held,
         .frame_fb, .fb_hold, .fb_waited, .in_order, .alive, .analog_h, .analog_v, .analog_mix, .analog_set, .wait_max,
-        .osd_hide, .hold_v, .hold_m, .scan_cfg, .frame_busy(cp_busy)
+        .osd_hide, .hold_v, .hold_m, .scan_cfg, .frame_busy(cp_busy), .str_we, .str_wa, .str_wd
         );
 
     // The OSD's Video page (core 1.5.0, identity level 19; doc/CORE.md §7, "The OSD's Video page"): the

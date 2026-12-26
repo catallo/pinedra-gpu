@@ -31,6 +31,7 @@ CLEAR_COLOR = 0x18
 CLEAR_DEPTH = 0x19
 CLEAR_STENCIL = 0x1A
 FB_CONFIG = 0x1B
+BLEND_ALPHA = 0x1C          # alpha's own blend factors and equation (D58)
 NUM_REGS = 0x20
 
 RESET_VALUES = {
@@ -56,6 +57,7 @@ RESET_VALUES = {
     CLEAR_DEPTH: 0xFFFFFF,
     CLEAR_STENCIL: 0,
     FB_CONFIG: 1,
+    BLEND_ALPHA: 0,
 }
 
 # Format codes (SPEC §8.3)
@@ -181,6 +183,13 @@ class StateSnapshot:
     def blend(self):
         b = self.regs[BLEND]
         return (b & 1, (b >> 1) & 0xF, (b >> 5) & 0xF, (b >> 9) & 3)
+
+    def blend_alpha(self):
+        """The alpha channel's source factor, destination factor and equation: BLEND_ALPHA's when its
+        bit 0 is set, else BLEND's (§9.10.5)."""
+        a = self.regs[BLEND_ALPHA]
+        b = a if a & 1 else self.regs[BLEND]
+        return ((b >> 1) & 0xF, (b >> 5) & 0xF, (b >> 9) & 3)
 
     def logic_op(self):
         l = self.regs[LOGIC_OP]

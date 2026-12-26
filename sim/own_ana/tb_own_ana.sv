@@ -7,8 +7,13 @@
 //         (also of the core's retimed pulse, section 25, and of a change of its "Full screen"
 //         level, section 26), and that the words stay while main reads;
 //   11.2  composite sync: its leading edges keep the line's distance through the vertical
-//         sync; the pins' polarity; the YPbPr matrix; which picture goes out;
-//   9.4   direct video's made-up data enable.
+//         sync; interlaced as the scanout makes it since core 1.6.5 (fields of 263 and 262
+//         lines, 313 and 312; the vertical sync with a line sync's beginning in the longer
+//         field, half a line before one in the shorter), the one edge more is the shorter
+//         field's vertical sync, exactly half a line after a line's; the pins' polarity; the
+//         YPbPr matrix; which picture goes out;
+//   9.4   direct video's made-up data enable; interlaced as above, the same lines in both
+//         fields and every pixel of the picture among them.
 // With CLK125 defined (make run125) the core's clock is 125 MHz, as in the 125 MHz core (PND_CLK125):
 // the video clock a fifth of it, the scanout's registers changing every 5th clock (10th at 15 kHz), and
 // the meter's words of time still in cycles of 10 ns, so every expected value stays as it is.
@@ -44,10 +49,11 @@ module tb_own_ana;
 
     // ---- the core's video ----
     int PL = 4, HT = 794, HA = 640, HS0 = 653, HS1 = 749, VT = 525, VA = 480, VS0 = 490, VS1 = 492, V0 = 0;
-    bit IL = 0;
+    bit IL = 0, TI = 0;                              // TI: true interlace, as the scanout's (above)
     logic [23:0] rgb = 0;
     logic        hs = 0, vs = 0, de = 0, f1 = 0, v15k = 0;
     int          px = 0, ln = 0, sub = 0;
+    wire  int    vt_f = (TI && f1) ? VT - 1 : VT;    // lines in this field
     logic        ce = 1;
     function automatic logic [23:0] col(input int x, input int y);
         int unsigned h = 32'(x) * 32'h9E3779B1 + 32'(y) * 32'h85EBCA6B;
@@ -62,12 +68,13 @@ module tb_own_ana;
             sub <= 0;
             px <= (px == HT - 1) ? 0 : px + 1;
             if (px == HT - 1) begin
-                ln <= (ln == VT - 1) ? 0 : ln + 1;
-                if (ln == VT - 1 && IL) f1 <= ~f1;
+                ln <= (ln == vt_f - 1) ? 0 : ln + 1;
+                if (ln == vt_f - 1 && IL) f1 <= ~f1;
             end
             de  <= px < HA && ln >= V0 && ln < V0 + VA;
             hs  <= px >= HS0 && px < HS1;
-            if (px == HS0) vs <= ln >= VS0 && ln < VS1;
+            // (TI, the shorter field: half a line before the line sync's place)
+            if (px == ((TI && f1) ? HS0 - HT / 2 : HS0)) vs <= ln >= VS0 && ln < VS1;
             rgb <= (px < HA && ln >= V0 && ln < V0 + VA) ? col(px, ln) : 24'd0;
         end
         v15k <= PL == 8;
@@ -159,10 +166,18 @@ module tb_own_ana;
         if (vmeas[8] !== IL) err($sformatf("%s: interlaced %b", what, vmeas[8]));
         if (vmeas[15:9] != 0) err({what, ": bits that are to be 0"});
     endtask
+    // W18 after each of n fields: one number, whichever field has just ended
+    task automatic w18_fields(input string what, input int n, input int want);
+        repeat (n) begin
+            fields(1);
+            if (w16(18) != want) err($sformatf("%s: W18 is %0d after a field, %0d expected after every field", what, w16(18), want));
+        end
+    endtask
     task automatic video(input int pl, input int ht, input int ha, input int hs0, input int hs1,
-                         input int vt, input int va, input int vs0, input int vs1, input int v0, input bit il);
+                         input int vt, input int va, input int vs0, input int vs1, input int v0, input bit il,
+                         input bit ti = 0);
         @(negedge clk);
-        PL = pl; HT = ht; HA = ha; HS0 = hs0; HS1 = hs1; VT = vt; VA = va; VS0 = vs0; VS1 = vs1; V0 = v0; IL = il;
+        PL = pl; HT = ht; HA = ha; HS0 = hs0; HS1 = hs1; VT = vt; VA = va; VS0 = vs0; VS1 = vs1; V0 = v0; IL = il; TI = ti;
         px = 0; ln = 0; sub = 0;
         if (!il) f1 = 0;
     endtask
@@ -171,6 +186,7 @@ module tb_own_ana;
     logic cs_q = 0, hsd_q = 0, dhs_q = 0;
     int   cs_low = 0, vs_long = 0;                   // pixels the composite sync has been off; the vertical sync on
     int   since_hs = 0, n_cs_edges = 0, n_cs_in_vs = 0;
+    int   n_cs_half = 0;                             // TI: edges half a line after a line's (the shorter field's vertical sync)
     bit   cs_chk = 0;
     always @(posedge clk_vid) if (ce) begin
         cs_q <= d_hs; hsd_q <= hs;
@@ -183,8 +199,10 @@ module tb_own_ana;
             if (csync && vs && vs_long > 2 * HT && cs_low != HS1 - HS0)
                 err($sformatf("composite sync: a gap of %0d pixels inside the vertical sync, a sync is %0d", cs_low, HS1 - HS0));
             if (vs && csync) n_cs_in_vs++;
-            // the composite sync is a pixel behind the syncs
-            if (since_hs != 1) err($sformatf("composite sync begins %0d pixels after the line's sync began", since_hs - 1));
+            // the composite sync is a pixel behind the syncs; true interlace: the shorter field's
+            // vertical sync begins half a line after a line's sync, and the composite sync with it
+            if (TI && csync && f1 && vs && since_hs - 1 == HT - HT / 2) n_cs_half++;
+            else if (since_hs != 1) err($sformatf("composite sync begins %0d pixels after the line's sync began", since_hs - 1));
         end
     end
 
@@ -210,8 +228,17 @@ module tb_own_ana;
         end
     end
     logic [4:0] hs_hist = 0;
+    logic       de_q1 = 0;
+    bit         de_all = 0;                          // the mode's whole picture lies inside the data enable (60 Hz)
+    int         n_ti_de = 0;                         // TI: fields whose data enable was checked
     always @(posedge clk_vid) if (ce) begin
         hs_hist <= {hs_hist[3:0], hs};
+        // true interlace: every pixel of the picture goes out with the data enable, in both fields
+        // (480i. The 50 Hz modes have two blank lines before the field sync and the data enable ends
+        // three before it: their last line goes without it, at 576i as at 288p)
+        de_q1 <= de;
+        if (dv_chk && TI && de_all && de_q1 && !d_de) err($sformatf("direct video: a pixel of the picture without data enable, field %0d", f1));
+        if (dv_chk && TI && vs && !vs_qq) n_ti_de++;
         // the pixel that leaves now came one pixel ago: sync then, or within the four before it
         if (dv_chk && d_de && hs_hist != 0) err("direct video: data enable within four pixels of the horizontal sync");
         if (dv_chk && !d_de && hs_hist == 0 && first_on > 0 && dv_lines > 1 && dv_lines < last_on && !vs && !vs_qq)
@@ -359,6 +386,29 @@ module tb_own_ana;
         fields(4);
         check_meter("480i");
         dv_chk = 1; fields(3); dv_chk = 0;
+        // true interlace, as the scanout makes it since core 1.6.5: 480i and 576i, the composite
+        // sync's edges and direct video's data enable (the first fields set the counts up)
+        begin
+            int h0;
+            video(8, 794, 640, 664, 722, 263, 240, 243, 246, 0, 1, 1);
+            csync = 1;
+            fields(4);
+            h0 = n_cs_half;
+            cs_chk = 1; dv_chk = 1; de_all = 1;
+            w18_fields("480i", 6, 16);               // 17 after the longer field's sync, 16 after the shorter one's: 16
+            cs_chk = 0; dv_chk = 0; de_all = 0;
+            if (n_cs_half - h0 != 3) err($sformatf("480i: %0d composite sync edges at the half line in 6 fields, 3 expected", n_cs_half - h0));
+            video(8, 800, 640, 666, 725, 313, 288, 290, 293, 0, 1, 1);
+            fields(4);
+            h0 = n_cs_half;
+            cs_chk = 1; dv_chk = 1;
+            w18_fields("576i", 6, 19);               // 20 and 19: 19
+            cs_chk = 0; dv_chk = 0;
+            if (n_cs_half - h0 != 3) err($sformatf("576i: %0d composite sync edges at the half line in 6 fields, 3 expected", n_cs_half - h0));
+            if (n_ti_de < 10) err($sformatf("true interlace: the data enable checked in %0d fields", n_ti_de));
+            $display("true interlace: %0d half-line edges of the composite sync, the data enable checked in %0d fields", n_cs_half, n_ti_de);
+            csync = 0;
+        end
         // main reads: the words stay
         begin
             logic [287:0] v0;
