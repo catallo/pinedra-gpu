@@ -84,6 +84,7 @@ struct mf_screen {
    struct mf_hw *hw;
    bool debug, stats, sync, overflow, dot, early, narrow, grey, pack, link, astc, minmax;
    int parts, trace, less, direct, plain, dump, scaler, dedup, help;
+   bool sprites;
    int ahead;      /* PND_ES2_AHEAD: pictures the program may be ahead of the GPU by
                       without vertical sync, 1 or 2: screen() */
    int grab;       /* PND_ES2_GRAB=n: every nth picture to PND_ES2_GRAB_DIR */
@@ -270,7 +271,7 @@ struct mf_batch {
    const uint32_t *use; /* listed: the buffers' vertices, in the shader's order */
    bool clipped;
    int edge[4]; /* the viewport's pixels: from x, y, up to x, y without those */
-   bool late, listed;
+   bool late, listed, paired;
    uint8_t *need;
    unsigned first, nin;
    struct mf_attr at[16];
@@ -558,6 +559,9 @@ void mf_direct_renamed(const struct mf_batch *, const uint16_t *t, uint16_t *o,
 void mf_direct_vertices(struct mf_context *, const struct mf_prog *,
                         const int *src, uint8_t *, unsigned bytes,
                         const uint8_t *used);
+#if defined(__ARM_NEON)
+bool mf_direct_ones(const struct mf_batch *, int output);
+#endif
 bool mf_direct_within(const struct mf_batch *, int output, unsigned comp,
                       float lo, float hi);
 void mf_direct_clip(struct mf_context *, const uint16_t *tri, unsigned n);

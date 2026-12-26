@@ -563,6 +563,69 @@ guard(const struct mf_context *c, int axis)
  * layout (flat). PND_ES2_DEDUP=0: never, 1: without that */
 enum { DEDUP_MIN = 96 };
 
+/* A streaming sprite buffer often duplicates the two shared corners of
+ * every triangle pair. Compare all six words, including colour and UV.
+ * Use only the numbering of this draw, even if the client reuses a pointer.
+ * Both windings keep the original primitive order. */
+static inline bool
+sprite_equal(const uint8_t *a, const uint8_t *b)
+{
+   const uint8x16_t d = veorq_u8(vld1q_u8(a), vld1q_u8(b));
+   const uint8x8_t tail = veor_u8(vld1_u8(a + 16), vld1_u8(b + 16));
+   const uint8x8_t any = vorr_u8(vorr_u8(vget_high_u8(d), vget_low_u8(d)), tail);
+   return !vget_lane_u64(vreinterpret_u64_u8(any), 0);
+}
+
+static inline bool
+sprite_layout(const struct mf_batch *b)
+{
+   const struct mf_attr *a = b->at;
+   return b->nin == 3 && a[0].stride == 24 && a[1].stride == 24 &&
+          a[2].stride == 24 && a[0].f == PIPE_FORMAT_R32G32B32_FLOAT &&
+          a[1].f == PIPE_FORMAT_R32G32_FLOAT &&
+          a[2].f == PIPE_FORMAT_R8G8B8A8_UNORM &&
+          (uintptr_t)a[1].p == (uintptr_t)a[0].p + 16 &&
+          (uintptr_t)a[2].p == (uintptr_t)a[0].p + 12;
+}
+
+static unsigned
+sprite_pairs(struct mf_batch *b, unsigned first, unsigned count)
+{
+   if (count < 12 || count > 65535 || count % 6 || !sprite_layout(b))
+      return 0;
+   room(b, 0, 0, count);
+   if (!b->elts || !b->list)
+      return 0;
+   const uint8_t *p = b->at[0].p + (size_t)first * 24;
+   unsigned m = 0;
+   for (unsigned k = 0; k < count; k += 6, p += 144, m += 4) {
+      if (k + 12 < count)
+         __builtin_prefetch(p + 288);
+      uint16_t *t = b->elts + k;
+      if (sprite_equal(p + 72, p + 48) && sprite_equal(p + 120, p)) {
+         t[3] = m + 2;
+         t[5] = m;
+      } else if (sprite_equal(p + 72, p + 24) && sprite_equal(p + 120, p + 48)) {
+         t[3] = m + 1;
+         t[5] = m + 2;
+      } else {
+         return 0;
+      }
+      t[0] = m;
+      t[1] = m + 1;
+      t[2] = m + 2;
+      t[4] = m + 3;
+      b->list[m] = first + k;
+      b->list[m + 1] = first + k + 1;
+      b->list[m + 2] = first + k + 2;
+      b->list[m + 3] = first + k + 4;
+   }
+   b->from = b->elts;
+   b->use = b->list;
+   return m;
+}
+
+
 static inline uint32_t
 mix(uint32_t h, uint32_t w)
 {
@@ -843,12 +906,55 @@ dedup(struct mf_context *c, const uint32_t *gen, unsigned first, unsigned count)
    return n;
 }
 
+/* Four adjacent records in the shader's layout. The position and colour
+ * share a 16-byte load, with a separate load for the texture coordinates.
+ * The default fourth position component and missing texture components
+ * have already been set by varying(). */
+static inline void
+four_sprites(struct mf_context *c, unsigned v, unsigned who, float *in,
+             float *out)
+{
+   const struct mf_batch *b = &c->batch;
+   const uint8_t *p[4];
+#pragma GCC unroll 4
+   for (unsigned l = 0; l < 4; ++l) {
+      const unsigned k = MIN2(v + l, b->n - 1);
+      const unsigned idx = b->listed ? b->use[k] : b->first + k;
+      p[l] = b->at[0].p + (size_t)idx * 24;
+   }
+   const uint32x4x2_t ab = vtrnq_u32(vreinterpretq_u32_u8(vld1q_u8(p[0])),
+                                       vreinterpretq_u32_u8(vld1q_u8(p[1])));
+   const uint32x4x2_t cd = vtrnq_u32(vreinterpretq_u32_u8(vld1q_u8(p[2])),
+                                       vreinterpretq_u32_u8(vld1q_u8(p[3])));
+   const uint32x4_t x = vcombine_u32(vget_low_u32(ab.val[0]), vget_low_u32(cd.val[0]));
+   const uint32x4_t y = vcombine_u32(vget_low_u32(ab.val[1]), vget_low_u32(cd.val[1]));
+   const uint32x4_t z = vcombine_u32(vget_high_u32(ab.val[0]), vget_high_u32(cd.val[0]));
+   const uint32x4_t u = vcombine_u32(vget_high_u32(ab.val[1]), vget_high_u32(cd.val[1]));
+   const uint32x4x2_t uv = vuzpq_u32(
+      vreinterpretq_u32_u8(vcombine_u8(vld1_u8(p[0] + 16), vld1_u8(p[1] + 16))),
+      vreinterpretq_u32_u8(vcombine_u8(vld1_u8(p[2] + 16), vld1_u8(p[3] + 16))));
+   vst1q_f32(in, vreinterpretq_f32_u32(x));
+   vst1q_f32(in + 4, vreinterpretq_f32_u32(y));
+   vst1q_f32(in + 8, vreinterpretq_f32_u32(z));
+   vst1q_f32(in + 16, vreinterpretq_f32_u32(uv.val[0]));
+   vst1q_f32(in + 20, vreinterpretq_f32_u32(uv.val[1]));
+   const uint32x4_t m = vdupq_n_u32(255);
+   const float32x4_t s = vdupq_n_f32(1.0f / 255.0f);
+   vst1q_f32(in + 32, vmulq_f32(vcvtq_f32_u32(vandq_u32(u, m)), s));
+   vst1q_f32(in + 36,
+             vmulq_f32(vcvtq_f32_u32(vandq_u32(vshrq_n_u32(u, 8), m)), s));
+   vst1q_f32(in + 40,
+             vmulq_f32(vcvtq_f32_u32(vandq_u32(vshrq_n_u32(u, 16), m)), s));
+   vst1q_f32(in + 44, vmulq_f32(vcvtq_f32_u32(vshrq_n_u32(u, 24)), s));
+   mf_vs_four(c->vs, false, who, c->cb[0].data, c->cb[0].size, out);
+}
+
 struct shade {
    struct mf_context *c;
    struct kinds g;
    struct flat f[2];
    float *in[2];
-   bool kept;
+   bool kept, sprites;
    uint8_t any[2], every[2]; /* the planes that a vertex is beyond, and all */
 };
 static void
@@ -884,7 +990,9 @@ shade_part(void *data, unsigned from, unsigned to, unsigned who)
          __builtin_prefetch(o + 2 * b->step + 16 + 16 * pos, 1);
          __builtin_prefetch(o + 2 * b->step + 16 + 16 * pos + 8, 1);
       }
-      if (kept)
+      if (j->sprites)
+         four_sprites(c, v, who, j->in[who], o + 16);
+      else if (kept)
          four_flat(c, v, late, who, &j->f[who], o + 16);
       else
          four(c, v, late, who, &j->g, j->in[who], o + 16);
@@ -1070,6 +1178,7 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
    unsigned first = d->start, n = count;
    bool listed = false;
    b->flat = NULL;
+   b->paired = false;
    if (size) {
       elts = info->has_user_indices ? info->index.user
                                     : mf_resource(info->index.resource)->data;
@@ -1148,10 +1257,14 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
       if ((uint64_t)first + n > limit)
          return no(c, "vertices beyond the buffer");
       b->nin = nin;
-      const unsigned u = c->screen->dedup && info->mode == PIPE_PRIM_TRIANGLES &&
-                               count >= DEDUP_MIN
-                            ? dedup(c, gen, first, count)
-                            : 0;
+      unsigned u = 0;
+      if (c->screen->dedup && info->mode == PIPE_PRIM_TRIANGLES) {
+         if (c->screen->sprites)
+            u = sprite_pairs(b, first, count);
+         b->paired = u != 0;
+         if (!u && count >= DEDUP_MIN)
+            u = dedup(c, gen, first, count);
+      }
       if (u) {
          n = u;
          listed = true;
@@ -1191,6 +1304,7 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
       varying(b, reads, &j.g, j.in[w]);
       j.kept = flat(b, reads, j.in[w], &j.f[w]);
    }
+   j.sprites = c->screen->sprites && !j.kept && !late && sprite_layout(b);
    mf_share(c, n, VERTS, shade_part, &j);
    const uint8_t any = j.any[0] | j.any[1], every = j.every[0] & j.every[1];
    b->clipped = any != 0;
@@ -1260,7 +1374,7 @@ static void
 triangles_part(void *data, unsigned from, unsigned to, unsigned who)
 {
    const struct triangles *const j = data;
-   if (j->list) {
+   if (j->list && !j->b->paired) {
       struct mf_batch part = {.from = (const uint8_t *)j->b->from +
                                       3 * from * j->b->from_size,
                               .from_size = j->b->from_size,
@@ -1620,7 +1734,9 @@ vertices_part(void *data, unsigned from, unsigned to, unsigned who)
    const int *const src = j->src;
    const uint8_t *const used = j->used;
    const unsigned bytes = j->bytes;
-   uint8_t *o = j->o + b->renamed[from] * bytes;
+   /* No mask means all vertices, in order. No rename table was built,
+    * so each worker starts at its own original vertex number. */
+   uint8_t *o = j->o + (used ? b->renamed[from] : from) * bytes;
 #ifdef __arm__
    if (p->varyings <= 2) {
       int r[8];
@@ -1635,7 +1751,7 @@ vertices_part(void *data, unsigned from, unsigned to, unsigned who)
 #endif
    const float *s = b->soa + from / 4 * b->step;
    for (unsigned v = from; v < to; v += 4, s += b->step) {
-      if (v + 4 <= b->n) {
+      if (used && v + 4 <= b->n) {
          uint32_t m;
          memcpy(&m, used + v, 4);
          if (!m)
@@ -1660,7 +1776,7 @@ vertices_part(void *data, unsigned from, unsigned to, unsigned who)
          at += p->var[k].comps;
       }
       for (unsigned l = 0; l < MIN2(4, b->n - v); l++) {
-         if (!used[v + l])
+         if (used && !used[v + l])
             continue;
          /* whole lines of four, except where another piece's vertex may follow */
          if (v + 4 < to)
@@ -1672,7 +1788,7 @@ vertices_part(void *data, unsigned from, unsigned to, unsigned who)
       }
    }
 }
-/* the vertices marked in used for a program, each in the place b->renamed says.
+/* The marked vertices at b->renamed offsets, or all in order for NULL.
  * src: the shader's output for each varying, or -1 */
 void
 mf_direct_vertices(struct mf_context *c, const struct mf_prog *p,
@@ -1681,6 +1797,27 @@ mf_direct_vertices(struct mf_context *c, const struct mf_prog *p,
 {
    struct vertices j = {&c->batch, p, src, o, bytes, used};
    mf_share(c, c->batch.n, VERTS, vertices_part, &j);
+}
+
+/* A full RGBA varying is laid out as four consecutive vectors. Test the
+ * exact white value in one pass, using the same padded lanes as within().
+ * Reduce once per group instead of bouncing between ARM and NEON four times. */
+bool
+mf_direct_ones(const struct mf_batch *b, int output)
+{
+   if (output < 0 || (b->written[output] & 15) != 15)
+      return false;
+   const float *s = b->soa + 16 * (output + 1);
+   const float32x4_t one = vdupq_n_f32(1.0f);
+   for (unsigned v = 0; v < b->n; v += 4, s += b->step) {
+      const uint32x4_t rg = vandq_u32(vceqq_f32(vld1q_f32(s), one),
+                                      vceqq_f32(vld1q_f32(s + 4), one));
+      const uint32x4_t ba = vandq_u32(vceqq_f32(vld1q_f32(s + 8), one),
+                                      vceqq_f32(vld1q_f32(s + 12), one));
+      if (!all(vandq_u32(rg, ba)))
+         return false;
+   }
+   return true;
 }
 
 /* does the component keep within lo and hi in all vertices that are used? */

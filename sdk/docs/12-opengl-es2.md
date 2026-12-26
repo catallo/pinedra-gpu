@@ -235,6 +235,7 @@ Its own begin with `PND_ES2_`. The ones a port may want:
 | `PND_ES2_ASTC=0` | Don't offer ASTC, so that a program takes another format |
 | `PND_ES2_DEBUG=1` | Print shaders, and formats that were refused |
 | `PND_ES2_STATS=1` | A line for each picture, with the core's time for its last frame |
+| `PND_ES2_SPRITES=1` | Try the NEON path for moving sprites. Off by default. |
 | `PND_ES2_DIRECT=2` | Say once why a draw goes the long way |
 
 [The driver's README](https://github.com/catallo/pinedra-gpu/blob/main/driver/es2/README.md) has all of

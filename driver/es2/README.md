@@ -58,6 +58,25 @@ In CI on `main` and on pull requests that change the driver, `dev.c`, the ES2 pr
 On a MiSTer the same scenes, drawn by the core, equal the C model's in every byte; each pull request gives those
 results.
 
+### Comparing sprite draws on a MiSTer
+
+Build `tests/sprites.c` with the ARM EGL and GLESv2 headers and libraries from the ES2 build.
+Run it with the ES2 core active and the new driver in both runs. Leave the direct path and
+deduplication enabled.
+
+```sh
+mkdir before after
+PND_ES2_SPRITES=0 ./sprites before
+PND_ES2_SPRITES=1 ./sprites after
+cmp before/geometry.csv after/geometry.csv
+cmp before/geometry.bin after/geometry.bin
+```
+
+Each file of pixels contains 100 consecutive 96 × 96 RGBA8 images in CSV order. The cases include
+corners with equal positions but different UVs or colours, clipping, culling and draws spanning
+several vertex work units. A completely visible draw must use the original vertex offsets even
+if an earlier draw compacted its output.
+
 ## Settings
 
 | Variable | Meaning |
@@ -82,6 +101,7 @@ results.
 | `PND_ES2_PACK=0`, `PND_ES2_NARROW=0` | Each varying in a register of its own, also on a core of level 9; no instructions of one clock (level 8, for a grey colour level 10) |
 | `PND_ES2_DOT=0` | No dot product, also on a core of level 3 |
 | `PND_ES2_ASTC=0` | Do not offer ASTC textures, which Mesa decodes on the CPU (0.6 to 0.9 s for 1024 x 1024) |
+| `PND_ES2_SPRITES=1` | Read XYZ, UV and byte RGBA together for interleaved 24-byte vertices. Reuse two matching corners per triangle pair when deduplication is enabled. Off by default. |
 | `PND_ES2_DEDUP=0` | Shade each vertex of a non-indexed triangle list as often as it comes, not once for all its places that are the same in every byte (`mf_direct.c`, `dedup()`) |
 | `PND_ES2_DIRECT=0`, `2` | Triangles through Mesa's draw module instead of `mf_direct.c`; or say once why a draw takes that way |
 | `PND_ES2_PLAIN=0` | Read textures also where they are of one colour |
