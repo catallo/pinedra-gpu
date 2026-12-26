@@ -79,6 +79,7 @@ module cmd_proc #(
     parameter logic [31:0] VERSION = 32'd2,
     parameter logic [47:0] RELEASE = 48'd0,  // the core's version, MAJOR, MINOR, PATCH (core_top), to +0x58
     parameter logic [15:0] CLK_MHZ = 16'd0,  // the core clock in MHz to +0x58 [63:48]; 0: 100 MHz (core_top)
+    parameter logic [15:0] IFACE = 16'd0,    // the interface level (doc/CORE.md section 6, "Levels") to +0xC0; 0: not written
     parameter int POLL = 4096,
     parameter int POLL_BUSY = 4096,         // the poll interval while a frame renders
     parameter bit ES2 = 1'b0                // the OpenGL ES 2.0 profile (doc/SPEC_ES2.md): tag, packets, registers
@@ -147,6 +148,14 @@ module cmd_proc #(
     output logic [23:0] wait_max,            // +0x50: the longest refresh while waiting for a frame, 0: no waiting
     output logic [15:0] osd_hide,            // +0x60: the OSD lines hidden
     output logic [15:0] hold_v, hold_m,      // +0x68: the option bits the ARM holds, their values
+    // A program's own OSD lines (identity level 22, doc/CORE.md section 6). The program writes them as
+    // one character a word ([7:0]) at +0x3000 (928 words, the string's characters 96 to 1023, ended by
+    // a zero) and then a new number into +0x60 [23:16] (with the tag "HIDE"; 0 is no number: nothing
+    // happens, and the number taken last stays). At a new number the core copies the 928
+    // characters into the framework's string, sixteen a poll between the polls of the control words.
+    output logic        str_we,
+    output logic [9:0]  str_wa,
+    output logic [7:0]  str_wd,
     output logic [79:0] scan_cfg,            // +0x70, +0x78: the refresh a program asks for (scanout.sv)
     output logic        frame_busy
 );
@@ -279,7 +288,7 @@ module cmd_proc #(
 
     // ------------------------------------------------------------------ sequencer
     typedef enum logic [5:0] {
-        S_INIT, S_ID, S_REL, S_CLR, S_CLR2, S_CLR3, S_CLR4, S_CLR5, S_WAIT, S_POLL, S_POLL_RX, S_HB_RUN, S_HB_STAT, S_ACK,
+        S_INIT, S_ID, S_REL, S_IFACE, S_CLR, S_CLR2, S_CLR3, S_CLR4, S_CLR5, S_WAIT, S_POLL, S_LINES, S_POLL_RX, S_HB_RUN, S_HB_STAT, S_ACK,
         S_RING, S_PAY, S_EXEC, S_SNAP, S_SNAP_RD, S_SNAP_PUSH, S_DRAW, S_CLEAR_WAIT, S_CLEAR,
         S_FE_WAIT, S_FE_TABLE, S_FE_PREV, S_FE_HOLD, S_FE_DESC, S_FE_DESCW, S_FE_RUN, S_FENCE_WAIT, S_FIN, S_FIN_FENCE,
         S_CAUGHT_UP, S_STAT, S_DROP, S_DROP_WAIT
@@ -298,6 +307,9 @@ module cmd_proc #(
     logic [28:0] rd_addr_b;
     logic [1:0]  rd_settle;                  // clocks until A and B reflect rptr and tail
     logic [3:0]  pk;                         // poll beat
+    logic [7:0]  ln_gen;                     // the lines' number taken last
+    logic [5:0]  ln_cnt;                     // the group of sixteen characters to copy next
+    logic        ln_pend, ln_turn;           // a copy is under way; its turn (a poll in between)
     logic [63:0] pw [16];
     logic        bad_op;
     // packet
@@ -407,6 +419,10 @@ module cmd_proc #(
         end
         S_REL: begin                      // the core's version beside it (identity level 15)
             push_word(CTRL + 32'h58, {CLK_MHZ, RELEASE}, 8'hFF);
+            st <= IFACE != 16'd0 ? S_IFACE : S_CLR;
+        end
+        S_IFACE: begin                    // the interface level beside the identity, whose tag and level it repeats
+            push_word(CTRL + 32'hC0, {ES2 ? 32'h3253_4550 : 32'h5244_4E50, VERSION[15:0], IFACE}, 8'hFF);
             st <= S_CLR;
         end
         S_CLR: begin                      // the ARM's OSD words cleared: none of them outlives a core (level 16)
@@ -433,9 +449,25 @@ module cmd_proc #(
             tmr <= tmr + 16'd1;
             if (tmr >= 16'((r_out ? POLL_BUSY : POLL) - 1) && writes_idle) begin
                 tmr <= 16'd0;
-                rd_req <= 1'b1; rd_addr_r <= 29'(CTRL >> 3); rd_bcnt_r <= 8'd16;
+                rd_req <= 1'b1; rd_bcnt_r <= 8'd16;
                 pk <= 4'd0;
-                st <= S_POLL;
+                if (ln_pend && ln_turn) begin
+                    rd_addr_r <= 29'((CTRL + 32'h3000) >> 3) + 29'({ln_cnt, 4'd0});
+                    ln_turn <= 1'b0;
+                    st <= S_LINES;
+                end else begin
+                    rd_addr_r <= 29'(CTRL >> 3);
+                    ln_turn <= 1'b1;
+                    st <= S_POLL;
+                end
+            end
+        end
+        S_LINES: if (m_dout_ready) begin  // sixteen characters of a program's OSD lines (str_we below)
+            pk <= pk + 4'd1;
+            if (pk == 4'd15) begin
+                ln_cnt <= ln_cnt + 6'd1;
+                if (ln_cnt == 6'd57) ln_pend <= 1'b0;
+                st <= S_WAIT;
             end
         end
         S_POLL: if (m_dout_ready) begin
@@ -450,6 +482,9 @@ module cmd_proc #(
             analog_set <= pw[9][63:32] == 32'h534F_5041;
             wait_max <= (pw[10][63:32] == 32'h5449_4157) ? pw[10][23:0] : 24'd0;
             osd_hide <= (pw[12][63:32] == 32'h4544_4948) ? pw[12][15:0] : 16'd0;
+            if (pw[12][63:32] == 32'h4544_4948 && pw[12][23:16] != 8'd0 && pw[12][23:16] != ln_gen) begin
+                ln_gen <= pw[12][23:16]; ln_cnt <= 6'd0; ln_pend <= 1'b1;
+            end
             {hold_m, hold_v} <= (pw[13][63:32] == 32'h444C_4F48) ? pw[13][31:0] : 32'd0;
             scan_cfg <= (pw[15][63:32] == 32'h4E41_4353) ? {pw[15][15:0], pw[14]} : 80'd0;
             if (armed && pw[6][63:33] != hello0) alive <= 1'b1;
@@ -734,6 +769,7 @@ module cmd_proc #(
             st <= S_INIT; armed <= 1'b0; session <= 1'b0; frames <= 32'd0; packets <= 32'd0; bad_op <= 1'b0;
             in_order <= 1'b0; alive <= 1'b0; analog_h <= 5'd0; analog_v <= 5'd0; wait_max <= 24'd0;
             analog_mix <= 2'd0; analog_set <= 1'b0; osd_hide <= 16'd0; hold_v <= 16'd0; hold_m <= 16'd0; scan_cfg <= 80'd0;
+            ln_gen <= 8'd0; ln_cnt <= 6'd0; ln_pend <= 1'b0; ln_turn <= 1'b0;
             tmr <= 16'd0; rd_req <= 1'b0; d_valid <= 1'b0; clr_valid <= 1'b0; sk <= '0;
             frame_no <= 32'd1; sv <= 3'd0; rptr <= 20'd0; head <= 20'd0; tail <= 20'd0;
             heap <= 1'b0; r_out <= 1'b0; fin <= 1'b0; fq_h <= 2'd0; fq_n <= 3'd0; frame_recs <= 1'b0;
@@ -746,6 +782,9 @@ module cmd_proc #(
     always_ff @(posedge clk) begin
         snap_k1 <= rf_ra; snap_k2 <= snap_k1;
         if (rst) rd_ring <= 1'b0;
-        else if (m_rd && !m_busy) rd_ring <= (st != S_POLL);
+        else if (m_rd && !m_busy) rd_ring <= (st != S_POLL && st != S_LINES);
     end
+    assign str_we = (st == S_LINES) && m_dout_ready;
+    assign str_wa = 10'd96 + 10'({ln_cnt, pk});
+    assign str_wd = m_dout[7:0];
 endmodule

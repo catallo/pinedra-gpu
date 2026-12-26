@@ -30,7 +30,7 @@ has, and what of OpenGL 1.0 to 1.5 is missing.
 - Two texture units, `GL_COMBINE` (with `ARB_texture_env_dot3`, `env_add`, `mirrored_repeat`),
   mipmaps, LOD bias, paletted textures (`GL_EXT_paletted_texture`, shared palettes, the OES
   compressed paletted formats), 1D textures, 16-bit internal formats.
-- Blending (`glBlendColor`, `glBlendEquation`; `glBlendFuncSeparate` takes the color factors for alpha too, the GPU has one pair: a separate alpha pair needs a second pass with the color mask off), alpha test, depth, stencil,
+- Blending (`glBlendColor`, `glBlendEquation`, and `glBlendFuncSeparate` with alpha's own pair of factors on core 1.7.0 and later, where the extension string has `GL_EXT_blend_func_separate`. An older core has one pair: there the color factors hold for alpha too, the extension is not listed, and a separate alpha pair needs a second pass with the color mask off), alpha test, depth, stencil,
   scissor, colour and depth masks, polygon offset, dashed lines (`glLineStipple`), the polygon
   stipple (`glPolygonStipple`), the accumulation buffer (`glAccum`, 16 bits a component, on the
   CPU: some milliseconds an operation).

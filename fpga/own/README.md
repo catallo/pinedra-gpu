@@ -113,7 +113,7 @@ timing probe, no full compile and no device yet.
 | `main_link.sv` | the word bus: OUT through its flip-flops, a strobe a word, the selects, the control transaction's command and word count, IN with the identity word, the answer and the acknowledge, main's reset request | 1 |
 | `ctl_system.sv` | the control commands that set the framework: configuration word, HDMI mode and the PLL's writes, LEDs, volume, sizes, the scaler's filter choice and its tables (and their power-up content), main's linear framebuffer, wait for vertical sync, framebuffer info, the colour encoder's settings, the shadow mask, frame counter | 2, 19.1, 24 |
 | `ctl_core.sv`, `conf_rom.sv` | the control commands that reach the core: keyboard, mouse, pad 0 and its sticks, the option word both ways (main's writes and the core's requests), the configuration string (one memory block, `cfgstr.mif`), the video measurements, the menu lines the core hides, the fixed answers | 3, 7, 13.4, 13.5, 23 |
-| `osd_layer.sv` | main's menu and info boxes over a video signal; one in the HDMI path, one in the analog path. The HDMI one lays the menu over a second picture too, the masked one | 6, 24.5 |
+| `osd_layer.sv` | main's menu and info boxes over a video signal; one in the HDMI path, one in the analog path. The HDMI one lays the menu over a second picture too, the masked one. Turned by a quarter either way for a screen that stands on its side | 6, 24.5, 31 |
 | `mem_guard.sv` | between a memory port and its user: ends a burst that a reset would break off | 13.1 |
 | `vid_mode.sv` | the HDMI mode in use, the PLL's writes handed to Intel's PLL Reconfig block, the start at a frame's end | 2.2, 8 |
 | `vid_geom.sv` | which framebuffer a frame shows (taken when the front porch before it ends), where and how large (the whole area with free scale or with the core's "Full screen"); and, as a module of its own in that file, `vid_ratio`: the picture's ratio for a framebuffer's size, for the fit and for what main is told | 9.3, 17.3, 20, 26 |
@@ -133,7 +133,7 @@ timing probe, no full compile and no device yet.
 ## Checking it
 
     make -C sim/own_ctl        # the word bus and both command parts, main played with any timing
-    make -C sim/own_osd        # the overlay: every pixel against a reference, 200 x 100 to 1920 x 1080, front porches of any length
+    make -C sim/own_osd        # the overlay: every pixel against a reference, 200 x 100 to 1920 x 1080, front porches of any length; then turned both ways
     make -C sim/own_guard      # resets at every point of a write burst and of a read, a strict port
     make -C sim/own_snd        # the ring, the SPI messages, rate matching; I2S and S/PDIF decoded
     make -C sim/own_mode       # the mode change against a model of Intel's PLL Reconfig block

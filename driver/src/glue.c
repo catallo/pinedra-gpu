@@ -53,6 +53,9 @@
  *                                               or the transmitter could not be written. Any thread.
  *                                               PND_HDR=N asks the same at the start; the context's
  *                                               end puts it back
+ *     int pnd_gl_osd_value(const char *name);   a game's own lines in MiSTer's OSD (osd.c): an option's
+ *     int pnd_gl_osd_pressed(const char *name); choice now, and whether an action was chosen since the
+ *                                               call before
  *     int pnd_gl_hud_keys(void);                1: the driver watches Alt + Print Screen in the core's
  *                                               input ring itself (0.5.54); the runtime's SDL keeps
  *                                               the key from the program then, and calls nothing
@@ -133,7 +136,9 @@
 
 static void hdr_start(void);           /* HDR at the start (below, with the game mode) */
 #include "swap_rule.h"
+#include "ini_rule.h"
 #include "scan.h"
+#include "osd.h"
 
 static pnd_dev *dev;
 static double t_open, wait_open, cpu_open;
@@ -361,8 +366,27 @@ static void own_tick(void)
  *   - Only to a screen whose EDID lists 1920 x 1080 (tv_1080p, 0.5.71): the mode replaces the one the
  *     player chose in MiSTer.ini, and a VGA monitor behind an HDMI adapter (1024 x 768, 1280 x 1024)
  *     may show no picture at 1080p. Any other screen keeps its mode and refresh, and the swap waits
- *     for it as for any rate the screen does not take (gibletto's arcade games' 59.79 shown at 60). */
+ *     for it as for any rate the screen does not take (gibletto's arcade games' 59.79 shown at 60).
+ *   - Not with direct_video in MiSTer.ini (0.5.86, ini_rule.h): the HDMI socket then carries the core's
+ *     own picture for a DAC and a CRT, and a 1080p mode sent to main put that picture out of sync (a
+ *     player's report: Marvel vs. Capcom 2 and Capcom vs. SNK 2, which Pinedra Collection starts at
+ *     their boards' rates, on a MiSTer with a VGA DAC and a 15 kHz CRT, whose DAC's EDID lists 1080p;
+ *     in order again with the Frame rate at 60). The screen keeps what it has, as one without 1080p. */
 static int hz_want = -1;                /* frames a second asked for, rounded (0: none; -1: not read yet) */
+
+/* MiSTer.ini has direct_video for this core (ini_rule.h). PND_MISTER_INI: another file (a test's) */
+static int direct_video(void)
+{
+    const char *ini = getenv("PND_MISTER_INI");
+    char core[128] = "";
+    FILE *f = fopen("/tmp/CORENAME", "r");
+    if (f) {
+        if (fgets(core, sizeof core, f))
+            core[strcspn(core, "\r\n")] = 0;
+        fclose(f);
+    }
+    return pnd_ini_direct_video(ini && *ini ? ini : "/media/fat/MiSTer.ini", core);
+}
 static double hz_mode;                  /* the screen's rate for it, as asked (decimals: 0.5.65) */
 static int hz_step;                     /* 0: off; 1: to be set; 2: set and watched */
 static double hz_t;                     /* when the step began, or the rate was looked at last */
@@ -434,6 +458,9 @@ static void hz_tick(void)
         else if (!plain && !tv && !near)
             pnd_say("pinedra: PND_HZ: the screen stays as it is: %.4g a second needs a TV with FreeSync "
                     "(this one names %d to %d), or a rate within 2 of 60\n", hz_mode, lo, hi);
+        else if (direct_video())
+            pnd_say("pinedra: PND_HZ: the screen stays as it is: MiSTer.ini has direct_video, the HDMI socket "
+                    "carries the core's own picture (%.4g a second would take a 1080p mode)\n", hz_mode);
         else if (!tv_1080p())
             pnd_say("pinedra: PND_HZ: the screen stays in the player's mode: %.4g a second takes a 1080p "
                     "mode, which this screen's EDID does not list (or there is none to read)\n", hz_mode);
@@ -751,6 +778,16 @@ int pnd_gl_core_version(char *buf, int n)
 int pnd_gl_core_gone(void)
 {
     return dev_core_gone();
+}
+
+/* osd.c's way to the core's two words of the OSD (a game's own lines: pnd_gl_osd_value and
+ * pnd_gl_osd_pressed are osd.c's); 0 without a core */
+int pnd_osd_word(int which, uint64_t *w)
+{
+    if (!dev || dev_emulated(dev))
+        return 0;
+    *w = dev_osd_word(dev, which);
+    return 1;
 }
 
 /* a store into the control block, apart from the GL state: from the caller's thread at once */

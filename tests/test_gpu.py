@@ -158,6 +158,30 @@ def test_blend_alpha_and_logic_op_and_color_mask():
     assert rgb(rows[2][2]) == (0, 200, 0)
 
 
+def test_alpha_blends_with_factors_and_an_equation_of_its_own():
+    """BLEND_ALPHA (0x1C, D58): the alpha channel's own factors and equation while its bit 0 is set."""
+    def frame(sc):
+        sc.clear(0x400000FF)                                  # blue, alpha 64
+        sc.triangles(tri((0, 0), (16, 0), (0, 16), color=(255, 0, 0, 128)))
+        p = sc.run()[2][2]
+        return rgb(p), p >> 24
+
+    sc = Scene(16, 16, msaa=False)
+    sc.set_reg(S.BLEND, 1 | (6 << 1) | (7 << 5))             # SRC_ALPHA, ONE_MINUS_SRC_ALPHA for all four
+    assert frame(sc) == ((128, 0, 127), 96)                   # alpha (128 * 128 + 64 * 127) / 255
+    sc.set_reg(S.BLEND_ALPHA, 1 | (1 << 1) | (7 << 5))       # alpha: ONE, ONE_MINUS_SRC_ALPHA
+    assert frame(sc) == ((128, 0, 127), 160)                  # (128 * 255 + 64 * 127) / 255, the color as before
+    sc.set_reg(S.BLEND_ALPHA, 1 | (1 << 1) | (1 << 5) | (2 << 9))   # alpha: ONE, ONE, destination less source
+    assert frame(sc) == ((128, 0, 127), 0)                    # 64 - 128, held at 0
+    sc.set_reg(S.BLEND_ALPHA, 1 | (10 << 1) | (0 << 5))      # SRC_ALPHA_SATURATE is 1 for alpha
+    assert frame(sc) == ((128, 0, 127), 128)
+    sc.set_reg(S.BLEND_ALPHA, (1 << 1) | (1 << 5) | (2 << 9))       # bit 0 clear: BLEND's again, whatever stands above it
+    assert frame(sc) == ((128, 0, 127), 96)
+    sc.set_reg(S.BLEND, (6 << 1) | (7 << 5))                 # blending off: the source as it is
+    sc.set_reg(S.BLEND_ALPHA, 1 | (1 << 1) | (1 << 5))
+    assert frame(sc) == ((255, 0, 0), 128)
+
+
 def test_alpha_test_fog_flat_shading():
     sc = Scene(16, 16, msaa=False)
     sc.clear(0xFF000000)

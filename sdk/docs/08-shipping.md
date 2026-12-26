@@ -143,6 +143,94 @@ Two things to know:
 In Pinedra's collection a game brings a file `buttons.txt` instead and Pinedra Collection does the
 rest: `ports/README.md` there, "The buttons' names".
 
+### The game's own lines in the OSD
+
+MiSTer's OSD can show lines of your game: options with their choices ("Detail: High") and actions
+("Insert coin"). They work with MiSTer's own main program, so a port needs no main program of its
+own for them. It takes a core from this SDK on (its interface level 22).
+
+List the lines in a file, `osd.txt` for example:
+
+```
+# name   = what the OSD shows
+detail   = Detail: Low, Medium, High
+refresh  = Refresh rate: 60 Hz, 50 Hz
+freeplay = Free play: Off, On
+-
+coin     = Insert coin
+```
+
+- `name = Label: Choice, Choice` is an option. The first choice is the one a new player has.
+- `name = Label` without choices is an action: the OSD closes and your program is told once.
+- `-` is a separating line, and `[Sound]` puts the lines after it on a page of their own called
+  Sound.
+- A name is made of letters, digits and `_`. A label and its longest choice have up to 26
+  characters together, an action's text up to 27, and no line holds a `;` or a `"`.
+
+Then name the file as a third part of the game's line in `launcher.txt`, and copy the SDK's
+`standalone/pinedra_osd.py` beside `launcher.sh`:
+
+```
+My Port|run.sh|osd.txt
+```
+
+The launcher puts the lines into the core's menu before it starts your program. They stand at
+the top of the game's OSD.
+
+**Reading the choices.** Your program finds each option's choice in its environment, counted from
+0: `PND_OSD_DETAIL=2` is High, `PND_OSD_FREEPLAY=0` is Off. For most options that is all it takes,
+and a start script can pass them on as it likes:
+
+```sh
+[ "$PND_OSD_REFRESH" = 1 ] && export PND_HZ=50
+exec ./mygame --detail "$PND_OSD_DETAIL"
+```
+
+While the program runs, the driver tells what the OSD holds now (`pinedra.h`):
+
+```c
+int detail = pnd_gl_osd_value("detail");      /* 0, 1 or 2. -1: no such option */
+if (pnd_gl_osd_pressed("coin") == 1)          /* chosen since the call before */
+    insert_coin();
+```
+
+Ask once a frame or less often. Both calls cost a read of the core's memory and nothing else. A
+script can wait for the next change instead: `pinedra_osd.py wait osd.txt` prints `detail=1` or
+`coin` and ends.
+
+**Where the choices are kept.** They are the OSD's own, as on any MiSTer core: MiSTer keeps them
+for your game's name when the player picks "Save settings" in the OSD, and loads them with the
+core. So don't keep the same setting in a file of your own as well.
+
+**Room.** A core's menu has 927 characters for a game: the lines above take 106 of them. The
+core's own lines that follow yours (the Video page with the aspect ratio, analog video and the
+CRT's picture position, then the buttons' names and the version) need 738, and they only stay
+when you copy the SDK's `standalone/osd_video.txt` beside `launcher.sh`. With it, 189 characters
+are yours. For more, shorten your copy of that file by lines of the Video page your game does not
+need (the three lines of the CRT's picture position alone take 387). Keep its last three lines
+(`J`, `jn`, `V`) and keep them last: MiSTer looks up the buttons' names there, and a line it does
+not draw must not stand before one it draws, or every choice in the OSD lands on another line
+(`pinedra_osd.py` refuses such a file). This shows the menu text a file makes and its length, on any computer:
+
+```sh
+python3 pinedra_osd.py text osd.txt --rest osd_video.txt
+```
+
+**Good to know.**
+
+- Add new lines at the end of the file. Options take their places in the file's order, so a new
+  line in the middle would move the choices players saved.
+- A game has 38 bits for its lines: an action takes one, an option with two choices one, with up
+  to four choices two, and so on.
+- The lines go with the core. When the player loads another core or another game, nothing of
+  yours is left in its menu.
+- On an older core the lines don't show. Your program then gets every option's first choice and
+  `pnd_gl_osd_value` returns -1, so pick first choices a game can run with.
+- With your own daemon in place of the launcher, call the tool yourself before the program
+  starts and export what it prints: `python3 pinedra_osd.py put osd.txt`.
+
+In Pinedra's collection a game brings the same file and Pinedra Collection does the rest.
+
 ### What travels together
 
 The core and the driver of one SDK belong together: the driver talks to the core it was built

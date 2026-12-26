@@ -51,6 +51,10 @@ if [ $# -gt 0 ]; then
             --exclude 'fpga/own/db/' --exclude 'fpga/own/incremental_db/' --exclude 'fpga/own/output_files/' \
             --exclude 'fpga/own/*.log' --exclude 'fpga/own/cfgstr.mif' \
             ./fpga ./rtl "$HOST:~/$REMOTE_DIR/seeds/s$s/"
+        # the OpenGL ES 2.0 profile's build makes a table with the model (fpga/own/build.sh: pinedra.es2.scalar)
+        case " ${MACROS:-} " in *" PND_ES2 "*)
+            rsync -az --delete --exclude '__pycache__' --exclude 'es2_c/build*' ./model "$HOST:~/$REMOTE_DIR/seeds/s$s/" ;;
+        esac
         for m in ${MACROS:-}; do
             ssh "$HOST" "echo 'set_global_assignment -name VERILOG_MACRO \"$m=1\"' >> ~/$REMOTE_DIR/seeds/s$s/fpga/own/Pinedra.qsf"
         done

@@ -366,6 +366,7 @@ class Driver:
         self.depth_func = GL_LESS
         self.depth_mask = True
         self.blend_src, self.blend_dst, self.blend_eq = GL_ONE, GL_ZERO, GL_FUNC_ADD
+        self.blend_src_a, self.blend_dst_a = GL_ONE, GL_ZERO       # alpha's own factors (glBlendFuncSeparate)
         self.blend_color = [0.0, 0.0, 0.0, 0.0]
         self.alpha_func, self.alpha_ref = GL_ALWAYS, 0.0
         self.stencil = dict(func=GL_ALWAYS, ref=0, cmask=0xFF, wmask=0xFF, sfail=GL_KEEP, dpfail=GL_KEEP, dppass=GL_KEEP)
@@ -582,8 +583,11 @@ class Driver:
 
     def _sync_blend(self):
         en = 1 if GL_BLEND in self.enabled else 0
-        self._set_reg(S.BLEND, en | (self._blend_factor(self.blend_src) << 1) | (self._blend_factor(self.blend_dst) << 5)
-                      | (BLEND_EQ[self.blend_eq] << 9))
+        fs, fd = self._blend_factor(self.blend_src), self._blend_factor(self.blend_dst)
+        fsa, fda = self._blend_factor(self.blend_src_a), self._blend_factor(self.blend_dst_a)
+        self._set_reg(S.BLEND, en | (fs << 1) | (fd << 5) | (BLEND_EQ[self.blend_eq] << 9))
+        # alpha's own factors only where they are not the color's (BLEND_ALPHA, SPEC D58): its equation is the color's
+        self._set_reg(S.BLEND_ALPHA, 0 if (fsa, fda) == (fs, fd) else 1 | (fsa << 1) | (fda << 5) | (BLEND_EQ[self.blend_eq] << 9))
         c = self.blend_color
         self._set_reg(S.BLEND_COLOR, S.rgba_pack(to_u8(c[0]), to_u8(c[1]), to_u8(c[2]), to_u8(c[3])))
 
@@ -932,11 +936,11 @@ class Driver:
         self._sync_depth()
 
     def glBlendFunc(self, src, dst):
-        self.blend_src, self.blend_dst = src, dst
-        self._sync_blend()
+        self.glBlendFuncSeparate(src, dst, src, dst)
 
     def glBlendFuncSeparate(self, src, dst, srca, dsta):
-        self.glBlendFunc(src, dst)
+        self.blend_src, self.blend_dst, self.blend_src_a, self.blend_dst_a = src, dst, srca, dsta
+        self._sync_blend()
 
     def glBlendEquation(self, eq):
         self.blend_eq = eq
@@ -1764,7 +1768,8 @@ class Driver:
         (GL_VIEWPORT_BIT, ("viewport", "depth_range"), ()),
         (GL_TRANSFORM_BIT, ("matrix_mode", "user_planes"),
          (GL_NORMALIZE, GL_RESCALE_NORMAL) + tuple(GL_CLIP_PLANE0 + i for i in range(MAX_CLIP_PLANES))),
-        (GL_COLOR_BUFFER_BIT, ("alpha_func", "alpha_ref", "blend_src", "blend_dst", "blend_eq", "blend_color",
+        (GL_COLOR_BUFFER_BIT, ("alpha_func", "alpha_ref", "blend_src", "blend_dst", "blend_src_a", "blend_dst_a", "blend_eq",
+                               "blend_color",
                                "logic_op", "color_mask", "clear_color"),
          (GL_ALPHA_TEST, GL_BLEND, GL_COLOR_LOGIC_OP, GL_DITHER)),
         (GL_TEXTURE_BIT, ("unit_tex", "texenv", "texgen", "active_unit"),

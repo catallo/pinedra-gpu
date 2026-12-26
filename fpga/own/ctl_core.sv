@@ -70,6 +70,9 @@ module ctl_core #(
     input  logic         clk,
     input  logic         rst,
     input  logic         ctl_stb,
+    input  logic         str_we,                     // a program's OSD lines: a character for the string
+    input  logic [9:0]   str_wa,
+    input  logic [7:0]   str_wd,
     input  logic [15:0]  ctl_cmd,
     input  logic [10:0]  ctl_idx,
     input  logic [15:0]  ctl_word,
@@ -105,7 +108,7 @@ module ctl_core #(
 
     // the string: character idx - 1, two clocks after the address
     logic [7:0] ch;
-    conf_rom #(.HEX(STR_HEX)) u_str (.clk, .addr(ctl_idx[9:0] - 10'd1), .q(ch));
+    conf_rom #(.HEX(STR_HEX)) u_str (.clk, .addr(ctl_idx[9:0] - 10'd1), .q(ch), .we(str_we), .wa(str_wa), .wd(str_wd));
 
     wire [2:0] oi = 3'(ctl_idx[3:0] - 4'd1);         // the option word's word for idx 1 to 8
     wire [4:0] vi = ctl_idx[4:0] - 5'd1;             // the measurement for idx 1 to 18

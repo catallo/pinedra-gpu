@@ -87,20 +87,22 @@ def blend_factor(code, src, dst, const, is_alpha):
 
 def blend(state, src, dst):
     en, fs_code, fd_code, eq = state.blend()
+    fsa_code, fda_code, eq_a = state.blend_alpha()      # the color's own unless BLEND_ALPHA says otherwise
     const = rgba_unpack(state.r(BLEND_COLOR))
     fs_rgb = blend_factor(fs_code, src, dst, const, False)
     fd_rgb = blend_factor(fd_code, src, dst, const, False)
-    fs_a = blend_factor(fs_code, src, dst, const, True)[0] if fs_code == 10 else _alpha_factor(fs_code, src, dst, const)
-    fd_a = blend_factor(fd_code, src, dst, const, True)[0] if fd_code == 10 else _alpha_factor(fd_code, src, dst, const)
+    fs_a = blend_factor(fsa_code, src, dst, const, True)[0] if fsa_code == 10 else _alpha_factor(fsa_code, src, dst, const)
+    fd_a = blend_factor(fda_code, src, dst, const, True)[0] if fda_code == 10 else _alpha_factor(fda_code, src, dst, const)
     out = []
     for c in range(4):
         fs = fs_rgb[c] if c < 3 else fs_a
         fd = fd_rgb[c] if c < 3 else fd_a
+        e = eq if c < 3 else eq_a
         s_term = src[c] * fs
         d_term = dst[c] * fd
-        if eq == 0:
+        if e == 0:
             t = s_term + d_term
-        elif eq == 1:
+        elif e == 1:
             t = s_term - d_term
         else:
             t = d_term - s_term

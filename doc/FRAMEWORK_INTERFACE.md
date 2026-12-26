@@ -334,8 +334,10 @@ words carry one byte each in their low byte.
 Parameters of show (words after the command; only needed for an info box):
 P0 x position, P1 y position (12 bits each, in overlay pixels from the
 picture's top left), P2 width and P3 height in units of 8 pixels (6 bits
-each), P4 rotation (2 bits; for games on a turned screen: 0 none; Pinedra
-does not need the others).
+each), P4 the turn for a screen that stands on its side (2 bits, sent with
+every show: bit 0 = the overlay is turned by a quarter, bit 1 = which way.
+Main sends 3 for `osd_rotate=1`, 1 for `osd_rotate=2` and 0 for none;
+section 31).
 
 **"The menu is open"**: the FPGA tells the core whether the menu is shown,
 so that a core may pause. It is 1 after a show command with bits 2 and 3
@@ -357,6 +359,8 @@ overlay may differ where that is an improvement.
   menu is shown at half height (every second row). Centred.
 - **An info box** is placed at (x, y) times the same pixel size from the
   top left, with the width and height given.
+- **On a turned screen** (the show command's P4) the overlay is turned with
+  it: section 31.
 - **Look:** inside the overlay's area the video is dimmed to an eighth and
   tinted; lit pixels are bright. The colours are the core's own choice
   (Pinedra: free, `doc/BRANDING.md` applies).
@@ -384,6 +388,22 @@ entries separated by `;`, ended by a zero byte, at most 1024 bytes here):
 | `jn,name,…` | which button names of a standard pad the first ones map to by default |
 | `I,text,…` | texts of info boxes the core can ask for (0x36); none in ours |
 | `V,text` | a version text shown in the menu's footer |
+
+From the core's identity level 22 the string's memory has a write port
+(`fpga/own/conf_rom.sv`: `we`, `wa`, `wd`, through `ctl_core.sv`'s
+`str_we`, `str_wa`, `str_wd`): the core writes a program's own menu lines
+over the string from character 96 on, and the port takes nothing below
+that address, where the core's name and its own first lines stand
+(`fpga/mkconfstr.py` lays the string out so, at the line `@lines` of the
+text file). Main reads the string again each time it builds the menu, so
+the lines show without anything new on main's side. Main finds the item of
+a chosen line by counting every item that begins with a letter, drawn or
+not: the items it does not draw (`J`, `jn`, `V`) stand at the string's end,
+behind every line, or each choice would land on another item
+(`doc/CORE.md` section 6).
+The memory is the same block as before, initialized from the same file, and
+`quartus_cdb --update_mif` still swaps the string of a finished compile.
+`doc/CORE.md` §6, "A program's own OSD lines".
 
 The option word: 128 bits, 0 after power-up; main loads the saved value
 when the core starts and writes the whole word after every change in the
@@ -2325,3 +2345,173 @@ have needed the scanout in a clock domain of its own.
   registers changing every 5th clock): every word of the video measurements as at 100 MHz, the
   same expected values (a field of 1,667,400 cycles at 480p), two seeds. The meter counting every
   clock fails it (2,084,250). `make run` as before.
+
+## 30. The interlaced modes' field sync (2026-12-10, core 1.6.5)
+
+Why: a report of 480i jumping on an arcade monitor behind a direct video board (the picture a few
+lines lower for a field, a few times a second), 240p steady there and other cores' 480i too. The
+field timing was right (263 and 262 lines in turn, the syncs 262.5 lines apart) and the
+measurements steady, so what was left was where in a line the field sync begins. MiSTer's cores
+send their video through its `video_cleaner.sv`, which puts every vertical sync edge on a
+horizontal sync's leading edge, except in the second field of an interlaced picture, where the
+edge is half a line from one: the two places by which a receiver (or anything else that takes
+the syncs as numbers, not as a waveform) tells the fields apart. Pinedra's scanout began its
+field syncs where a line begins, 130 pixels (10 µs) after the line sync's leading edge, and the
+other field's half a line before that: right against each other, but off those two places in
+both fields.
+
+### 30.1 The signal
+
+From core 1.6.5 (`rtl/core/scanout.sv`, `doc/CORE.md` section 7) the interlaced modes' field sync
+begins and ends with the line sync's beginning in the field of the upper lines (lines 243 and 246
+at 480i, 290 and 293 at 576i), and half a line before that place, in the same lines, in the field
+of the lower lines. Against before, both fields' syncs come 0.84 lines later: the picture stands
+that much higher on a CRT (less than two of 480 lines). The progressive modes are bit for bit as
+before.
+
+### 30.2 What follows in the framework
+
+Nothing in `fpga/own` changed. What the new place does there:
+
+- **Composite sync** (`sync_comp.sv`, section 11.2): every leading edge is where a line sync
+  begins, and one a frame exactly half a line after one (the shorter field's vertical sync).
+  Before, the vertical sync's own edge came 130 pixels after a line sync's in one field and 527
+  after in the other.
+- **Direct video's data enable** (`dv_out.sv`, section 9.4): the line syncs counted between two
+  vertical syncs are 259 in both fields at 480i, as at 240p (a line sync that begins with the
+  vertical sync is not counted). Before, they were 259 and 260 in turn, and the data enable,
+  made from the last field's count, left the picture's last line out in every other field. Now
+  it is the same lines in both, the whole picture among them.
+- **The 50 Hz modes** have two blank lines before the field sync where the 60 Hz ones have
+  three, and the data enable ends three lines before it: at 576i the picture's last line of
+  each field goes without it in direct video, as it does at 288p (before: one or two lines in
+  turn).
+- **W18** (section 3.1) counts 17 after the longer field's sync and 16 after the shorter one's at
+  480i (20 and 19 at 576i); it was 17 (20) after both. Main reads the words once when the core
+  starts and puts this one into the description of the picture it sends with direct video, so
+  with two values in turn that description was 16 on one load and 17 on the next (seen on the
+  transmitter: nine loads, both values). The meter therefore reports the smaller count of the
+  last two fields while the video is interlaced (`fpga/own/vid_meter.sv`: 16 at 480i, 19 at
+  576i), one number whichever field has just ended. Core 1.7.0, the first release with this
+  section's field sync.
+
+### 30.3 What was shown in simulation
+
+- `sim/scanout`: every mode, the positions' ends and the refresh table's entries against the
+  reference with the new place, at both clocks (`PIX=4`, `PIX=5`); the field syncs half a line
+  apart as before.
+- `sim/own_ana`: a true interlaced stimulus (fields of 263 and 262, 313 and 312 lines, the syncs
+  as above): the composite sync's edges as said, the data enable in the same lines of both
+  fields with every pixel of 480i's picture, at both clocks.
+
+## 31. The overlay on a turned screen (2026-12-25, core 1.7.0)
+
+A player whose screen stands on its side (a vertical game, Pinedra Collection's tate mode) sets
+`osd_rotate` in MiSTer.ini, and main then asks for a turned menu. Until core 1.7.0 the overlay
+took no notice, and the menu lay on its side. `fpga/own/osd_layer.sv`, both overlays.
+
+### 31.1 What main sends
+
+Main draws the same picture as ever. With every show command (6.2) it sends five words, and the
+fifth, P4, is the turn (`osd.cpp`, `osd_enable`: `(rot == 1) ? 3 : (rot == 2) ? 1 : 0`):
+
+| `osd_rotate` in MiSTer.ini | P4 | the player's screen | the overlay in the frame |
+|---|---|---|---|
+| 0 | 0 | as it stands | as section 6.3 |
+| 1 ("rotate right (+90°)") | 3 | turned clockwise | its x runs up the frame, its y from left to right |
+| 2 ("rotate left (-90°)") | 1 | turned counter-clockwise | its x runs down the frame, its y from right to left |
+
+Bit 0 is "turned by a quarter", bit 1 the way. A show without the word would not be turned
+(main always sends it). With `osd_rotate=3` main takes the turn from an arcade entry's `<rotation>` (cw as
+1, ccw as 2) for the analog overlay and none for the HDMI one, which is why each overlay keeps
+its own turn. Main sends an info box's place and size as ever, (20, 10) or (20, 30) in overlay
+pixels, whatever the turn.
+
+For a picture W wide and H high (the menu: 256 by 64 or 128; an info box: its own size),
+overlay pixel (ox, oy) is at window pixel (oy, W - 1 - ox) with P4 = 3 and at
+(H - 1 - oy, ox) with P4 = 1. Along a line the overlay's y changes, down the frame its x.
+
+### 31.2 How large, and where
+
+- **The size on the screen stays.** An overlay pixel takes as many pixels along a line as it
+  took lines unturned, and as many lines as it took pixels (6.3's two sizes changed over):
+
+  | the frame | unturned (pixels x lines) | turned (pixels x lines) | the menu turned, short and tall form |
+  |---|---|---|---|
+  | 640 x 480 | 1 x 2 | 2 x 1 | 128 or 256 pixels by 256 lines |
+  | 1280 x 720 | 2 x 3 | 3 x 2 | 192 or 384 by 512 |
+  | 1920 x 1080 | 3 x 4 | 4 x 3 | 256 or 512 by 768 |
+  | 640 x 240 and 640 x 288 (15 kHz, a pixel every second video clock) | 1 x 1 | 4 x 1 | 256 or 512 by 256 |
+  | 2560 x 1440 (1280 pixels a line from the FPGA, section 15) | 2 x 5 | 3 x 4 | 192 or 384 (twice that on the screen) by 1024 |
+
+- **Pixels that are not square** are the two last rows. Where a frame has fewer than 320 lines
+  (the 15 kHz pictures, whose pixels are half as wide as high: where 6.3 shows the overlay's
+  lines once) the turned overlay pixel is 4 pixels by 1 line: a line cannot be halved, so a
+  character is twice as large as unturned in both directions and keeps its shape. Where a line
+  has fewer pixels than the frame has lines (`aw < ah`: each pixel is sent twice by the
+  transmitter) it is half the unturned lines in pixels, rounded up, by twice the unturned
+  pixels in lines (7 at most). Everything else counts as square. The overlay tells the kinds
+  apart by the counted size alone.
+- **The menu is centred.** Its 256 columns are more than a 15 kHz frame's 240 lines: 8 columns
+  are cut at each end (at 288 lines it fits). No half height when turned.
+- **An info box** stands at its (x, y), times the overlay pixel's size, counted from the corner
+  that is the top left for the player: with P4 = 3 from the frame's bottom left (x up the
+  frame, y to the right), with P4 = 1 from its top right (x down the frame, y to the left). On
+  240 lines a box wider than 220 pixels at x = 20 does not fit: its right end for the player is
+  cut (with P4 = 3 that is the part above the frame's first line). A box that begins more than
+  512 lines above the frame is not shown, and one that would begin left of the frame (P4 = 1)
+  begins at its edge.
+- MiSTer's own cores place a turned info box from the frame's top left whatever the turn, and
+  size a turned overlay pixel as a 256th of the width by one step fewer lines. Ours differs
+  where 6.3 allows it: the same size as unturned, the box where the player's top left is.
+
+### 31.3 How it is built
+
+- The show command's P4 is taken with the other parameters, and the place an info box takes
+  from the far edge gets the box's own size added on main's clock.
+- On the video's side the two counters of 6.3 stay: the one along a line now counts the
+  overlay's lines when turned, the one down the frame its columns. Their steps, first and last
+  values are worked out after a frame's start with the place, as before. The part of a turned
+  overlay above the frame is gone through one line a clock before the first line comes (at
+  most 512 clocks; the shortest vertical blanking is thousands).
+- The picture memory's address is a counter of its own in the memory's form (text row, column,
+  line in the row). Unturned its column steps along a line, turned its row and line do, by plus
+  or minus one; which part steps and which way is in the adders' second number. Where a line's
+  window begins is put into the counter while the video is blank (it changes at a line's end;
+  the blanking has to be two pixels at least, as every mode's is), so the window's start needs
+  no choice in front of the memory: a bit of its address is the counter's bit or the step's, a
+  function of three signals where it was one of four, for all 15 address bits where 8 had it
+  (the other 7 came straight from a register). No level of logic was added there. The overlay's
+  delay (five pixels) and the second picture's lane are as they were.
+- The place's arithmetic after a frame's start adds x and y as many times as their step says,
+  each by a count of its own that runs down (the step's number compared with the step, which
+  the turn chooses, in front of an add or subtract was four levels, the module's longest way).
+- Measured in isolation (`dut_own_osd` of `rtl/probe/fmax`, one overlay): 383 ALMs and 706
+  registers where it had 262 and 642, and 167.6 MHz where it had 180.8, the worst way the
+  memory's address at three levels as before. The core has two overlays (HDMI, analog).
+
+### 31.4 What was shown in simulation
+
+- `sim/own_osd`, four seeds, every pixel of both pictures against the reference. After the
+  scenes it had (56,603,280 pixels a seed) come both turns at 640 x 240 and 640 x 288 with a
+  pixel every second clock, 640 x 480, 1280 x 720, 1920 x 1080, 1280 x 1440, 300 x 120 and
+  200 x 100: the menu in both forms, a frame after a longer front porch, info boxes at main's
+  two places, at places and sizes drawn at random, one larger than the picture and one far
+  out; the turned menu alone at ten more sizes where the kind of picture changes; commands at
+  any time with the turn changing; a show without the word after a turned one. 189,863,700
+  pixels a seed, 17 to 18 million places of a turned overlay for each turn, no error.
+- Unturned the overlay is what it was: the module as it was before this section and the new
+  one side by side on the bench's scenes of before, every output bit at every clock (81
+  million clocks a seed, four seeds), no difference.
+- `sim/own_flt/faults.py`, numbers 12 to 24: thirteen faults put into copies of the source one
+  at a time (the turn's way not taken, the turn kept by a show that does not send it, the lines
+  or the columns counted the wrong way, the cut columns not gone through, an info box placed
+  without its own width or height, the 15 kHz picture's or the doubled pixels' size as on
+  square pixels, the sizes not changed over, the line's start loaded too late, and the two
+  older faults of the memory's address), each caught by the bench.
+- `sim/own_flt` (the HDMI path with the overlay in it, against its copy of before) and
+  `sim/own_top` pass as before; neither turns the overlay.
+
+Not seen on a screen yet: which way each turn looks to a player is taken from main's source
+and MiSTer.ini's text, and from MiSTer's own overlay for the directions of the two axes.
+

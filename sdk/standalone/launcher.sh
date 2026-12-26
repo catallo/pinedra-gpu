@@ -10,6 +10,13 @@
 # with 75 (the driver's status when the player loaded another core) nothing happens; anything
 # else is written into the log and the menu loaded.
 #
+# The game's own lines in MiSTer's OSD (docs/08-shipping.md, "The game's own lines in the OSD"): a
+# third part of a line, "NAME|PROGRAM|OSD FILE", names the file with them. With pinedra_osd.py
+# beside this script the lines are put into the core before PROGRAM starts, and PROGRAM finds the
+# player's choices in its environment (PND_OSD_<NAME>, and PND_OSD_MAP for the driver's calls).
+# osd_video.txt beside this script, when it is there, follows the game's lines: the core's own
+# Video page.
+#
 #     launcher.sh          starts it in the background (one per folder; log /tmp/pnd-launcher-ID.log)
 #     launcher.sh --stop   stops it
 #
@@ -45,19 +52,36 @@ log() { echo "$(date +%T) $*"; }
 mister_cmd() { timeout 5 sh -c "echo '$1' > /dev/MiSTer_cmd" || log "MiSTer_cmd: no answer"; }
 corename() { cat /tmp/CORENAME 2> /dev/null; }
 
-# launcher.txt's program for a name
+# launcher.txt's program for a name ($2 = osd: the file with its OSD lines, nothing when it has none)
 lookup() {
-    local n p
+    local n p o
     [ -f "$TABLE" ] || return 1
-    while IFS='|' read -r n p; do
-        n=${n%$'\r'} p=${p%$'\r'}
+    while IFS='|' read -r n p o; do
+        n=${n%$'\r'} p=${p%$'\r'} o=${o%$'\r'}
         case "$n" in '' | '#'*) continue ;; esac
         if [ "$n" = "$1" ] && [ -n "$p" ]; then
-            case "$p" in /*) echo "$p" ;; *) echo "$HERE/$p" ;; esac
+            [ "${2:-}" = osd ] && p=$o
+            case "$p" in '') ;; /*) echo "$p" ;; *) echo "$HERE/$p" ;; esac
             return 0
         fi
     done < "$TABLE"
     return 1
+}
+
+# The game's lines into the core's menu, and the player's choices into the environment of what
+# starts next (pinedra_osd.py put: PND_OSD_<NAME>=number a line, then PND_OSD_MAP). A core that
+# takes no lines, a file with a mistake or no pinedra_osd.py: said in the log, and the program
+# starts without (it then takes its options' first choices, as for a new player). $1: the file
+osd_lines() {
+    local out v rest=
+    [ -f "$1" ] || { log "the OSD lines' file $1 is not there"; return 0; }
+    [ -f "$HERE/pinedra_osd.py" ] || { log "pinedra_osd.py is not beside launcher.sh: no OSD lines"; return 0; }
+    [ -f "$HERE/osd_video.txt" ] && rest=$HERE/osd_video.txt
+    out=$(python3 "$HERE/pinedra_osd.py" put "$1" ${rest:+--rest "$rest"}) || { log "no OSD lines ($1)"; return 0; }
+    while read -r v; do
+        case "$v" in PND_OSD_[A-Z0-9_]*=*) export "$v" ;; esac
+    done <<< "$out"
+    export PND_OSD_FILE=$1
 }
 
 # programs drawing with a Pinedra driver (the only OpenGL on a MiSTer): a process with a libGL mapped,
@@ -83,11 +107,12 @@ m.write(bytes(640 * 480 * 4))' 2> /dev/null || log "the screen could not be clea
 game_pid=
 game_t=0
 run() {
-    local name=$1 prog=$2
+    local name=$1 prog=$2 osd=$3
     game_t=$(date +%s)
     (
         exec 9>&-
         log "starting $prog on $name"
+        [ -n "$osd" ] && osd_lines "$osd"
         note=/tmp/pnd-gone.$BASHPID     # the driver notes there that the core went away
         rm -f "$note"
         cd "$(dirname "$prog")" && PND_GONE_NOTE=$note "$prog" >> "$LOG" 2>&1 < /dev/null
@@ -140,7 +165,7 @@ handle() {
         sleep 1
         kill -9 "$@" 2> /dev/null
     fi
-    run "$name" "$prog"
+    run "$name" "$prog" "$(lookup "$name" osd)"
 }
 
 log "launcher $$ for $HERE watching /tmp/CORENAME"

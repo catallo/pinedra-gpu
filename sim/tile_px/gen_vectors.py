@@ -9,7 +9,7 @@ provoke hazards), random coverage, coverage modifiers, every test and blend
 mode, and state changes.
 
     I addr c0 c1 c2 c3 zs0 zs1 zs2 zs3      initial pixel (zs = stencil << 24 | depth)
-    S slot depth sfunc sop blend bcolor logic cmask multisample msaa
+    S slot depth sfunc sop blend bcolor logic cmask multisample msaa balpha
     O addr color z(96-bit hex, sample k at 24k) cov slot
     E addr c0 c1 c2 c3 zs0 zs1 zs2 zs3      expected final pixel
 
@@ -22,7 +22,7 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "model"))
 from pinedra.tilebuf import Tile, write_pixel                     # noqa: E402
 from pinedra.state import (StateSnapshot, RESET_VALUES, NUM_REGS, DEPTH, STENCIL_FUNC, STENCIL_OP,
-                           BLEND, BLEND_COLOR, LOGIC_OP, COLOR_MASK, MULTISAMPLE, rgba_pack)   # noqa: E402
+                           BLEND, BLEND_ALPHA, BLEND_COLOR, LOGIC_OP, COLOR_MASK, MULTISAMPLE, rgba_pack)   # noqa: E402
 
 count = int(sys.argv[1]) if len(sys.argv) > 1 else 6000
 seed = int(sys.argv[2]) if len(sys.argv) > 2 else 1
@@ -40,6 +40,8 @@ def rand_regs():
     regs[STENCIL_OP] = rnd.randrange(8) | (rnd.randrange(8) << 3) | (rnd.randrange(8) << 6)
     regs[BLEND] = int(rnd.random() < 0.6) | (rnd.randrange(15) << 1) | (rnd.randrange(15) << 5) | (rnd.randrange(3) << 9)
     regs[BLEND_COLOR] = rnd.randrange(1 << 32)
+    # alpha's own factors and equation in half the states; the bits above bit 0 are set either way
+    regs[BLEND_ALPHA] = int(rnd.random() < 0.5) | (rnd.randrange(15) << 1) | (rnd.randrange(15) << 5) | (rnd.randrange(3) << 9)
     regs[LOGIC_OP] = int(rnd.random() < 0.15) | (rnd.randrange(16) << 1)
     regs[COLOR_MASK] = rnd.choice([0xF, 0xF, 0xF, rnd.randrange(16)])
     regs[MULTISAMPLE] = 0
@@ -90,9 +92,9 @@ for n in range(count):
         regs = rand_regs()
         state = StateSnapshot(regs, (None, None), None)
         slot = (slot + 1) & 3
-        lines.append("S %d %08x %08x %08x %08x %08x %08x %x %08x %d" % (
+        lines.append("S %d %08x %08x %08x %08x %08x %08x %x %08x %d %08x" % (
             slot, regs[DEPTH], regs[STENCIL_FUNC], regs[STENCIL_OP], regs[BLEND], regs[BLEND_COLOR],
-            regs[LOGIC_OP], regs[COLOR_MASK], regs[MULTISAMPLE], msaa))
+            regs[LOGIC_OP], regs[COLOR_MASK], regs[MULTISAMPLE], msaa, regs[BLEND_ALPHA]))
     k = rnd.random()
     if recent and k < 0.3:
         a = rnd.choice(recent[-8:])

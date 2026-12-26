@@ -204,6 +204,37 @@ def scene_blend_alpha_multitex():
     return sc.run()
 
 
+def scene_blend_alpha_own():
+    """The alpha channel with blend factors and an equation of its own (BLEND_ALPHA, D58): eight bands,
+    each drawn as two translucent quads that overlap, with one color blend and eight settings for alpha
+    (changes of state within a tile); then the alpha stored is made visible in the lower half by a white
+    rectangle blended with it."""
+    sc = Scene(W, H, msaa=True)
+    sc.clear(0x00101820)
+    sc.set_reg(S.BLEND, 1 | (6 << 1) | (7 << 5))             # SRC_ALPHA, ONE_MINUS_SRC_ALPHA
+    own = [0,                                                # none: the color's factors
+           1 | (1 << 1) | (7 << 5),                          # ONE, ONE_MINUS_SRC_ALPHA
+           1 | (1 << 1) | (1 << 5),                          # ONE, ONE
+           1 | (0 << 1) | (1 << 5),                          # ZERO, ONE: the alpha stored stays
+           1 | (1 << 1) | (0 << 5),                          # ONE, ZERO: the source's
+           1 | (1 << 1) | (1 << 5) | (2 << 9),               # ONE, ONE, destination less source
+           1 | (10 << 1) | (9 << 5),                         # SRC_ALPHA_SATURATE (1 for alpha), ONE_MINUS_DST_ALPHA
+           (1 << 1) | (1 << 5) | (2 << 9)]                   # bit 0 clear: the color's, whatever stands above
+    for i, a in enumerate(own):
+        sc.set_reg(S.BLEND_ALPHA, a)
+        x = 7 + i * 30
+        r, g, b = [(255, 90, 60), (60, 220, 110), (90, 130, 255)][i % 3]
+        for y0, y1, alpha, lean in ((8, 124, 150, 5), (68, 184, 90, -5)):
+            pv = [vtx((px, py, 0.5, 1.0), (r, g, b, alpha))
+                  for px, py in [(x + lean, y0), (x + 26 + lean, y0), (x + 26 - lean, y1), (x - lean, y1)]]
+            sc.triangles([pv[0], pv[1], pv[2], pv[0], pv[2], pv[3]])
+    sc.set_reg(S.BLEND_ALPHA, 0)
+    sc.set_reg(S.BLEND, 1 | (8 << 1) | (9 << 5))             # DST_ALPHA, ONE_MINUS_DST_ALPHA
+    pv = [vtx((px, py, 0.5, 1.0), (255, 255, 255, 255)) for px, py in [(0, 96), (W, 96), (W, H), (0, H)]]
+    sc.triangles([pv[0], pv[1], pv[2], pv[0], pv[2], pv[3]])
+    return sc.run()
+
+
 def scene_mesh_seams():
     """A dense radial mesh drawn with additive blending of 1/255 per hit.  Every pixel of
     the disc must read exactly 1 (0x010101 x 1); seams or double hits would show as 0 or 2."""
@@ -487,6 +518,7 @@ SCENES = [
     ("floor_fog", scene_floor_fog),
     ("blend_alpha_multitex", scene_blend_alpha_multitex),
     ("three_point", scene_three_point),
+    ("blend_alpha_own", scene_blend_alpha_own),
     ("mesh_seams", scene_mesh_seams),
     ("partial_clears", scene_partial_clears),
     ("discard_depth_clear", scene_discard_depth_clear),

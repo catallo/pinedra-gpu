@@ -45,6 +45,9 @@ module core_top #(
     input  logic [36:0] pad_ev,              // pads 1 to 5's events (core 1.6.0)
     input  logic [63:0] status,              // hps_io's: the OSD's options (input_bridge.sv)
     output logic [15:0] osd_hide,            // the menu lines hidden, for main's 0x2E (section 23.1)
+    output logic        str_we,              // a program's OSD lines for the string (none here)
+    output logic [9:0]  str_wa,
+    output logic [7:0]  str_wd,
     output logic        opt_set,             // one clock: the option word's bits 63:0 are to be opt_new (23.2)
     output logic [63:0] opt_new,
     output logic        pic_fill,            // "Full screen": no aspect ratio reported for the picture (section 26)
@@ -92,4 +95,7 @@ module core_top #(
     assign vid_retimed = 1'b0;                       // its timing never changes
     wire unused = &{1'b0, clk_2x, ddr_busy, ddr_dout, ddr_dout_ready, hdmi_vbl, hdmi_waits, vid_31k, vid_50hz, vid_lines,
                     vsync_analog, ps2_key, ps2_mouse, ps2_mouse_ext, joy, joy_l, joy_r, pad_ev, status};
+    assign str_we = 1'b0;
+    assign str_wa = 10'd0;
+    assign str_wd = 8'd0;
 endmodule

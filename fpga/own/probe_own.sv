@@ -79,7 +79,7 @@ module dut_own_ctl (input logic clk, input logic [559:0] d, output logic [723:0]
     ctl_core u_core (.clk, .rst, .ctl_stb, .ctl_cmd, .ctl_idx, .ctl_word(word), .ctl_end, .ans(ans_core),
         .key, .mouse, .mouse_ext, .pad, .stick_l, .stick_r, .pad_ev, .opt, .opt_set(k_oset),
         .opt_new(k_onew),
-        .osd_hide(k_hide), .vmeas(d[555:268]));
+        .osd_hide(k_hide), .vmeas(d[555:268]), .str_we(1'b0), .str_wa(10'd0), .str_wd(8'd0));
 
     assign q = {gp_in, stb, word, sel_file, sel_ctl, sel_osd_hdmi, sel_osd_analog, ctl_stb, ctl_cmd, ctl_idx,
                 ctl_end, rst_req, led_req,                                                        // 84

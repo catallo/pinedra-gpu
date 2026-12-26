@@ -224,7 +224,7 @@ little-endian.
 |---|---|---|
 | 0x00 | host | doorbell for host-binned frames: [31:0] frame descriptor address, [63:32] frame number |
 | 0x08 | core | status after each frame: [31:0] frames rendered, [63:32] cycles of the last frame |
-| 0x10 | core | identity after reset: [31:0] `0x52444E50` ("PNDR"), [63:32] version (3: with the input ring; 4: with the display word at 0x2008; 5: with the status word at 0x2010; 6: frames shown in order, 0x30 [32], and the framebuffer shown in 0x2008 [63:32]; 7: the daemon's hello, 0x30 [63:33], and main's info box when no program is there (the box gone in 0.7.2); 8: the analog picture's position from the OSD, a test build only; 9: the analog picture's position at 0x48, §7; 10: texture format 8, a framebuffer bound as a texture, SPEC §8.2 and D25; 11: waiting for a frame, 0x50 and 0x2008 [18:17], below; 12: the interlaced modes' lines mixed, 0x48 [17:16], §7; 13: core 1.0.0, two samples a pixel, colors screen-linear and two texture stages a clock, SPEC D28 and D29, nothing new for a driver to do; 14: core 1.0.1, the bin heap's records by 22-bit line offsets, a half up to 256 MB, 0x28 and the layout below, SPEC D33; 15: core 1.1.0, the core's own version at 0x58, SPEC D37; 16: core 1.2.0, the OSD's lines hidden and options held by the ARM, 0x60 and 0x68; 17: core 1.3.0, the OSD's pulsed lines kept at 0x2018; 18: core 1.4.0, the refresh a program asks for at 0x70 and 0x78; core 1.4.1 too, the texture cache faster, nothing new for a driver to do; 19: core 1.5.0, the OSD's Video page: 0x48 written 0 after reset, the position and the flicker filter from the option word while 0x48 has no tag (§7), the aspect's "Full screen" (option bit 7); 20: core 1.6.0, MiSTer's pads 1 to 5 as players 2 to 6; 21: core 1.6.3, the framework takes the 15 kHz pixels where the scanout names them, so a line half a pixel longer (an odd ld, §7) keeps its length on the analog pins: a driver gives odd ld at 15 kHz from this level only) |
+| 0x10 | core | identity after reset: [31:0] `0x52444E50` ("PNDR"), [63:32] version (3: with the input ring; 4: with the display word at 0x2008; 5: with the status word at 0x2010; 6: frames shown in order, 0x30 [32], and the framebuffer shown in 0x2008 [63:32]; 7: the daemon's hello, 0x30 [63:33], and main's info box when no program is there (the box gone in 0.7.2); 8: the analog picture's position from the OSD, a test build only; 9: the analog picture's position at 0x48, §7; 10: texture format 8, a framebuffer bound as a texture, SPEC §8.2 and D25; 11: waiting for a frame, 0x50 and 0x2008 [18:17], below; 12: the interlaced modes' lines mixed, 0x48 [17:16], §7; 13: core 1.0.0, two samples a pixel, colors screen-linear and two texture stages a clock, SPEC D28 and D29, nothing new for a driver to do; 14: core 1.0.1, the bin heap's records by 22-bit line offsets, a half up to 256 MB, 0x28 and the layout below, SPEC D33; 15: core 1.1.0, the core's own version at 0x58, SPEC D37; 16: core 1.2.0, the OSD's lines hidden and options held by the ARM, 0x60 and 0x68; 17: core 1.3.0, the OSD's pulsed lines kept at 0x2018; 18: core 1.4.0, the refresh a program asks for at 0x70 and 0x78; core 1.4.1 too, the texture cache faster, nothing new for a driver to do; 19: core 1.5.0, the OSD's Video page: 0x48 written 0 after reset, the position and the flicker filter from the option word while 0x48 has no tag (§7), the aspect's "Full screen" (option bit 7); 20: core 1.6.0, MiSTer's pads 1 to 5 as players 2 to 6; 21: core 1.6.3, the framework takes the 15 kHz pixels where the scanout names them, so a line half a pixel longer (an odd ld, §7) keeps its length on the analog pins: a driver gives odd ld at 15 kHz from this level only; 22: core 1.7.0, a program's own lines in the OSD (0x60 [23:16] and 0x3000, "A program's own OSD lines" below), the interface level's word at 0xC0, three points within a texture level on request (SPEC D56: texture descriptor word 1 bit 27, which the cores before ignore), alpha with blend factors and an equation of its own (SPEC D58: `BLEND_ALPHA`, register 0x1C, which the cores before do not read), the interlaced modes' field sync at a line sync's beginning or half a line before one (§7) with one count of lines above the picture for both fields in the framework's report to main) |
 | 0x18 | core | [31:0] packets executed, [32] bin heap overflow, [33] unknown opcode seen. Up to identity level 13 the overflow flag stays set until the core is reset; from level 14 it is cleared when the core takes a new session, so a session's status words (the first written before its epoch is acknowledged) carry only its own overflows |
 | 0x20 | host | [31:0] `CMD_BASE` (bytes, 64-aligned), [63:32] `CMD_SIZE` (words, power of two, at least 16) |
 | 0x28 | host | [31:0] `BIN_BASE` (bytes, 64-aligned), [63:32] `BIN_SIZE` (bytes; two halves, one per frame in flight; each half more than 0x104000 + the records' and chunks' room, the driver gives at least 16 MB). From identity level 14 up to 512 MB (a half of 256 MB: records are placed by 22-bit line offsets; a larger size counts as 512 MB); before it at most 32 MB (the binner addressed a half's records and chunks by 18-bit line offsets, 16 MB, and larger halves wrapped). The driver: from level 14 128 MB below the window by default, `PND_BIN_MB` 16 to 192; before, 16 MB at 0x3400_0000, up to 32 (§5) |
@@ -234,11 +234,11 @@ little-endian.
 | 0x48 | host | the analog picture's position (§7, "Position"): [4:0] H, 2 pixels right a step, [12:8] V, a line down a step, two's complement; taken at every poll, the first after reset too, while [63:32] is `0x534F5041` ("APOS"), else no move (another core's memory, or none written since power-on); from identity level 19 (core 1.5.0) written 0 after reset as 0x60, and without the tag the position and [17:16] come from the option word (§7, "The OSD's Video page"). Written by the daemon at every load of one of Pinedra's cores from Pinedra Collection's setting, and by Config as it changes (the driver's `pnd_gl_position`); low word first. [17:16], under the same tag: the interlaced modes' lines mixed against their flicker (§7, "Lines mixed against flicker"): 0 not, 1 three parts to one, 2 half and half |
 | 0x50 | host | waiting for a frame (below, "Waiting for a frame"): [23:0] the longest time from one refresh of HDMI to the next, in clocks of the core (10 ns), while [63:32] is `0x54494157` ("WAIT") and it is not 0; anything else: no waiting. Taken at every poll, the first after reset too. Written by the driver (`dev_frame_wait`); low word first |
 | 0x58 | core | the core's own version, written after reset right after 0x10 (identity level 15 on, core 1.1.0): [15:0] PATCH, [31:16] MINOR, [47:32] MAJOR, [63:48] the core clock in MHz in the 125 MHz core (125; `doc/FRAMEWORK_INTERFACE.md` section 29), 0 in every 100 MHz core, as in all before (`core_top.sv`'s `VER_*` and `CLK_MHZ`, the same as its OSD's V line: `fpga/mkconfstr.py` refuses a compile where they differ; the ES2 profile's core has a version of its own, `SPEC_ES2.md` §8). A program reads it only from level 15: an older core does not write it, and the memory keeps what the core loaded before left there. SPEC D37 |
-| 0x60 | host | the OSD's lines hidden (identity level 16, core 1.2.0): [15:0] the mask main asks the framework for (command 0x2E; the lines' `H` and `h` flags in `fpga/confstr/*.txt`), while [63:32] is `0x45444948` ("HIDE"); anything else: none hidden. Taken at every poll. The core writes 0 here after reset, with 0x10: the memory outlives a core, and a mask one program left must not hide the lines of the next core loaded. Pinedra's daemon sets bit 0 for Pinedra Collection and the collection's games (`ports/launcher/pinedrad.sh`): their analog video lines are Pinedra Collection's (Settings, Display); and bit 1 for Pinedra Collection itself (core 1.3.0's string): its OSD has no "Quit to Pinedra Collection" (0x2018) |
+| 0x60 | host | the OSD's lines hidden (identity level 16, core 1.2.0): [15:0] the mask main asks the framework for (command 0x2E; the lines' `H` and `h` flags in `fpga/confstr/*.txt`), while [63:32] is `0x45444948` ("HIDE"); anything else: none hidden. Taken at every poll. The core writes 0 here after reset, with 0x10: the memory outlives a core, and a mask one program left must not hide the lines of the next core loaded. Pinedra's daemon sets bit 0 for Pinedra Collection and the collection's games (`ports/launcher/pinedrad.sh`): their analog video lines are Pinedra Collection's (Settings, Display); and bit 1 for Pinedra Collection itself (core 1.3.0's string): its OSD has no "Quit to Pinedra Collection" (0x2018). From identity level 22, [23:16] is the number of a program's own OSD lines at 0x3000 ("A program's own OSD lines", below): at a number that is neither 0 nor the one taken last, the core copies them into its menu. 0 is no number, so one who writes the mask alone and leaves these bits 0 changes nothing of the lines |
 | 0x68 | host | options the ARM holds (level 16): [15:0] values, [31:16] which of the option word's bits 15:0 are held, while [63:32] is `0x444C4F48` ("HOLD"); anything else: none. While a held bit differs from its value, the core asks the framework to take its option word with that bit set (`doc/FRAMEWORK_INTERFACE.md` section 23; main then reads the word back, command 0x29), once and then not again for 41 us. Taken at every poll, written 0 after reset as 0x60. The daemon holds bits 6:1, Pinedra Collection's analog video settings, for the collection |
 | 0x70 | host | the refresh a program asks for (identity level 18, core 1.4.0; §7, "Refresh set by a program"): the table's entries for 480p [15:0], 480i [31:16], 240p [47:32] and 576i [63:48], each [8:0] periods of the 25 MHz video clock added to every line and [15:9] lines added to every field, two's complement |
 | 0x78 | host | ... 288p's entry [15:0], and [63:32] `0x4E414353` ("SCAN") for both words; anything else: every mode's own timing. Taken at every poll, from the next field on. The core writes 0 to both after reset, as to 0x60: a program's rate leaves with its core. A program writes the tag last (and clears it first), so no table half written is taken |
-| 0xC0 | core | the interface level ("Levels", below), written after reset with 0x10. Planned, no core writes it yet: the GL core from identity level 22, a variant's core from the level its own list names. [15:0] the interface level, [31:16] the core's own level (0x10 [47:32]), [63:32] the core's tag (0x10 [31:0]). A program takes [15:0] only while the two other fields repeat the word at 0x10: an older core does not write the word, and the memory keeps what the core loaded before left there |
+| 0xC0 | core | the interface level ("Levels", below), written after reset with 0x10 by the GL core from identity level 22 and by every variant built with its files of that level (`core_top.sv`'s `IFACE`, passed to `cmd_proc.sv`). [15:0] the interface level, [31:16] the core's own level (0x10 [47:32]), [63:32] the core's tag (0x10 [31:0]). A program takes [15:0] only while the two other fields repeat the word at 0x10: an older core does not write the word, and the memory keeps what the core loaded before left there |
 | 0x100 | host | frame descriptor used by `tools/core/run_frame.py` |
 | 0x140 | core | fence word of that descriptor |
 | 0x180 | core | frame descriptor of the last `FRAME_END` (§1), written once the frame before it has finished rendering |
@@ -249,6 +249,7 @@ little-endian.
 | 0x2010 | core | the OSD's options: `hps_io`'s `status[63:0]` (`O[63:0]`), written after reset and whenever it changes; bits 24:7 are the Video page's from core 1.5.0 (§7, "The OSD's Video page"; bits 24:20, the visible area, read here by the driver), a game's own lines would use bits 25 and up |
 | 0x2018 | core | the OSD's pulsed lines (identity level 17, core 1.3.0): bit i flips each time `status` bit i rises, written after reset (0) and whenever it changes, as 0x2010. Main's `R` and `T` lines set their bit and clear it within microseconds, which a program polling 0x2010 misses; here such a line leaves its mark until it is chosen again. Pinedra's games have "Quit to Pinedra Collection" at bit 63 (`fpga/confstr/pinedra.txt`), which Pinedra's daemon watches (`pinedrad.sh`, `quit_check`: bit 31 of the word at 0x201C) |
 | 0x2800 | core | input ring: 256 entries, event i at 0x2800 + 8 × (i mod 256) |
+| 0x3000 | host | a program's own OSD lines (identity level 22; "A program's own OSD lines", below): 928 words up to 0x4CFF, word i [7:0] character i of the menu text, a 0 after the last. [63:8] are not read by the core (`pinedra_osd.py` keeps its count of numbers in word 0 [15:8]). Read by the core only after a new number in 0x60 [23:16] |
 
 
 The core polls 0x00 to 0x78 every 4,096 clocks (41 µs at 100 MHz) while it
@@ -320,11 +321,79 @@ Built (2026-12-20): the two numbers, and step 2's table, in the daemon
 (Pinedra Collection after 0.43.1) and in the drivers' device layer, whose
 `PND_ES2_SHARED` is the 21 of the ES2 cores that do not write the word.
 That constant is never raised: a driver with a higher one would ask an
-older core for what it does not have. Planned: the word at 0xC0, which
-`cmd_proc.sv` writes beside 0x10 from a parameter that `core_top.sv` sets
-for every variant, with the GL core's level 22 and the ES2 profile's next
-one, and `dev.c` reading it as step 1 says. The daemon reads it already.
+older core for what it does not have. From the GL core's level 22
+`cmd_proc.sv` writes the word at 0xC0 beside 0x10, from `core_top.sv`'s
+`IFACE`: one constant in the shared file, so every variant built with it
+tells the same interface level and only has to raise its own level. The
+daemon and `pinedra_osd.py` read the word; `dev.c` reading it as step 1
+says is not built.
 SPEC D55.
+
+**A program's own OSD lines (identity level 22, SPEC D57).** MiSTer's main
+program draws a core's menu from the core's configuration string, and it
+reads the string again each time it builds the menu's page. From level 22
+the string's memory is writable from character 96 on, and the core copies
+a program's text there, so main's own menu shows a game's lines: no main
+program of a port's own is needed for a page of options.
+
+- **The string's two parts** (`fpga/mkconfstr.py`, the line `@lines` in
+  `fpga/confstr/*.txt`). Characters 0 to 95 are the core's alone: its
+  name and the lines before `@lines` ("Quit to Pinedra Collection"), which
+  end with a separator line (`-;`) that is filled up to character 96
+  exactly (`-.....;`: main draws a separator as an empty line whatever
+  stands between its `-` and a comma). The write port refuses addresses
+  below 96. Characters 96 to 1023 (928) are what a program's lines go over:
+  as compiled, the lines behind `@lines`, which are the Video page, the
+  pad's button names (`J`, `jn`) and the version (`V`).
+- **What main does not draw stands at the end.** Main finds the item of the
+  line a player chooses by a count of its own: every item that begins with
+  a letter counts, drawn or not, while the lines on the screen are only the
+  kinds main knows (options, actions, pages, files). An item it does not
+  draw (`J`, `jn`, `V`, `I`) before a line would put every line behind it
+  one item out of step: the player chooses "Sound" and an option four
+  lines up changes (seen on the device with a first layout that kept the
+  button names and the version in the core's own part). So these items
+  stand behind every line, at the string's end, as in MiSTer's own cores,
+  and `mkconfstr.py` and `pinedra_osd.py` refuse a text in another order.
+  `tests/osd/main_menu.py` holds main's two counts for the tests.
+- **The program's side.** It writes its text into the 928 words at 0x3000,
+  a character a word, a 0 after the last, and then a number into 0x60
+  [23:16] that is not 0 and not the number before (with the word's tag,
+  "HIDE", and the mask it wants in [15:0]). The text is menu items as main
+  reads them (`O[26:25],Detail,Low,Medium,High;` an option, `R[30],Insert
+  coin;` an action, `P2,Sound;` a page). The text replaces all 928
+  characters, so a program ends its text with the core's own lines behind
+  `@lines` (the SDK's `standalone/osd_video.txt`, written by `mkconfstr.py
+  --rest`): the Video page, the button names, which main looks up in the
+  string when a player defines the buttons, and the version. They are 738
+  characters in the SDK's core, which leaves 189 beside them (the Video
+  page's three lines of the CRT's picture position alone are 387). An item
+  is never empty (`;;` ends main's reading of the menu).
+- **The core's side** (`rtl/core/cmd_proc.sv`, `S_LINES`). The number is
+  part of the poll of the control words. At a new one the core reads the
+  928 words in 58 groups of sixteen, a group between two polls (4.8 ms in
+  all at 100 MHz), and writes each word's [7:0] into the string
+  (`fpga/own/conf_rom.sv`'s write port, through `core_top`'s `str_we`,
+  `str_wa`, `str_wd`). A new number during a copy starts it again. Nothing
+  is read back. Main may read the string during a copy and see half of
+  each text for one menu page: a program writes its lines before the
+  player can open the menu, at its start.
+- **Bits and values.** The option word's bits 25 to 62 are a game's (24:1
+  the core's Video page, 63 "Quit to Pinedra Collection"). The values come
+  back as every option's do: 0x2010 the option word, 0x2018 a bit flipped
+  at each press of an `R` line. Main keeps the option word for the core's
+  name (a game's set name) when the player picks "Save settings", and
+  loads it with the core.
+- **Leaving.** The lines leave with the core: a core load makes the memory
+  the compiled string again, and the core writes 0 to 0x60 after reset, so
+  the text and the number an earlier program left in memory start no copy.
+- **Software.** `sdk/standalone/pinedra_osd.py` makes the text from a
+  game's file of lines, writes it, and prints the choices
+  (`PND_OSD_<NAME>`); the SDK's launcher calls it for a game whose
+  `launcher.txt` line names such a file; the driver's `pnd_gl_osd_value`
+  and `pnd_gl_osd_pressed` (`driver/src/osd.c`) read the two words while
+  the game runs. A program asks the interface level (22) first: an older
+  core ignores the number.
 
 **Command ring (SPEC §7.1).** A new epoch starts a ring session: the core
 reads `CMD_BASE`, `CMD_SIZE`, `BIN_BASE` and `BIN_SIZE`, sets every
@@ -557,9 +626,18 @@ In 480i the two fields' vsync-to-vsync times differ by one line's half
 (263 and 262 lines from one field's end to the next).
 
 In the interlaced modes the field of the lower lines (`VGA_F1` = 1) has
-one line less and its vertical sync starts and ends half a line earlier
-(at pixel 397 or 400 of lines 242/245 or 289/292), which puts its lines
-between those of the other field.
+one line less and its vertical sync starts and ends half a line earlier in
+its lines, which puts them between those of the other field. From core
+1.6.5 the vertical sync of the field of the upper lines starts and ends
+with the line sync's start in lines 243/246 or 290/293 (pixel 664 or 666),
+and the other field's half a line before that place in the same lines
+(pixel 267 or 266): an edge on a line sync's leading edge in one field and
+half a line from one in the other, which is how video gear tells the fields
+apart, and how MiSTer's own cores send theirs. Until 1.6.4 the two were at
+the line's start (lines 243/246) and at pixel 397 or 400 of lines 242/245
+or 289/292: the same half line between the fields, but both the line's
+blanking (130 pixels, 10 µs) away from the line syncs. The progressive
+modes are as they were (`doc/FRAMEWORK_INTERFACE.md` section 30).
 
 **Refresh set by a program** (core 1.4.0, identity level 18; 2026-11-24). An emulator shows its
 system's frames at the system's own rate: 59.94 a second for a Naomi, a Dreamcast or an NTSC
@@ -676,16 +754,17 @@ of one of Pinedra's cores and Config while it is chosen. (0.8.0, a test
 build only, took it from two OSD lines, which MiSTer keeps per core: every
 game's core would have needed it set on its own.) The syncs
 move against the picture: the line sync begins and ends 2 · H pixels
-earlier, the field sync's lines V lines earlier (in both fields; the half
-line of the field of the lower lines stays at pixel 397 or 400, so the
+earlier, the field sync's lines V lines earlier (in both fields; the
+interlaced modes' field syncs keep their place against the line sync, so the
 fields still interleave). The fetch, the lines and the refresh do not
 change, nor does HDMI. What comes too near a sync then is blank (black,
 data enable low, as the framework's `direct_video` to HDMI needs): pixels
 from 2 before the line sync's start, and pixels after its end closer than
 24 (31 kHz: 16), across the line's end; the line before the field sync's
-line (the field of the lower lines') and every line after it; the first
+line and every line after it; the first
 lines of a field that follow the field sync's end by fewer than 8 (31 kHz:
-16) lines, counted in the shorter field. A TV shows none of them: they fall
+16) lines, counted in the shorter field (interlaced, without the line the
+sync ends in). A TV shows none of them: they fall
 into its retraces. At 0 nothing is blank that was not, the signal as
 before. Taken with the mode at the end of a field's active lines.
 `sim/scanout` checks every mode at the ends of both ranges against a

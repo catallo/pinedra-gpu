@@ -12,9 +12,9 @@
 
 #include "gl_int.h"
 
-/* Not GL_EXT_blend_func_separate (0.5.73): the core has one pair of blend factors for color and alpha,
- * so glBlendFuncSeparate (OpenGL 1.4's, kept) applies the color pair to both; a port took the extension
- * at its word and drew its alpha wrong.
+/* GL_EXT_blend_func_separate only on a core that has alpha's own blend factors (identity level 22, core 1.7.0;
+ * driver 0.5.86): before it the core has one pair for color and alpha, glBlendFuncSeparate (OpenGL 1.4's, kept)
+ * applies the color pair to both, and a port took the extension at its word and drew its alpha wrong (0.5.73).
  * GL_ARB_texture_non_power_of_two: the driver pads or resamples (gl_tex.c), as the traced
  * driver's answer made Quake II upload such textures. GL_EXT_compiled_vertex_array: locking is
  * a hint, which the driver takes as a no-op (Quake III asks for the extension). */
@@ -45,8 +45,9 @@ const GLubyte *glGetString(GLenum name)
         static char ext[sizeof extensions + 128];
         if (!ext[0]) {
             const char *vbo = getenv("PND_VBO");
-            snprintf(ext, sizeof ext, "%s%s%s", extensions,
+            snprintf(ext, sizeof ext, "%s%s%s%s", extensions,
                      dev_core_version(g->dev) >= 10 ? " GL_EXT_framebuffer_object GL_EXT_framebuffer_blit" : "",
+                     dev_core_version(g->dev) >= 22 ? " GL_EXT_blend_func_separate" : "",
                      vbo && vbo[0] == '0' ? "" : " GL_ARB_vertex_buffer_object");
         }
         return (const GLubyte *)ext;
@@ -193,8 +194,10 @@ static int query(GLenum pname, double *v)
     case GL_STENCIL_WRITEMASK: v[0] = g->st_wmask; return 1;
     case GL_ALPHA_TEST_FUNC: v[0] = g->alpha_func; return 1;
     case GL_ALPHA_TEST_REF: v[0] = g->alpha_ref; return 1;
-    case GL_BLEND_SRC: v[0] = g->blend_src; return 1;
-    case GL_BLEND_DST: v[0] = g->blend_dst; return 1;
+    case GL_BLEND_SRC: case GL_BLEND_SRC_RGB: v[0] = g->blend_src; return 1;
+    case GL_BLEND_DST: case GL_BLEND_DST_RGB: v[0] = g->blend_dst; return 1;
+    case GL_BLEND_SRC_ALPHA: v[0] = g->blend_srca; return 1;
+    case GL_BLEND_DST_ALPHA: v[0] = g->blend_dsta; return 1;
     case GL_BLEND_EQUATION: v[0] = g->blend_eq; return 1;
     case GL_BLEND_COLOR:
         memcpy(v, g->blend_color, 4 * sizeof(double));

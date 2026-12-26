@@ -35,5 +35,11 @@ def test_es2_string_has_the_profiles_name_and_version():
             strings.append(bytes(int(x, 16) for x in open(out).read().split()).split(b"\0")[0].decode())
     gl, own = strings
     assert own.startswith("Pinedra ES2;;"), own[:40]
-    assert own.endswith("V,v" + es2), own[-20:]
-    assert own == gl.replace("Pinedra;;", "Pinedra ES2;;", 1).replace("V,v" + mkconfstr.rtl_version(), "V,v" + es2)
+    assert own.endswith("V,v" + es2) and own.count("V,v") == 1, own[-200:]
+    # the separator line that ends the core's own part is filled up to character 96 (a program's OSD lines go over
+    # the string from there, doc/CORE.md section 6): as long as the name leaves it
+    import re
+    fill = re.compile(r"-\.+;")
+    assert len(fill.findall(gl)) == 1 and len(fill.findall(own)) == 1
+    assert fill.sub("-;", own) == fill.sub("-;", gl).replace("Pinedra;;", "Pinedra ES2;;", 1).replace(
+        "V,v" + mkconfstr.rtl_version(), "V,v" + es2)

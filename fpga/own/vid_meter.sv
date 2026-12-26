@@ -25,7 +25,10 @@
 //   W16        video clocks a pixel: 1, or 2 at 15 kHz
 //   W17        video clocks from the horizontal sync's end to the first active line's start
 //   W18        horizontal syncs that end between the vertical sync's end and the field's first
-//              active pixel
+//              active pixel; interlaced: the smaller count of the last two fields (the two
+//              fields' syncs lie half a line apart, so their counts differ by one, and main,
+//              which reads the words once at the core's start, is to find one number whichever
+//              field has just ended: 16 at 480i, 19 at 576i)
 //
 // The words change together, when a field ends, and not while `hold` says main is talking:
 // main reads them as they stood.
@@ -63,6 +66,7 @@ module vid_meter #(
     logic [13:0] bp1;
     logic [11:0] ln, ln_f, ln_p;                     // active lines: counted, of the last field, of the one before
     logic [7:0]  top, top1;                          // horizontal syncs ended since the vertical sync's end
+    logic [7:0]  top_a, top_b;                       // top1 of the last field and of the one before
     logic        f_a, f_b;                           // the last two fields were of the lower lines
     logic [11:0] w_q, h_q;
     logic        nm;                                 // toggles when the framebuffer's size changes
@@ -139,6 +143,7 @@ module vid_meter #(
             vp <= tv; tv <= t28;
             ln_f <= ln; ln_p <= ln_f; ln <= 12'd0;
             f_a <= f1; f_b <= f_a;
+            top_a <= top1; top_b <= top_a;
             seen <= 1'b0; in1 <= 1'b0;
             fresh <= 1'b1;
         end
@@ -168,7 +173,7 @@ module vid_meter #(
             vmeas[239:208] <= {18'd0, de1[15:2]};
             vmeas[271:256] <= {2'd0, bp1};
             vmeas[255:240] <= v15k ? 16'd2 : 16'd1;
-            vmeas[287:272] <= {8'd0, top1};
+            vmeas[287:272] <= {8'd0, (il && top_b < top_a) ? top_b : top_a};
         end
 
         if (rst) begin
