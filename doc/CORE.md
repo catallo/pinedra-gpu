@@ -182,7 +182,7 @@ The core owns the top of the HPS SDRAM window that MiSTer leaves to cores
 |---|---|---|
 | 0x3000_0000 – 0x307F_FFFF | 8 MB | framebuffer 0 (up to 1920 × 1080 × 4) |
 | 0x3080_0000 – 0x30FF_FFFF | 8 MB | framebuffer 1 |
-| 0x3100_0000 – 0x3100_FFFF | 64 KB | control: frame descriptors, fences (the driver's at 0x3100_1000, its reads' at 0x3100_1010, SPEC D41), input ring (0x3100_2000), probe results |
+| 0x3100_0000 – 0x3100_FFFF | 64 KB | control: frame descriptors, fences (the driver's at 0x3100_1000, its reads' at 0x3100_1010, SPEC D41), input ring (0x3100_2000), probe results; from 0x3100_8000 a variant's own words (§6) |
 | 0x3101_0000 – 0x317F_FFFF | ~8 MB | vertex data of the game-frame tests (`sim/core_ring/gen_trace_ring.py`) |
 | 0x3180_0000 – 0x318F_FFFF | 1 MB | command ring (the driver's, 256 K words) |
 | 0x3200_0000 – 0x337F_FFFF | 24 MB | vertex buffers: three of 8 MB, one per frame in flight (host); a frame whose vertex data outgrows its buffer takes the other two once the frames before it are done (driver 0.5.27, SPEC D34) |
@@ -257,6 +257,24 @@ has nothing to do. The values present after reset are recorded, not acted
 on, so nothing left in DDR by an earlier session starts work; only the
 position (0x48) is taken at once, so a core load shows the picture where
 it was.
+
+**A variant's own words: 0x8000 to 0xFFFF.** The upper half of the block
+belongs to the core that is loaded. A variant (a core with a tag of its
+own, "Levels" below) puts the words that only its own software reads or
+writes there, and the shared parts never take one: not this table at any
+later level, not the daemon, not `pinedra_osd.py`, not the drivers'
+device layer. What a word there means is the variant's to say, in its own
+document. A program reads the tag at 0x10 first and takes such a word only
+from a core it knows: the block is DDR memory and keeps what the core
+loaded before left in it. Below 0x8000 every word is the shared parts' to
+give out, also where this table lists none today (0x3000 was free until
+level 22 took it for the OSD's lines). A variant that needs a word there
+gets it by a change to this table, a pull request here, so that two cores
+never take the same one. Words that a variant took below 0x8000 before
+this rule (2026-12-26) stay where they are, and its own document names
+them. So do single bits it took in a shared word: 0x48 [24:20] and [31]
+are a variant's under the position's tag, and this table gives them no
+other meaning. SPEC D59.
 
 **Levels: what a core says of itself, and who asks for what.** A core
 says two things about itself. A program asks for the one that is meant
