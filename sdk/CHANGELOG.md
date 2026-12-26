@@ -88,6 +88,9 @@ SDL and the driver for the ES2 profile's core belong together from here on. The 
 - **A start animation on the ES2 core:** that core's driver plays none, so its release has the animation as
   a program, `splash`, for your start script to run before your program (`docs/12-opengl-es2.md`, "The start
   animation").
+- **SDL2 on Pinedra GPU SPEC VR2:** a program that draws with that core by itself gets its window, keyboard, mouse,
+  controllers and sound from SDL. Before, SDL knew the GL core and the ES2 core alone. There is no OpenGL on that core,
+  and SDL says so when it is asked for one.
 - On the GL core nothing changes for a program: SDL's 2D renderer, vertical sync and sound work as in 0.5.83.
 
 ## 0.5.83 (2026-12-19)
