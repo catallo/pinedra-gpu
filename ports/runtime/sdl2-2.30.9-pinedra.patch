@@ -951,7 +951,7 @@ index 0000000..453b928
 +#endif /* SDL_pinedra_h_ */
 diff --git a/src/video/dummy/SDL_pinedrainput.c b/src/video/dummy/SDL_pinedrainput.c
 new file mode 100644
-index 0000000..0b7df14
+index 0000000..21de20e
 --- /dev/null
 +++ b/src/video/dummy/SDL_pinedrainput.c
 @@ -0,0 +1,610 @@
@@ -1173,8 +1173,8 @@ index 0000000..0b7df14
 +        return SDL_FALSE;
 +    }
 +    ctl = p;
-+    /* only what happens from now on; right after a core load the count in memory is still the
-+     * last core's, until the first event (PND_InputPoll then starts over) */
++    /* only what happens from now on; the core writes the count with its first event, and until then
++     * the last core's is in memory, or after power-on any value (PND_InputPoll then starts over) */
 +    next = ctl[0x2000 / 4];
 +    mouse_buttons = 0;
 +    SDL_zero(pad);
@@ -1502,7 +1502,7 @@ index 0000000..0b7df14
 +        return;
 +    }
 +    n = ctl[0x2000 / 4];
-+    if ((Sint32)(n - next) < 0) {
++    if (n < next) { /* compared unsigned: what lay in memory may be above 0x80000000 */
 +        next = 0; /* the core was loaded since: its count starts over */
 +    }
 +    if (n - next > 256) {

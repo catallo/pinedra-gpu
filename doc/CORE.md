@@ -469,7 +469,10 @@ is [63:48] i mod 65536, [47:44] type, [31:0] payload:
 A reader starts at the count it finds, reads the entries up to the
 current count and checks each entry's sequence number (an entry not yet
 in memory has the old one); a count more than 256 ahead means it lost
-events. The bridge shares the scanout's DDR port: it writes only while the
+events. The core does not write the count before its first event. Until then the
+word is the last core's, or after power-on any value. A count below the
+reader's, compared unsigned, is a core loaded since, and the reader starts
+again at 0. The bridge shares the scanout's DDR port: it writes only while the
 scanout has no read waiting. The ports' SDL2 (`ports/runtime`) reads the
 ring.
 
