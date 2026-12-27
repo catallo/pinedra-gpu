@@ -1062,6 +1062,7 @@ mf_direct_shade(struct mf_context *c, const struct pipe_draw_info *info,
    b->ranged = false;
    b->again = NULL;
    b->kept.ready = NULL;
+   mf_again_begin(c);
    if (!c->screen->direct)
       return false;
    c->why = NULL;

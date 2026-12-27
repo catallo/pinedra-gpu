@@ -196,6 +196,7 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
 - **Output 0** is x, y, z and 1/w in the window: the program divides by w and applies the viewport, z times 0xFFFFFF. x and y
   become S14.8, a half away from zero, at most 0x1FFFFF in size; z a whole number from 0 to 0xFFFFFF; 1/w a binary32.
 - **Output 1 + n** is varying n, as binary32. How many components it has says `VARYING_SIZE`, which has to be set before.
+- What an output holds that the program does not write for a vertex is not defined.
 - The packet is done when the last vertex is in memory.
 
 **The record** of a triangle in the bin heap (`CORE.md` §3.2) has 12 + 2n words for n components of varyings in all,

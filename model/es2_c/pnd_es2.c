@@ -865,13 +865,18 @@ static void sample_quad(struct pnd_es2 *g, const struct tex *t, f24 res[4][4], b
 }
 
 /* ---- programs (core.py) ---- */
-static const struct program *program(struct pnd_es2 *g, uint32_t a, uint32_t z, uint32_t u)
+/* again: read it from memory though it is known. A VERTS runs when it comes, and the memory may have changed since the
+ * last one with these addresses; a draw's program is read once for the frame */
+static const struct program *program(struct pnd_es2 *g, uint32_t a, uint32_t z, uint32_t u, int again)
 {
     uint32_t n = (z & 1023) + 1, slots = z >> 10 & 127;
     struct program *p;
     for (p = g->progs; p; p = p->next)
-        if (p->prog == a && p->n == n && p->uni == u && p->slots == slots)
-            return p;
+        if (p->prog == a && p->n == n && p->uni == u && p->slots == slots) {
+            if (!again)
+                return p;
+            goto read;
+        }
     if (!(p = alloc(g, sizeof *p + n * sizeof p->i[0])))
         return NULL;
     memset(p, 0, sizeof *p + n * sizeof p->i[0]);
@@ -881,6 +886,8 @@ static const struct program *program(struct pnd_es2 *g, uint32_t a, uint32_t z, 
     p->slots = slots;
     p->next = g->progs;
     g->progs = p;
+read:
+    p->high = false;
     for (uint32_t k = 0; k < slots * 4; k++)
         p->u[k / 4][k % 4] = rd32(g, (uint64_t)u + 4 * k) & 0xFFFFFF;
     for (uint32_t k = 0; k < n; k++) {
@@ -1146,7 +1153,7 @@ static void draw_tile(struct pnd_es2 *g, const struct rec *r, int tx, int ty)
             }
             if (!cov)
                 continue;
-            if (!p && !(p = program(g, s->r[SHADER_PROG], s->r[SHADER_SIZE], s->r[SHADER_UNI])))
+            if (!p && !(p = program(g, s->r[SHADER_PROG], s->r[SHADER_SIZE], s->r[SHADER_UNI], 0)))
                 return;
             if (flags >> 24 & 1 && (p->high || n > 8)) {
                 fail(g, PND_ES2_BAD_PROGRAM);
@@ -1451,7 +1458,7 @@ static void draw(struct pnd_es2 *g, int nvar, uint32_t vb, uint32_t count, uint3
    b: how many inputs and varyings */
 static void verts(struct pnd_es2 *g, uint32_t a, uint32_t b, const uint32_t *w)
 {
-    const struct program *p = program(g, w[1], w[2], w[3]);
+    const struct program *p = program(g, w[1], w[2], w[3], 1);
     const int nin = (b >> 4 & 7) + 1, nvar = b & 15;
     uint32_t in = 0, nc = 0;
     if (!p)

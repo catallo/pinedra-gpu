@@ -267,6 +267,8 @@ struct mf_vprog {
 struct mf_box {
    float lo[MF_DEPS], hi[MF_DEPS];
    uint16_t first, last; /* vertices its triangles have */
+   uint32_t begin, end;  /* its triangles in the draw's own list, which also has
+                            those with a corner twice: from, up to without */
 };
 /* the vertices of a skinned model that have the same addresses (mf_prog.addr),
    and the least and the most of what their position takes */
@@ -285,6 +287,8 @@ struct mf_still_key {
    uint64_t on;
    uint32_t start, count, mode, size, bias;
    float scale[MF_ADDRS]; /* mf_addr's scale * mul now */
+   float add[MF_ADDRS];
+   uint32_t bit[MF_ADDRS]; /* and its add and bit: the groups depend on them */
    uint8_t comps[8], from[8][4];
 };
 struct mf_still {
@@ -772,6 +776,7 @@ void mf_vs_place(struct mf_vs *);
 const struct mf_kept *mf_again_find(struct mf_context *, const struct pipe_draw_info *,
                                     const struct pipe_draw_start_count_bias *,
                                     struct mf_kept *);
+void mf_again_begin(struct mf_context *);
 void mf_again_keep(struct mf_context *, const uint16_t *t, unsigned cull);
 void mf_again_free(struct mf_context *);
 void mf_again_off(struct mf_context *); /* this draw has full positions: if it

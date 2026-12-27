@@ -18,6 +18,7 @@
  *   above     nothing, and over it a sheet of another buffer, 20 of the depth's 2^24 steps nearer: it must have no holes
  *   deep      nothing, but the depths are up to 2^24 steps apart, not at most 2^17 as in the other cases
  *   offset    a polygon offset in all passes
+ *   zero      as above, with a polygon offset of 0 and 0 in the passes: that is none, and they may be the GPUs
  *   viewport  the viewport
  *   cull      which side is left out
  *   code      the position is calculated in another way
@@ -122,6 +123,10 @@ int main(int argc, char **argv)
     glEnable(GL_CULL_FACE);
     if (!CASE("deep"))
         glDepthRangef(1 - RANGE, 1);
+    if (CASE("zero")) {
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(0, 0);
+    }
     if (CASE("offset")) {
         glEnable(GL_POLYGON_OFFSET_FILL);
         glPolygonOffset(0.7f, 3);
@@ -175,7 +180,7 @@ int main(int argc, char **argv)
             for (int r = 0; r < rows; r++)
                 draw(k ? glow : light, M2, k ? 0 : place, CASE("client") ? (size_t)idx : CASE("list") ? 2 * I : 0, CASE("part") ? I / 2 : I / rows, r * (N + 1) * sizeof *sheet);
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, e);
-        if (CASE("above")) {
+        if (CASE("above") || CASE("zero")) {
             for (int k = 0; k < 4; k++)
                 M2[4 * k + 2] -= 40 / (16777216.f * RANGE) * M2[4 * k + 3];
             glDepthFunc(GL_LEQUAL);

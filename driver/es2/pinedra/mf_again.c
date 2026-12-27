@@ -383,6 +383,15 @@ refused(const struct mf_context *c, const struct mf_again *a, const struct key *
    memset(t, 0, sizeof t);
 }
 
+/* a draw begins: what the one before it was to keep is not kept, if it left the
+ * direct path before mf_again_keep() */
+void
+mf_again_begin(struct mf_context *c)
+{
+   if (c->again_)
+      c->again_->keep = false;
+}
+
 /* Is there something for this draw? If not, but a later one could want what it finds,
  * mf_again_keep() will take it */
 const struct mf_kept *

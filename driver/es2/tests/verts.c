@@ -5,7 +5,9 @@
  * strip, joined by triangles with a corner twice, and a draw of nothing but such triangles. Writes OUT_DIR/NAME.rgba,
  * 320 x 240, for compare.py: the pictures with the GPU's vertices are those with the CPU's but for a few pixels.
  * verts OUT_DIR w: the vertex programs end as OpenCE's do, with another position where w is 0. In every 12th picture the
- * camera stands so that the w of a row of vertices is exactly 0. */
+ * camera stands so that the w of a row of vertices is exactly 0.
+ * verts OUT_DIR thin: every 37th triangle of the indexed lists has a corner twice. The GPU gets a draw without them, and
+ * the boxes that the CPU draws must still be the right part of the list. */
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
 #include <math.h>
@@ -53,6 +55,7 @@ static void mul(float *o, const float *a, const float *b)
 static struct v list[N * N * 6], grid[(N + 1) * (N + 1)], strip[2 * N + 2], fan[130];
 static unsigned short idx[N * N * 6], join[N * (2 * N + 4)], none[96];
 static unsigned char px[W * H * 4];
+static int thin;
 static void arrays(GLuint b)
 {
     glBindBuffer(GL_ARRAY_BUFFER, b);
@@ -76,6 +79,8 @@ static void fill(float h)
                 list[n++] = grid[c[k]];
             }
         }
+    for (int k = 0; thin && k < N * N * 2; k += 37)
+        idx[3 * k + 1] = idx[3 * k];
     n = 0;
     for (int y = 0; y < N; y++) {
         join[n++] = y * (N + 1);
@@ -114,6 +119,7 @@ int main(int argc, char **argv)
     EGLContext x = eglCreateContext(d, g, EGL_NO_CONTEXT, xa);
     eglMakeCurrent(d, s, s, x);
     const int guard = argc > 2 && *argv[2] == 'w';
+    thin = argc > 2 && *argv[2] == 't';
     const char *end = guard ? "uniform vec4 clip_scale, clip_offset; void main() { vec4 at = m * vec4(p, 1.0); gl_Position = at.w != 0.0 ? "
                               "vec4(at.xyz * clip_scale.xyz + at.w * clip_offset.xyz, at.w) : vec4(0.0, 0.0, 0.0, -1.0);"
                             : "void main() { gl_Position = m * vec4(p, 1.0);";

@@ -569,13 +569,21 @@ build(struct mf_context *c, struct mf_still *s, const struct mf_vprog *v,
    /* Triangles with a corner twice, which join strips, have no area. The core
       would fetch and set up each only to drop it: in OpenCE's a10 they were
       24,700 of 40,300 in the skinned models. One stays if there is no other */
+   /* where each box of MF_BOX triangles begins in the draw's own list, for the
+      boxes that are left to the CPU: it draws from the program's indices */
+   uint32_t *const begin = ok ? MALLOC((DIV_ROUND_UP(tris, MF_BOX) + 1) * 4) : NULL;
+   ok &= begin != NULL;
    if (ok) {
       unsigned to = 0;
+      begin[0] = 0;
       for (unsigned k = 0; k < n; k += 3)
          if (idx[k] != idx[k + 1] && idx[k + 1] != idx[k + 2] && idx[k] != idx[k + 2]) {
+            if (!(to % (3 * MF_BOX)))
+               begin[to / (3 * MF_BOX)] = k / 3;
             memmove(idx + to, idx + k, 6);
             to += 3;
          }
+      begin[DIV_ROUND_UP(MAX2(to, 3), 3 * MF_BOX)] = tris; /* the end of the last */
       n = MAX2(to, 3);
       tris = n / 3;
    }
@@ -596,13 +604,15 @@ build(struct mf_context *c, struct mf_still *s, const struct mf_vprog *v,
    s->box = ok ? MALLOC(s->boxes * sizeof *s->box) : NULL;
    ok &= s->box != NULL;
    if (ok && addrs)
-      s->box[0] = (struct mf_box){.first = 0, .last = have - 1};
+      s->box[0] = (struct mf_box){.first = 0, .last = have - 1, .end = begin[DIV_ROUND_UP(tris, MF_BOX)]};
    else if (ok) {
       float all[2][MF_DEPS];
       for (unsigned b = 0; b < s->boxes; b++) {
          struct mf_box *x = &s->box[b];
          x->first = 65535;
          x->last = 0;
+         x->begin = begin[b];
+         x->end = begin[b + 1];
          for (unsigned k = b * 3 * MF_BOX; k < MIN2(n, (b + 1) * 3 * MF_BOX); k++) {
             const bool new = k == b * 3 * MF_BOX;
             x->first = MIN2(x->first, idx[k]);
@@ -652,6 +662,7 @@ build(struct mf_context *c, struct mf_still *s, const struct mf_vprog *v,
    }
    FREE(list);
    FREE(map);
+   FREE(begin);
    FREE(table);
    FREE(vert);
    FREE(idx);
@@ -765,6 +776,8 @@ mf_still(struct mf_context *c, const struct mf_vprog *v,
       const unsigned at = v->p.addr[a].scale;
       key.scale[a] = v->p.addr[a].mul *
                      (at == 0xFFFF ? 1 : at < c->cb[0].size / 4 ? c->cb[0].data[at] : 0);
+      key.add[a] = v->p.addr[a].add;
+      key.bit[a] = v->p.addr[a].bit;
    }
    key.on = v->p.on;
    key.count = d->count;

@@ -1088,8 +1088,11 @@ state(struct mf_context *c, unsigned bytes)
    if (c->screen->less & LESS_PIXELS)
       reg(c, DEPTH, 1 | 1 << 1); /* LESS, and the buffer is cleared to 0 */
    reg(c, OFFSET_FACTOR, r->offset_tri && !c->lines ? f2u(r->offset_scale) : 0);
+   /* z_near: placed(), which takes no draw with an offset other than 0 and 0 */
    reg(c, OFFSET_UNITS,
-       r->offset_tri && !c->lines ? f2u(r->offset_units) : f2u((float)c->z_near));
+       r->offset_tri && !c->lines && (r->offset_scale || r->offset_units)
+          ? f2u(r->offset_units)
+          : f2u((float)c->z_near));
    const bool two = c->zsa->stencil[1].enabled;
    stencil(c, &c->zsa->stencil[0], c->ref.ref_value[0], STENCIL_FUNC,
            STENCIL_OP);
@@ -2405,8 +2408,8 @@ on_gpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
       }
       if (way == MF_ACROSS) {
          struct pipe_draw_start_count_bias part = *d;
-         part.start += 3 * MF_BOX * b;
-         part.count = 3 * tris;
+         part.start += 3 * t->box[b].begin;
+         part.count = 3 * (t->box[e - 1].end - t->box[b].begin);
          c->split = true;
          on_cpu(p, info, id, &part);
          c->split = false;

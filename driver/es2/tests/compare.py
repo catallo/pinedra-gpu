@@ -12,7 +12,7 @@ import sys
 
 A, B = sys.argv[1:3]
 LIMIT = int(sys.argv[3]) if len(sys.argv) > 3 else 0
-bad = 0
+bad = broken = 0
 names = sorted(os.path.basename(f)[:-5] for f in glob.glob(A + "/*.rgba"))
 for n in names:
     a = open(os.path.join(A, n + ".rgba"), "rb").read()
@@ -20,6 +20,7 @@ for n in names:
     if len(a) != len(b):
         print(f"{n:16s} sizes differ: {len(a)} and {len(b)} bytes  <--")
         bad += 1
+        broken += 1
         continue
     pixels = len(a) // 4
     d = [max(abs(a[i + k] - b[i + k]) for k in range(4)) for i in range(0, len(a), 4)]
@@ -30,4 +31,4 @@ for n in names:
     mark = "  <--" if differs else ""
     print(f"{n:16s} over 2: {over2:6.2f} %   over 16: {over16:6.2f} %   largest {max(d):3d}{mark}")
 print(f"{len(names)} scenes, {bad} differ in more than 1 % of their pixels")
-sys.exit(len(names) == 0 or bad > LIMIT)
+sys.exit(len(names) == 0 or bad > LIMIT or broken > 0)  # a picture of another size is never allowed
