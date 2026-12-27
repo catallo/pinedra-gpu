@@ -215,6 +215,7 @@ module pinedra_top #(
     logic [2:0]  yc_p0;
     logic [39:0] yc_inc;
     logic [16:0] yc_bst;
+    logic        yc_sub;
     // What main is told of the picture (section 2.5): the framebuffer's size, and the picture's
     // ratio, which is the size's own (square pixels) or, for a framebuffer more than twice as
     // wide as tall, its width to twice its height: half the lines, each standing for two
@@ -244,7 +245,7 @@ module pinedra_top #(
         .led_take, .led_state, .volume, .set_w, .set_h, .free_scale, .filter,
         .t_we, .t_wa, .t_wd, .mk_on, .mk_turn, .mk_dbl, .mk_rows, .mk_cols, .m_we, .m_wa, .m_wd,
         .lfb_en(), .lfb_flt(), .lfb_fmt(), .lfb_base(), .lfb_w(), .lfb_h(), .lfb_l(), .lfb_r(), .lfb_t(), .lfb_b(),
-        .lfb_stride(), .lfb_busy(), .yc_p0, .yc_inc, .yc_bst,
+        .lfb_stride(), .lfb_busy(), .yc_p0, .yc_inc, .yc_bst, .yc_sub,
         .fb_en(1'b1), .fb_fmt(FB_FORMAT), .fb_w(i_w), .fb_h(i_h), .fb_base, .fb_stride,
         .ar_x(i_ax), .ar_y(i_ay), .ar_px(1'b0),      // a ratio (or none), not a size in pixels
         .core_vs(vid_vs), .hdmi_vs(h_vs));
@@ -456,10 +457,10 @@ module pinedra_top #(
     // carries what the analog pins carry. Off, it hands the overlay's video on as it comes; on,
     // the syncs wait the six clocks the colours take (yc_enc.sv).
     logic [23:0] y_rgb;
-    logic        y_hs, y_vs, y_de, y_enc;
+    logic        y_hs, y_vs, y_de, y_enc, y_ph;
     yc_enc u_yc (.clk(clk_vid), .on(yc_on), .cvbs(yc_p0[1]), .pal(yc_p0[2]), .inc(yc_inc), .burst(yc_bst),
         .i_rgb(a_rgb), .i_hs(a_hs), .i_vs(a_vs), .i_de(a_de),
-        .o_rgb(y_rgb), .o_hs(y_hs), .o_vs(y_vs), .o_de(y_de), .o_enc(y_enc));
+        .o_rgb(y_rgb), .o_hs(y_hs), .o_vs(y_vs), .o_de(y_de), .o_enc(y_enc), .o_ph(y_ph));
     dv_out u_dv (.clk(clk_vid), .ce(ce_vid), .rgb(y_rgb), .hs(y_hs), .vs(y_vs), .de(y_de), .csync(cfg[3]),
         .enc(y_enc), .o_rgb(d_rgb), .o_hs(d_hs), .o_vs(d_vs), .o_de(d_de));
     // The HDMI pins' clock: the pixel clock, or the core's video clock for direct video. Both
@@ -481,6 +482,11 @@ module pinedra_top #(
     end
     clk_pin u_hck (.clk(clk_hout), .run(1'b1), .oe(1'b1), .pin(hdmi_clk));
 
+    // The colour carrier for a board with an encoder chip of its own (section 32, vga_mode=subcarrier):
+    // on the vertical sync pin of the core's own video, which composite sync leaves high. 1 when off
+    logic sc_out;
+    always_ff @(posedge clk_vid) sc_out <= y_ph | ~(yc_sub & cfg[3] & ~cfg[4] & ~cfg[5]);
+
     // The analog pins: a stage for each picture on its own clock, and the choice between the
     // two behind them (it changes only with main's configuration). So the pins have no
     // registers of their own; their bits may differ by a nanosecond or two.
@@ -496,7 +502,7 @@ module pinedra_top #(
         .vga_rgb(vh_rgb), .vga_hs(vh_hs), .vga_vs(vh_vs), .vga_de(vh_de), .vga_cs(vh_cs));
     assign vga_rgb  = vga_h ? vh_rgb : va_rgb;
     assign vga_hs_o = vga_h ? vh_hs  : va_hs;
-    assign vga_vs_o = vga_h ? vh_vs  : va_vs;
+    assign vga_vs_o = vga_h ? vh_vs  : va_vs & sc_out;
     assign vga_de   = vga_h ? vh_de  : va_de;
     assign vga_cs   = vga_h ? vh_cs  : va_cs;
     // the analog pixel clock, for the boards whose converter wants one

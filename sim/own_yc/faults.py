@@ -190,6 +190,18 @@ FAULTS = [
     ("the encoder ahead of the overlay (the core's video as it comes)", 'top', [(TOP,
         ".i_rgb(a_rgb), .i_hs(a_hs), .i_vs(a_vs), .i_de(a_de),\n        .o_rgb(y_rgb)",
         ".i_rgb({vid_r, vid_g, vid_b}), .i_hs(vid_hs), .i_vs(vid_vs), .i_de(vid_de),\n        .o_rgb(y_rgb)")]),
+    # ---- the colour carrier on the vertical sync pin (section 32)
+    ("0x41: P6 not taken", 'ctl', [(CS, "                11'd7: yc_sub        <= w[0];\n", "")]),
+    ("0x41: P6 taken as a whole word", 'ctl', [(CS, "yc_sub        <= w[0];", "yc_sub        <= |w;")]),
+    ("0x41: P0 = 0 alone clearing P6's bit", 'ctl', [(CS,
+        "11'd1: yc_p0 <= w[2:0];", "11'd1: begin yc_p0 <= w[2:0]; if (!w[0]) yc_sub <= 1'b0; end")]),
+    ("0x41: the carrier on after a reset of the link", 'ctl', [(CS, "            yc_sub <= 1'b0;\n", "")]),
+    ("the carrier not on the pin", 'top', [(TOP, "va_vs & sc_out;", "va_vs;")]),
+    ("the carrier at twice its rate", 'top', [(YC, "assign o_ph  = ph[39];", "assign o_ph  = ph[38];")]),
+    ("the carrier with separate syncs", 'top', [(TOP, "~(yc_sub & cfg[3] & ~cfg[4] & ~cfg[5])", "~(yc_sub & ~cfg[4] & ~cfg[5])")]),
+    ("the carrier with the forced scan doubler", 'top', [(TOP, "~(yc_sub & cfg[3] & ~cfg[4] & ~cfg[5])", "~(yc_sub & cfg[3] & ~cfg[5])")]),
+    ("the carrier with YPbPr", 'top', [(TOP, "~(yc_sub & cfg[3] & ~cfg[4] & ~cfg[5])", "~(yc_sub & cfg[3] & ~cfg[4])")]),
+    ("the carrier without P6", 'top', [(TOP, "~(yc_sub & cfg[3] & ~cfg[4] & ~cfg[5])", "~(cfg[3] & ~cfg[4] & ~cfg[5])")]),
 ]
 
 KEEP = False

@@ -304,6 +304,9 @@ core and start your program. Pick one:
   add OSD entries of their own yet.
 - A `MiSTer.ini` section named as your setname applies to your program: video mode, scaler and so
   on.
+- MiSTer.ini's `vga_mode` works as with MiSTer's own cores: `rgb`, `ypbpr`, `svideo`, `cvbs`, and with a
+  core newer than 1.7.0 `subcarrier` (the colour carrier on the VGA socket's vertical sync pin, for boards
+  that make composite and S-Video with an encoder chip of their own).
 - Status 0 at the end brings back MiSTer's menu, so give your program a Quit.
 
 ## Distributing

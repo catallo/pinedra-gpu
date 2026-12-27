@@ -128,7 +128,7 @@ after it. Unless a row says "answers", the answer is 0.
 | 0x3A | aspect correction | P0–P3, 13 bits each: two aspect ratios x1, y1, x2, y2 the core's OSD options can choose from (use not described yet). |
 | 0x3E | shadow mask | each parameter word is written into the shadow mask's table (format: 24.5). |
 | 0x40 | framebuffer info | answers a checksum to the command word, then the picture's description, one word a parameter (2.5). |
-| 0x41 | composite / S-Video | P0 bit 0: the colour encoder on, bit 1: composite on the green pins, bit 2: PAL; P1–P3: the colour subcarrier's phase increment, 40 bits, low word first; P4, P5: the colour burst's place, 17 bits; P6 bit 0: subcarrier output (not needed). **Section 19.** |
+| 0x41 | composite / S-Video | P0 bit 0: the colour encoder on, bit 1: composite on the green pins, bit 2: PAL; P1–P3: the colour subcarrier's phase increment, 40 bits, low word first; P4, P5: the colour burst's place, 17 bits; P6 bit 0: the subcarrier on the vertical sync pin (section 32). **Section 19.** |
 | 0x42 | frame counter | answers, to the command word, 0x100 + an 8-bit counter of the core's vertical syncs. |
 
 ### 2.1 The configuration word (command 0x01)
@@ -713,8 +713,9 @@ at 31 kHz and 15 kHz, with the OSD on it; and the scaler's picture on the
 analog output for `vga_scaler=1` (players with a VGA monitor use it; its
 loss would need a decision). Since 2026-11-15 also colour for composite
 and S-Video screens (command 0x41, section 19: a player's CRT showed our
-picture in black and white). Not needed: scanline and shadow-mask effects,
-the subcarrier output.
+picture in black and white). Since 2026-12-27 also the subcarrier output,
+for boards with an encoder chip of their own (section 32). Not needed:
+scanline and shadow-mask effects.
 
 A second interrupt line to the HPS (section 4) pulses once a frame of the
 core's video, a settable number of lines (command 0x38) before the frame's
@@ -1433,6 +1434,8 @@ After every reading of the video measurements (3.1) that has changed, and
 once at the core's start:
 
 - with `vga_mode=svideo` or `cvbs`: P0 to P6;
+- with `vga_mode=subcarrier`: P0 to P6 with the encoder off in P0
+  (section 32);
 - with any other `vga_mode` (the default, `rgb`, and `ypbpr`): **P0 = 0
   and nothing after it**. The encoder is off then, and the other values
   may keep what they were.
@@ -1444,7 +1447,7 @@ once at the core's start:
 | P0 bit 2 | PAL's rules for the colour (19.4), otherwise NTSC's. Main sets it when the core's field rate (from W8, W9) is under 55 a second, or when MiSTer.ini's `ntsc_mode` is 1 (PAL at 60 Hz) or 2 (PAL-M, Brazil's) |
 | P1, P2, P3 | the phase increment, 40 bits: P1 = bits 15:0, P2 = bits 31:16, P3 bits 7:0 = bits 39:32 |
 | P4, P5 | where the colour burst sits, 17 bits: P4 = bits 15:0, P5 bit 0 = bit 16. Bits 16:10 = START, bits 9:0 = END (19.4) |
-| P6 bit 0 | a subcarrier on a pin for boards with their own encoder chip (`vga_mode=subcarrier`; P0 bits 1:0 are 0 then). Not needed: ignore it |
+| P6 bit 0 | a subcarrier on a pin for boards with their own encoder chip (`vga_mode=subcarrier`; P0 bits 1:0 are 0 then): section 32 |
 
 The **phase increment** is the colour carrier's frequency as a fraction of
 the core's video clock: carrier = increment / 2^40 × video clock. The
@@ -1622,7 +1625,7 @@ Y). And:
    encoder was on and went off again; and with P0 = 1 while the scaler's
    picture is shown.
 5. **The command**: all seven words, the one-word form (P0 = 0 alone)
-   keeping the rest, P3's and P5's unused bits ignored, P6 ignored; the
+   keeping the rest, P3's and P5's unused bits ignored (P6: section 32); the
    values of 19.2 arrive whole. W19 and W20 answer 0.
 6. **Direct video** carries the same values as the analog pins.
 7. **Limits**: full red, cyan, yellow and blue next to each other and
@@ -2515,3 +2518,65 @@ overlay pixel (ox, oy) is at window pixel (oy, W - 1 - ox) with P4 = 3 and at
 Not seen on a screen yet: which way each turn looks to a player is taken from main's source
 and MiSTer.ini's text, and from MiSTer's own overlay for the directions of the two axes.
 
+## 32. The colour carrier for a board with its own encoder (2026-12-27)
+
+Some boards make composite and S-Video themselves, with an encoder chip behind the VGA pins. The
+chip takes R, G, B and composite sync, and needs the colour carrier from outside. MiSTer's cores
+put it on the vertical sync pin, which composite sync leaves free (11.2), when MiSTer.ini says
+`vga_mode=subcarrier`. Until now this framework ignored that mode, and such a board had no
+colour with it.
+
+### 32.1 What main sends
+
+With `vga_mode=subcarrier` main sets composite sync (configuration bit 3) and clears the forced
+scan doubler (bit 4) by itself. Command 0x41 then comes with P0 bits 1:0 = 0, so our own encoder
+is off, P1 to P5 as for S-Video, and P6 bit 0 = 1. P0 bit 2 still says PAL, but nothing
+here needs it: the carrier's rate is in the increment (19.2: NTSC, PAL and PAL-M). With `svideo` and `cvbs` P6 is 0. With any other mode P0 = 0 comes
+alone and P6 keeps its value, 0 after a reset, as P1 to P5 keep theirs.
+
+### 32.2 What the pins carry
+
+The carrier is the top bit of the phase of 19.3, a square wave of increment / 2^40 x 25 MHz. It
+is on the vertical sync pin while all of these hold:
+
+| Condition | Otherwise |
+|---|---|
+| P6 bit 0 is set | another `vga_mode` |
+| composite sync (bit 3) | the pin carries the vertical sync |
+| no YPbPr (bit 5) | no RGB for the chip |
+| no forced scan doubler (bit 4) | a 31 kHz picture is no TV signal |
+| the core's own video (neither bit 2 nor 12) | the HDMI path's picture is no TV signal |
+
+If one of them does not hold, the pin is what it was before this section: high with composite sync,
+the vertical sync without. All other pins never change: R, G, B stay R, G, B, the horizontal sync
+pin carries composite sync, and direct video on HDMI knows nothing of the carrier.
+
+These are the conditions of MiSTer's framework. As there, only bit 4 counts for the scan
+rate: a player who sets the core's own menu to 31 kHz with this mode still has the carrier on
+the pin.
+
+### 32.3 How it is built
+
+`yc_enc.sv` gives the phase's top bit out (the phase runs whether the encoder is on or off).
+`ctl_system.sv` takes P6 bit 0. `pinedra_top.sv` has one register on the 25 MHz clock, the bit or 1,
+and an AND behind the analog stage's vertical sync. The settings come into that clock from
+`ctl_system`'s registers, which `Pinedra.sdc` already excepts from timing.
+
+A video clock is 40 ns, so an edge of the carrier is up to 40 ns from its ideal place. The mean rate
+is exact to the increment.
+
+### 32.4 What was shown in simulation
+
+`sim/own_top`, the whole framework, a field of the core's video (416,056 video clocks) each:
+
+| Colour | Rising edges on the pin | By the increment |
+|---|---|---|
+| NTSC | 59,571 | 59,571.65 |
+| PAL | 73,786 | 73,785.34 |
+| PAL-M | 59,506 | 59,506.18 |
+
+With the carrier on the pin every other analog output is, clock for clock, that of the path as it was
+before the encoder. With separate syncs, with YPbPr, with the forced scan doubler and with P6 clear
+the vertical sync pin is too, and with the scaler's picture the pins are as before for 807,402 pixel
+clocks. `sim/own_ctl` holds the command's bit. The last ten faults of `sim/own_yc/faults.py`, put into
+copies of the sources one at a time, are each caught by one of the two benches.

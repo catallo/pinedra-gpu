@@ -64,6 +64,7 @@ module tb_own_ctl;
     logic [2:0]  yc_p0;
     logic [39:0] yc_inc;
     logic [16:0] yc_bst;
+    logic        yc_sub;
     logic        t_we, m_we, mk_on, mk_turn, mk_dbl;   // section 24: the filter tables, the shadow mask
     logic [8:0]  t_wa;
     logic [9:0]  t_wd;
@@ -243,7 +244,7 @@ module tb_own_ctl;
         return 512'({cfg, vm_w, vm_hfp, vm_hs, vm_hbp, vm_h, vm_vfp, vm_vs, vm_vbp, vm_rep, vm_vrr, vm_hpol,
                      vm_vpol, vm_lowlat, led_take, led_state, volume, set_w, set_h, free_scale, filter,
                      lfb_en, lfb_flt, lfb_fmt, lfb_base, lfb_w, lfb_h, lfb_l, lfb_r, lfb_t, lfb_b,
-                     lfb_stride, lfb_busy, yc_p0, yc_inc, yc_bst, mk_on, mk_turn, mk_dbl, mk_rows, mk_cols});
+                     lfb_stride, lfb_busy, yc_p0, yc_inc, yc_bst, yc_sub, mk_on, mk_turn, mk_dbl, mk_rows, mk_cols});
     endfunction
     function automatic snap_t core_state();
         return 512'({key, mouse[24], pad, stick_l, stick_r, pad_ev, opt});
@@ -638,6 +639,7 @@ module tb_own_ctl;
         chk(yc_p0 == p0[2:0], $sformatf("%s: P0's three bits (%b)", what, yc_p0));
         chk(yc_inc == i, $sformatf("%s: the phase increment arrives whole (%010x)", what, yc_inc));
         chk(yc_bst == {first, last}, $sformatf("%s: the burst's place (%0d, %0d)", what, yc_bst[16:10], yc_bst[9:0]));
+        chk(yc_sub == p6[0], $sformatf("%s: P6's bit 0, the carrier on a pin (%b)", what, yc_sub));
     endtask
 
     task automatic t_colour();
@@ -645,19 +647,23 @@ module tb_own_ctl;
         logic [16:0] b;
         snap_t s0;
         chk(yc_p0 == 3'd0, "0x41: the encoder is off before main says anything");
+        chk(yc_sub == 1'b0, "0x41: no carrier on a pin before main says anything");
         // 19.2's three rows, as S-Video and as composite
         yc_send(16'h0001, 40'h24A7900000, 7'd25, 10'd87, 16'd0, "0x41, NTSC as S-Video");
         yc_send(16'h0003, 40'h24A7900000, 7'd25, 10'd87, 16'd0, "0x41, NTSC as composite");
         yc_send(16'h0005, 40'h2D66770A3D, 7'd20, 10'd70, 16'd0, "0x41, PAL as S-Video");
         yc_send(16'h0007, 40'h2D66770A3D, 7'd20, 10'd70, 16'd0, "0x41, PAL as composite");
         yc_send(16'h0005, 40'h249D400000, 7'd25, 10'd87, 16'd0, "0x41, PAL-M as S-Video");
+        // section 32: vga_mode=subcarrier, the encoder off and P6 set
+        yc_send(16'h0000, 40'h24A7900000, 7'd25, 10'd87, 16'd1, "0x41, the carrier alone, NTSC");
+        yc_send(16'h0004, 40'h2D66770A3D, 7'd20, 10'd70, 16'd1, "0x41, the carrier alone, PAL");
         yc_send(16'h0007, 40'h249D400000, 7'd25, 10'd87, 16'd1, "0x41, PAL-M as composite, P6 set");
         // the one-word form: P0 = 0 alone switches off and keeps the rest
         pw[0] = 16'h0000;
         ctl(16'h0041, 1);
         chk(yc_p0 == 3'd0, "0x41 with P0 = 0 alone: off");
-        chk(yc_inc == 40'h249D400000 && yc_bst == {7'd25, 10'd87}, "0x41 with P0 = 0 alone: the increment and the burst's place stay");
-        // any words: only P0's three bits, P3's low byte and P5's bit 0 count, P6 not at all
+        chk(yc_inc == 40'h249D400000 && yc_bst == {7'd25, 10'd87} && yc_sub == 1'b1, "0x41 with P0 = 0 alone: the increment, the burst's place and P6's bit stay");
+        // any words: only P0's three bits, P3's low byte, P5's bit 0 and P6's bit 0 count
         for (int t = 0; t < 24; t++) begin
             for (int k = 0; k < 9; k++) pw[k] = 16'($urandom);
             if (t < 4) begin pw[3][15:8] = 8'hFF; pw[5][15:1] = 15'h7FFF; pw[0][15:3] = 13'h1FFF; pw[6] = 16'hFFFF; end
@@ -667,6 +673,7 @@ module tb_own_ctl;
             chk(yc_p0 == pw[0][2:0], "0x41: P0's bits 2:0, the others ignored");
             chk(yc_inc == {pw[3][7:0], pw[2], pw[1]}, "0x41: the increment from P1, P2 and P3's low byte, low word first");
             chk(yc_bst == {pw[5][0], pw[4]}, "0x41: the burst's place from P4 and P5's bit 0");
+            chk(yc_sub == pw[6][0], "0x41: P6's bit 0, the others ignored");
         end
         // P0 alone again, with any bits, and the command with a high byte
         i = yc_inc; b = yc_bst;

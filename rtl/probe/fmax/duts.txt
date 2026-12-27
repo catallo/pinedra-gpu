@@ -55,4 +55,4 @@ dut_own_scale     373   41   25
 dut_own_mode      150  156   26
 dut_own_ana        60   28   27
 dut_own_misc       80  330   28
-dut_own_yc         87   28   29
+dut_own_yc         87   29   29

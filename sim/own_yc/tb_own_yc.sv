@@ -176,10 +176,10 @@ module tb_own_yc #(
     logic [9:0]  b_last = 10'd87;
 
     logic [23:0] y_rgb, vga_rgb, d_rgb;
-    logic        y_hs, y_vs, y_de, y_enc, vga_hs, vga_vs, vga_de, vga_cs, d_hs, d_vs, d_de;
+    logic        y_hs, y_vs, y_de, y_enc, y_ph, vga_hs, vga_vs, vga_de, vga_cs, d_hs, d_vs, d_de;
     yc_enc #(.K(K)) u_yc (.clk(vclk), .on, .cvbs, .pal, .inc, .burst({b_first, b_last}),
         .i_rgb(g_rgb), .i_hs(g_hs), .i_vs(g_vs), .i_de(g_de),
-        .o_rgb(y_rgb), .o_hs(y_hs), .o_vs(y_vs), .o_de(y_de), .o_enc(y_enc));
+        .o_rgb(y_rgb), .o_hs(y_hs), .o_vs(y_vs), .o_de(y_de), .o_enc(y_enc), .o_ph(y_ph));
     // (pinedra_top.sv: YPbPr gives way to the encoder)
     analog_out u_ana (.clk(vclk), .sel_h(1'b0), .a_rgb(y_rgb), .a_hs(y_hs), .a_vs(y_vs), .a_de(y_de),
         .h_rgb(24'd0), .h_hs(1'b0), .h_vs(1'b0), .h_de(1'b0),
