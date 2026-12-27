@@ -1,0 +1,12 @@
+rtl/pinedra/sync_fifo.sv
+rtl/pinedra/input_bridge.sv
+rtl/mister/arm_host.sv
+rtl/mister/hornet_ddr3.sv
+rtl/mister/hornet_cgload.sv
+rtl/mister/sdram/sdram.sv
+rtl/cpu/sharc2/sharc2_lutram.sv
+rtl/board/hornet_dpram.sv
+rtl/mister/hornet_sdram.sv
+sim/common/sdram_chip_model_wide.sv
+sim/common/sdram_chip_model_128.sv
+sim/host_tb/tb_host.sv

@@ -68,6 +68,7 @@ GPU core, the examples and the toolchain. The SDK comes with each driver release
 | `driver/es2/` | The ES2 profile's driver: the Gallium driver for Mesa 21.3.9, its build and its checks ([README](driver/es2/README.md)) |
 | `sdk/` | The porters' guide ([`sdk/docs/`](sdk/docs/)), the SDK's header and examples, its CMake toolchain file and container script |
 | `ports/runtime/` | The runtime the ports share: the build of `libGL.so.1` and `libGLU.so.1` (`glu.c`), SDL2 2.30.9 with the Pinedra video, joystick and sound drivers (`sdl2-2.30.9-pinedra.patch`), SDL2_image, SDL2_mixer, sdl12-compat, OpenAL Soft, the MIDI instruments |
+| `variants/hornet/` | A core of its own that shares the ring, the control block and the input ring: the graphics side of Konami's Hornet board, for a port of Gradius IV on the ARM ([README](variants/hornet/README.md)) |
 | `doc/` | Besides the specification: the core's data formats and memory map (`CORE.md`), the timing rules (`TIMING.md`), the framework's description (`FRAMEWORK_INTERFACE.md`), the driver thread (`DRIVER_THREAD.md`) and the SDL2 drivers (`SDL2.md`) |
 
 ## The model and its tests

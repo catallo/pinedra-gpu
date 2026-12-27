@@ -26,6 +26,19 @@ installation. `fpga/own/ip/README.md` says how to generate all of them again.
 
 The generator scripts, `intel.qip`, `intel.sdc` and the rest of `fpga/own/` are Pinedra's own.
 
+## In the Hornet variant
+
+`variants/hornet/` is a core of its own, under the GNU General Public License, version 3 or later, as its files say.
+From elsewhere it has:
+
+| File | What | Terms |
+|---|---|---|
+| `rtl/mister/sdram/sdram.sv`, `sim/common/` | Sorgelig's SDRAM controller for MiSTer, extended, and the memory's models for the benches (`PROVENANCE.md` beside them) | GPL 3 or later |
+| `rtl/pinedra/` | `input_bridge.sv` and `sync_fifo.sv` of Pinedra GPU SPEC VR2, unmodified | LGPL 3 (`COPYING.LESSER` beside them) |
+| `rtl/pll.v`, `rtl/pll.qip`, `rtl/pll/` | The clock block as Intel's tools generate it | Intel's terms, as above |
+
+`variants/hornet/build.sh` downloads MiSTer's framework (`sys/`, from `Template_MiSTer`), which keeps its own licences.
+
 ## In the driver and the runtime
 
 | File | What | Terms |
