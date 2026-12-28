@@ -63,7 +63,8 @@ module yc_enc #(
     input  logic        i_hs, i_vs, i_de,
     output logic [23:0] o_rgb,
     output logic        o_hs, o_vs, o_de,
-    output logic        o_enc                        // the outputs are the encoder's
+    output logic        o_enc,                       // the outputs are the encoder's
+    output logic        o_ph                         // the carrier as a square wave, on or off (section 32)
 );
     // The standard's numbers times 65536. Those of U and V also times 1024/1023: the sine's
     // full scale is 1023 and the sum of the products is divided by 1024.
@@ -205,6 +206,7 @@ module yc_enc #(
     assign o_vs  = on_r ? vs_d[5] : i_vs;
     assign o_de  = on_r ? de_d[5] : i_de;
     assign o_enc = on_r;
+    assign o_ph  = ph[39];
 endmodule
 
 // A quarter of the sine wave: word i is round(1023 sin((i + 1/2) pi / 2048)). One memory block

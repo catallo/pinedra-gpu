@@ -516,8 +516,8 @@ a release" at this file's head.)
   are 9.4's. On the HDMI pins the values are two more registers behind, as
   ever. With the encoder off the stage is what it was.
 - **The command** (`ctl_system.sv`): each word is taken as it comes into
-  60 registers (P0's three bits, 40 of the increment, 17 of the burst's
-  place); P0 = 0 alone leaves the rest; P6 and the unused bits are nothing.
+  61 registers (P0's three bits, 40 of the increment, 17 of the burst's
+  place, P6's bit 0); P0 = 0 alone leaves the rest; the unused bits are nothing.
   A reset of the link (the PLL not locked) clears P0. The values go into
   the video clock through one register each in `yc_enc.sv`, from register
   to register with nothing between, as timed paths between the PLL's two
@@ -587,7 +587,8 @@ carrier's phase at the start and every register not reset differ).
 - *5, the command* (`sim/own_ctl`, twelve seeds): 19.2's three rows as
   S-Video and as composite arrive whole; any seven to nine words give P0's
   three bits, the increment from P1, P2 and P3's low byte, the place from
-  P4 and P5's bit 0, whatever the other bits and P6 hold; P0 alone keeps
+  P4 and P5's bit 0, the carrier's bit from P6's bit 0, whatever the other
+  bits hold; P0 alone keeps
   the rest; the command with a high byte is taken by its low byte; W19, W20
   and W21 answer 0. `sim/own_top` sends the command through the whole
   framework and reads W19 and W20 there.
@@ -739,6 +740,28 @@ at this file's head.)
 - The benches' TV is a fit of sine and cosine, not a TV's filters: what a
   real chroma filter makes of colour that changes from pixel to pixel, and
   of luma detail near the carrier on composite, they do not say.
+
+## The colour carrier for a board with its own encoder (section 32)
+
+With `vga_mode=subcarrier` main leaves our encoder off and sets command 0x41's P6: the carrier
+itself, the top bit of `yc_enc.sv`'s phase, then goes out on the vertical sync pin, which composite
+sync leaves high (`sc_out` in `pinedra_top.sv`; the bit in `ctl_system.sv`). The conditions are the
+description's 32.2.
+
+`sim/own_ctl` holds the command's bit, `sim/own_top` the pin: the edges in a field against the
+increment for NTSC, PAL and PAL-M, every other analog output against the path as it was before the
+encoder, and the vertical sync pin too when one of the conditions does not hold. The faults for both
+are the last ten of `sim/own_yc/faults.py`.
+
+**The compiles** (2026-12-27, this tree with main's level 11 of the ES2 profile, Quartus 17.0): the ES2
+core at 125 MHz does not fit with seed 2, main's seed until now; seeds 4 and 6 fit and meet every clock
+(+0.062 and +0.053 ns, 41,050 and 41,091 of 41,910 ALMs). `Pinedra.qsf` carries seed 4. The GL core
+(37,705 ALMs) meets every clock with seed 3 (+0.070 ns, the hold of the core's clock at -40 C) and with
+none of 4, 9, 12, 13 and 8203 (-0.250 to -9.945 ns); seed 2 does not fit: a GL core of this tree is
+compiled with seed 3 set by hand, as the file has one seed line for both. The seed-4 ES2 core ran the ES2
+driver's device test on a MiSTer (62 scenes, the same checksums as core 1.1.0), the seed-3 GL core the
+driver's texture test and the SDL tests there (31 of 31 accelerated, 7.43 ms a frame of 200 sprites,
+7.45 with core 1.7.0). The carrier on the pin itself has been on no board yet.
 
 ## A framebuffer of half the lines (section 20)
 

@@ -19,6 +19,10 @@
 // analog pins carry. Off, both outputs are what the path was before the encoder (its modules
 // from the repository's history beside the framework's), clock for clock, and so are the HDMI
 // pins in direct video. The measurements' W19 and W20 answer 0.
+// The colour carrier on the vertical sync pin (section 32): with P6 and composite sync as many
+// edges in a field as the increment names (NTSC, PAL, PAL-M), and every other analog output as
+// before the encoder. With separate syncs, YPbPr, the scan doubler, the scaler's picture or P6
+// clear the vertical sync pin is as before too, clock for clock.
 // The core's say in the menu (section 23): 0x2E answers the mask the core gives, word for word,
 // and 0 after the core's reset; a request of the core's makes the option word's bits 63:0 its
 // bits, bits 127:64 stay main's, 0x29's count goes up by one and main reads the word back, the
@@ -428,6 +432,73 @@ module tb_own_top;
         sel(3'b100); xfer(16'h0001); xfer(w); done();
     endtask
 
+    // ---- the colour carrier on the vertical sync pin (section 32) ----
+    bit     sc_chk = 0, sc_on = 0, sc_vsq = 1;       // on: the carrier is on the pin
+    longint sc_clks = 0, sc_edges = 0, sc_low = 0;
+    always @(negedge dut.clk_vid) begin
+        sc_vsq <= vga_vs;
+        if (sc_chk) begin
+            sc_clks++;
+            if (vga_vs && !sc_vsq) sc_edges++;
+            if (!vga_vs) sc_low++;
+            if ({vga_r, vga_g, vga_b, vga_hs, dut.vga_de, dut.vga_cs} !==
+                {ra_rgb[23:18], ra_rgb[15:10], ra_rgb[7:2], ra_hs, ra_de, ra_cs})
+                err("P6: the colours, the horizontal sync, data enable or composite sync are not what they were before");
+            if (!sc_on && vga_vs !== ra_vs) err("P6 without its conditions: the vertical sync pin is not what it was before");
+        end
+    end
+    // command 0x41 as main sends it for vga_mode=subcarrier: the encoder off, P6 set
+    task automatic sc_cmd(input logic [15:0] p0, input logic [39:0] i, input logic [15:0] p6);
+        sel(3'b100);
+        xfer(16'h0041); xfer(p0);
+        xfer(i[15:0]); xfer(i[31:16]); xfer({8'd0, i[39:32]});
+        xfer({6'd25, 10'd87}); xfer(16'd0);
+        xfer(p6);
+        done();
+    endtask
+    // a field of the core's video with configuration word c. The carrier: its rising edges are
+    // increment * video clocks / 2^40, one more or less, and the pin is low half of the time
+    task automatic sc_field(input string what, input logic [15:0] c, input bit on, input logic [39:0] i);
+        real want;
+        cfg_word(c);
+        #100000;
+        @(posedge dut.vid_vs);
+        sc_clks = 0; sc_edges = 0; sc_low = 0;
+        sc_on = on; sc_chk = 1;
+        @(posedge dut.vid_vs);
+        sc_chk = 0;
+        want = on ? real'(i) * real'(sc_clks) / 1099511627776.0 : 0.0;
+        if (on) $display("  %s: %0d edges in %0d clocks, %0.2f by the increment", what, sc_edges, sc_clks, want);
+        else    $display("  %s: %0d clocks as before", what, sc_clks);
+        if (sc_clks < 300000) err({what, ": too few clocks"});
+        if (on && absr(real'(sc_edges) - want) > 1.0) err($sformatf("%s: %0d edges, the increment names %0.2f", what, sc_edges, want));
+        if (on && absr(real'(sc_low) / real'(sc_clks) - 0.5) > 0.01) err({what, ": the pin is not low half of the time"});
+    endtask
+    task automatic t_carrier();
+        $display("the colour carrier on the vertical sync pin:");
+        sc_cmd(16'h0000, 40'h24A7900000, 16'h0001);
+        sc_field("NTSC", 16'h0008, 1, 40'h24A7900000);
+        sc_field("P6, separate syncs", 16'h0000, 0, 40'd0);
+        sc_field("P6, composite sync, YPbPr", 16'h0028, 0, 40'd0);
+        sc_field("P6, composite sync, forced scan doubler", 16'h0018, 0, 40'd0);
+        sc_cmd(16'h0004, 40'h2D66770A3D, 16'h0001);
+        sc_field("PAL", 16'h0008, 1, 40'h2D66770A3D);
+        sc_cmd(16'h0004, 40'h249D400000, 16'h0001);
+        sc_field("PAL-M", 16'h0008, 1, 40'h249D400000);
+        // the scaler's picture: the pins are that stage's as it was
+        cfg_word(16'h000C);
+        #100000;
+        n_vh = 0; yc_vh = 1;
+        repeat (2) @(posedge hdmi_vs);
+        yc_vh = 0;
+        $display("  P6, composite sync, the scaler's picture: %0d clocks as before", n_vh);
+        if (n_vh < 500000) err("P6, the scaler's picture: too few clocks");
+        // P6's other bits are nothing
+        sc_cmd(16'h0000, 40'h24A7900000, 16'hFFFE);
+        sc_field("P6 clear, composite sync", 16'h0008, 0, 40'd0);
+        sc_field("P6 clear, separate syncs", 16'h0000, 0, 40'd0);
+    endtask
+
     // ---- the core's say in the menu (section 23) ----
     logic [15:0] r29 [0:8];                          // 0x29 read whole: the command word's answer, W1 to W8
     task automatic opt_read();
@@ -834,6 +905,7 @@ module tb_own_top;
         $display("  off: %0d clocks of both outputs as before the encoder; direct video: %0d clocks with the analog pins' values, %0d as before the encoder; the scaler's picture on the pins: %0d clocks",
                  n_off, n_dvon, n_dvoff, n_vh);
         cfg_word(16'h0000);
+        t_carrier();
         // the mask off again (main's settings word of 0): the pins' picture is the other lane's
         sel(3'b100); xfer(16'h003E); xfer(16'h0000); done();
         repeat (2) @(posedge hdmi_vs);

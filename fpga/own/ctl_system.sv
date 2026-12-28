@@ -31,8 +31,8 @@
 //         yc_p0 (the encoder on, composite, PAL's rules), the carrier's phase increment of 40
 //         bits from P1 to P3 in yc_inc, the burst's place of 17 bits from P4 and P5 in yc_bst.
 //         Each word is taken as it comes and the others stay: main's short form, P0 = 0 alone,
-//         switches the encoder off and keeps the rest. P6 (a subcarrier for a board with an
-//         encoder of its own) is not needed.
+//         switches the encoder off and keeps the rest. P6 bit 0 in yc_sub: the carrier itself on
+//         the vertical sync pin, for a board with an encoder of its own (section 32).
 //   0x3E  the shadow mask (section 24.5): each word by its bits 15:13, 0 the settings (mk_on,
 //         mk_turn, mk_dbl from bits 3, 2, 1), 1 the cell's last row, 2 its last column (bits
 //         3:0), 3 an entry (bits 10:0): the transaction's n-th entry word (from 0) is written at
@@ -101,6 +101,7 @@ module ctl_system #(
     output logic [2:0]  yc_p0,                       // [0] the colour encoder on, [1] composite, [2] PAL's rules
     output logic [39:0] yc_inc,                      // the carrier's phase increment a video clock
     output logic [16:0] yc_bst,                      // the burst's place: [16:10] its first clock, [9:0] its last
+    output logic        yc_sub,                      // the carrier on the vertical sync pin (section 32)
 
     input  logic        fb_en,                       // the core shows a framebuffer of its own
     input  logic [5:0]  fb_fmt,
@@ -262,6 +263,7 @@ module ctl_system #(
                 11'd4: yc_inc[39:32] <= w[7:0];
                 11'd5: yc_bst[15:0]  <= w;
                 11'd6: yc_bst[16]    <= w[0];
+                11'd7: yc_sub        <= w[0];
                 default: ;
                 endcase
             8'h3E: begin
@@ -299,6 +301,7 @@ module ctl_system #(
             mk_on <= 1'b0; m_we <= 1'b0;
             lfb_en <= 1'b0; lfb_busy <= 1'b0;
             yc_p0 <= 3'd0;
+            yc_sub <= 1'b0;
         end
     end
 endmodule

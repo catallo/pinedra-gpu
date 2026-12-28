@@ -76,7 +76,7 @@ module tb_own_flt;
         .pll_addr(), .pll_data(), .led_take(), .led_state(), .volume(), .set_w(), .set_h(), .free_scale(), .filter,
         .t_we, .t_wa, .t_wd, .mk_on, .mk_turn, .mk_dbl, .mk_rows, .mk_cols, .m_we, .m_wa, .m_wd,
         .lfb_en(), .lfb_flt(), .lfb_fmt(), .lfb_base(), .lfb_w(), .lfb_h(), .lfb_l(), .lfb_r(), .lfb_t(), .lfb_b(),
-        .lfb_stride(), .lfb_busy(), .yc_p0(), .yc_inc(), .yc_bst(),
+        .lfb_stride(), .lfb_busy(), .yc_p0(), .yc_inc(), .yc_bst(), .yc_sub(),
         .fb_en(1'b1), .fb_fmt(6'h16), .fb_w(12'd0), .fb_h(12'd0), .fb_base(32'd0), .fb_stride(14'd0),
         .ar_x(12'd0), .ar_y(12'd0), .ar_px(1'b0), .core_vs(1'b0), .hdmi_vs(1'b0));
     /* verilator lint_on PINCONNECTEMPTY */

@@ -33,6 +33,7 @@ module dut_own_ctl (input logic clk, input logic [559:0] d, output logic [723:0]
     logic [2:0]  yc_p0;
     logic [39:0] yc_inc;
     logic [16:0] yc_bst;
+    logic        yc_sub;
     logic        t_we, mk_on, mk_turn, mk_dbl, m_we;
     logic [8:0]  t_wa;
     logic [9:0]  t_wd;
@@ -56,7 +57,7 @@ module dut_own_ctl (input logic clk, input logic [559:0] d, output logic [723:0]
         .led_take, .led_state, .volume, .set_w, .set_h, .free_scale, .filter,
         .t_we, .t_wa, .t_wd, .mk_on, .mk_turn, .mk_dbl, .mk_rows, .mk_cols, .m_we, .m_wa, .m_wd,
         .lfb_en, .lfb_flt, .lfb_fmt, .lfb_base, .lfb_w, .lfb_h, .lfb_l, .lfb_r, .lfb_t, .lfb_b, .lfb_stride,
-        .lfb_busy, .yc_p0, .yc_inc, .yc_bst, .fb_en(d[35]), .fb_fmt(d[41:36]), .fb_w(i_w), .fb_h(i_h), .fb_base(d[97:66]),
+        .lfb_busy, .yc_p0, .yc_inc, .yc_bst, .yc_sub, .fb_en(d[35]), .fb_fmt(d[41:36]), .fb_w(i_w), .fb_h(i_h), .fb_base(d[97:66]),
         .fb_stride(d[111:98]), .ar_x(i_w), .ar_y(i_ay), .ar_px(d[136]),
         .core_vs(d[137]), .hdmi_vs(d[138]));
 
@@ -87,8 +88,8 @@ module dut_own_ctl (input logic clk, input logic [559:0] d, output logic [723:0]
                 vm_hpol, vm_vpol, vm_lowlat, vm_start, vm_done, pll_wr, pll_addr, pll_data, led_take,
                 led_state, volume, set_w, set_h, free_scale, filter, lfb_en, lfb_flt, lfb_fmt,
                 // (main's linear framebuffer, which the top level leaves unused: the filter tables'
-                // and the shadow mask's outputs folded in, section 24)
-                lfb_base ^ {1'b0, t_we, t_wa, t_wd, mk_on, mk_turn, mk_dbl, mk_rows, mk_cols},
+                // and the shadow mask's outputs folded in, section 24, and the carrier's bit, section 32)
+                lfb_base ^ {yc_sub, t_we, t_wa, t_wd, mk_on, mk_turn, mk_dbl, mk_rows, mk_cols},
                 lfb_w ^ {3'd0, m_wa, m_we}, lfb_h ^ {1'b0, m_wd}, lfb_l, lfb_r, lfb_t, lfb_b, lfb_stride, lfb_busy, hold,  // 336
                 key, mouse, mouse_ext, pad ^ pad_ev[31:0], stick_l ^ pad_ev[15:0], stick_r ^ {11'd0, pad_ev[36:32]}, opt,    // 244 (pads 1 to 5's events folded in)
                 yc_p0, yc_inc, yc_bst};                                                           // 60
@@ -236,11 +237,11 @@ endmodule
 
 // The colour encoder for composite and S-Video screens (the 25 MHz video clock's: here for its
 // size, its DSP and memory blocks, and how far from that clock's 40 ns its steps are)
-module dut_own_yc (input logic clk, input logic [86:0] d, output logic [27:0] q);
+module dut_own_yc (input logic clk, input logic [86:0] d, output logic [28:0] q);
     logic [23:0] o_rgb;
-    logic        o_hs, o_vs, o_de, o_enc;
+    logic        o_hs, o_vs, o_de, o_enc, o_ph;
     yc_enc u_yc (.clk, .on(d[0]), .cvbs(d[1]), .pal(d[2]), .inc(d[42:3]), .burst(d[59:43]),
         .i_rgb(d[83:60]), .i_hs(d[84]), .i_vs(d[85]), .i_de(d[86]),
-        .o_rgb, .o_hs, .o_vs, .o_de, .o_enc);
-    assign q = {o_rgb, o_hs, o_vs, o_de, o_enc};
+        .o_rgb, .o_hs, .o_vs, .o_de, .o_enc, .o_ph);
+    assign q = {o_rgb, o_hs, o_vs, o_de, o_enc, o_ph};
 endmodule
