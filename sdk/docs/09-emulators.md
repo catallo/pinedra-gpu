@@ -8,7 +8,7 @@ reads paletted textures, but they suit any hardware that works that way.
 
 ## Opening the GPU
 
-Use the driver's own calls (`05-driver-calls.md`): `pnd_gl_open`, `pnd_gl_swap`,
+Use the driver's own calls ([`05-driver-calls.md`](05-driver-calls.md)): `pnd_gl_open`, `pnd_gl_swap`,
 `pnd_gl_close`, loaded with `dlopen` so the program still runs without Pinedra.
 `examples/rawgl` does exactly that.
 

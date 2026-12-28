@@ -5,8 +5,8 @@
 - **Fixed function, no shaders.** Transform and lighting run on the ARM (in the driver), the core
   rasterises: textured, Gouraud-shaded, depth-tested, blended triangles, lines and points.
   OpenGL 1.x's model: `GL_COMBINE` texture environments, two texture units, fog, alpha test,
-  stencil, user clip planes, 8 lights (`03-opengl.md` has the details). A second core, not part of
-  the SDK yet, has shaders in their place: `12-opengl-es2.md`.
+  stencil, user clip planes, 8 lights ([`03-opengl.md`](03-opengl.md) has the details). A second core, with a
+  release of its own, has shaders in their place: [`12-opengl-es2.md`](12-opengl-es2.md).
 - **A tiler.** The driver sends triangles and states to the core, which sorts them into screen
   tiles and draws tile by tile. A frame's first clear is free (tiles start cleared), later clears
   aren't.
@@ -67,7 +67,7 @@ Most ports are CPU-bound, not GPU-bound. Rough numbers on the MiSTer:
 - **A clear after drawing** passes over every touched tile (about 2 ms at 640 x 480). Clear once
   at the frame's start.
 - **Per frame:** up to 8 MB of vertex data and about 4,000 state changes the core keeps track of.
-  `PND_STATS=1` prints both when the program ends (`07-debugging.md`).
+  `PND_STATS=1` prints both when the program ends ([`07-debugging.md`](07-debugging.md)).
 
 ## Resolutions and players
 

@@ -28,7 +28,7 @@ arm-linux-gnueabihf-gcc -O2 -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard \
 `make dist` then puts together what goes onto the card (below). `../../toolchain/sdk.sh` with no
 command gives you a shell in the container, where `$SDK` is the SDK's folder. For CMake projects
 there's `toolchain/pinedra-arm.cmake`, for autotools and others
-`PKG_CONFIG_LIBDIR=$SDK/lib/pkgconfig` (`08-shipping.md`).
+`PKG_CONFIG_LIBDIR=$SDK/lib/pkgconfig` ([`08-shipping.md`](08-shipping.md)).
 
 The container is Debian bullseye: glibc 2.31 and GCC 10, like the MiSTer's Linux, so binaries
 built in it run there. Don't link glibc statically.
@@ -67,7 +67,7 @@ How they fit together:
 - **The launcher** starts your program. MiSTer's main program loads cores but starts no programs
   on the ARM. `launcher.sh`, the SDK's daemon, waits for core loads, and when the name is one of
   `launcher.txt`'s lines (`NAME|PROGRAM`) it starts that program. When the program ends with
-  status 0, MiSTer's menu comes back. You can use your own daemon instead (`08-shipping.md`).
+  status 0, MiSTer's menu comes back. You can use your own daemon instead ([`08-shipping.md`](08-shipping.md)).
 - **The setup script** is what the player runs once from MiSTer's Scripts menu: it starts the
   launcher at every boot (a line in `/media/fat/linux/user-startup.sh`), starts it now, and writes
   the shortcut into a menu folder (here `_Pinedra SDK`). `setup.sh --off` undoes it.
@@ -103,9 +103,9 @@ With the core loaded you can also stop the program and start your own builds by 
 
 - `/tmp/pnd-launcher-*.log`: what the launcher did ("starting ... on SDK Cube", how it ended)
   and your program's output, with the driver's messages (`pinedra: ...`).
-- A crash writes nothing by itself: see `07-debugging.md` for getting a backtrace.
+- A crash writes nothing by itself: see [`07-debugging.md`](07-debugging.md) for getting a backtrace.
 - Nothing starts: check that `cat /tmp/CORENAME` shows your name, that `launcher.txt`'s line
   matches it exactly, that `run.sh` is executable, and that the launcher runs
   (`ps | grep launcher`).
 
-Next: `02-the-gpu.md` for what the hardware does and what it costs.
+Next: [`02-the-gpu.md`](02-the-gpu.md) for what the hardware does and what it costs.

@@ -8,8 +8,8 @@ Build your port against a release, not against `main`: `main` moves between rele
 
 - The calls in `include/pinedra.h`: their names, arguments and meanings.
 - The functions the driver exports (`gl*`, `pnd_gl_*`): there only ever come more of them.
-- The environment variables in `docs/06-environment.md`: their names and meanings.
-- How a daemon starts a program (`docs/08-shipping.md`, "Rules for your own daemon"), and
+- The environment variables in [`docs/06-environment.md`](docs/06-environment.md): their names and meanings.
+- How a daemon starts a program ([`docs/08-shipping.md`](docs/08-shipping.md), "Rules for your own daemon"), and
   `launcher.txt`'s format.
 
 A change to any of these is announced in the release before it and raises the driver's major
@@ -45,14 +45,14 @@ did. What is new below needs the core of this release.
   `pnd_gl_osd_pressed` (`include/pinedra.h`). MiSTer keeps the choices with its own "Save settings", as for any
   core. A port no longer needs a build of MiSTer's main program of its own to have options in the OSD.
   `standalone/launcher.sh` takes the file as a third part of a line in `launcher.txt`
-  (`docs/08-shipping.md`, "The game's own lines in the OSD").
+  ([`docs/08-shipping.md`](docs/08-shipping.md), "The game's own lines in the OSD").
 - **`glBlendFuncSeparate` with alpha's own factors.** The core blends alpha with a pair of its own, and the
   extension string has `GL_EXT_blend_func_separate`. A port that drew its layers a second time for their alpha,
   with the color mask off, can drop that pass where the extension is listed. On an older core the color
-  factors hold for alpha as before, and the extension is not listed (`docs/03-opengl.md`).
+  factors hold for alpha as before, and the extension is not listed ([`docs/03-opengl.md`](docs/03-opengl.md)).
 - **A three-point texture filter**, by Turbochop: with `PND_THREE_POINT=1` the core draws `GL_LINEAR` textures
   with three-point interpolation inside each mip level, the look of the Nintendo 64. Bilinear stays the
-  default (`docs/06-environment.md`).
+  default ([`docs/06-environment.md`](docs/06-environment.md)).
 - **The OSD on a turned screen.** With `osd_rotate` in MiSTer.ini the core draws MiSTer's OSD turned, for a
   screen that stands on its side. Before, the menu lay on its side over a Pinedra game.
 - **A fixed frame rate leaves a Direct Video picture alone.** `PND_HZ` with a rate other than 60 switched HDMI
@@ -73,7 +73,7 @@ For ports shipped on their own. The driver is 0.5.84's under the new number, and
   such a game it writes the menu entry as one of MiSTer's arcade kind, which is where MiSTer takes button names
   from, and puts the core where MiSTer looks for that entry's core. `--off` removes both. A game without names
   gets its shortcut as before.
-- `docs/08-shipping.md`, "The game's names for the buttons": the format, where your core should live so that an
+- [`docs/08-shipping.md`](docs/08-shipping.md), "The game's names for the buttons": the format, where your core should live so that an
   update reaches it, a player's `[arcade]` section in `MiSTer.ini`, and why a program that reads the controllers
   from Linux itself must not name its buttons there.
 
@@ -89,13 +89,13 @@ SDL and the driver for the ES2 profile's core belong together from here on. The 
 - The driver no longer reads one byte past the end of a released `GL_LUMINANCE` or `GL_ALPHA` texture when it reads it
   back. The value was never used, so no picture changes.
 - `PND_STATS=N` has the texture heap in its line and a summary at the program's end for any N
-  (`docs/07-debugging.md`).
+  ([`docs/07-debugging.md`](docs/07-debugging.md)).
 - `standalone/launcher.sh` also sees a program on the ES2 core as one that has to end first.
-- New chapter: `docs/12-opengl-es2.md`, shaders on the ES2 core. That core and its driver are not in the SDK yet.
+- New chapter: [`docs/12-opengl-es2.md`](docs/12-opengl-es2.md), shaders on the ES2 core. That core and its driver are not in the SDK yet.
 - **The start animation names the core.** The first line in its corner now reads `core ogl 1.6.3` on the GL
   core (it was `core 1.6.3`) and `core es2 1.0.0` on the ES2 core.
 - **A start animation on the ES2 core:** that core's driver plays none, so its release has the animation as
-  a program, `splash`, for your start script to run before your program (`docs/12-opengl-es2.md`, "The start
+  a program, `splash`, for your start script to run before your program ([`docs/12-opengl-es2.md`](docs/12-opengl-es2.md), "The start
   animation").
 - On the GL core nothing changes for a program: SDL's 2D renderer, vertical sync and sound work as in 0.5.83.
 
@@ -106,7 +106,7 @@ The start animation can be turned. The core is 1.6.3, as in 0.5.82.
 - A program that draws its picture turned, for a monitor that stands on its side, got Pinedra's start
   animation lying on its side. `PND_SPLASH_TURN=90` in its start script plays the animation turned a
   quarter clockwise (the picture's top at the screen's right edge), `270` the other way, `180` upside down
-  (`docs/06-environment.md`). The animation is laid out anew for the turned screen, not just rotated: the
+  ([`docs/06-environment.md`](docs/06-environment.md)). The animation is laid out anew for the turned screen, not just rotated: the
   logo fits the narrow side, and the versions stand in the turned picture's lower right corner.
 - Without the variable nothing changes.
 
@@ -122,7 +122,7 @@ as in 0.5.81.
   up to 9 % in frame time (Jedi Outcast, Serious Sam, Elite Force at 640 x 480), the others stay as they
   were. Nothing in a program changes.
 - `PND_USB_IRQ=0` leaves the interrupt where the system has it, `PND_USB_IRQ=1` keeps it on core 1
-  (`docs/06-environment.md`).
+  ([`docs/06-environment.md`](docs/06-environment.md)).
 - When the program ends, the driver puts the interrupt back on core 0. A program that is killed cannot,
   so a daemon of your own may write `3` to `/proc/irq/N/smp_affinity` (N: the `dwc2_hsotg` line of
   `/proc/interrupts`) after its program has ended.
@@ -139,7 +139,7 @@ The core for two clocks, and the start animation names the clock. The core is 1.
   frames the GPU is busy with, and `core/Pinedra SDK 100 MHz.rbf` at 100 MHz, the clock it was designed
   for. Both draw the same pixels. Pinedra Collection runs at 125 MHz by default since its release
   20261213c and has a setting for 100 MHz. Ship the 125 MHz core, and the 100 MHz one for boards that
-  show wrong pixels or freeze at 125 (`docs/02-the-gpu.md`, "The core's clock"). The driver reads the
+  show wrong pixels or freeze at 125 ([`docs/02-the-gpu.md`](docs/02-the-gpu.md), "The core's clock"). The driver reads the
   clock from the core, so nothing in a program changes.
 - The start animation's corner has a line under the core's version, the GPU's clock as the core
   reports it: `clock 125 MHz` on the 125 MHz core, `clock 100 MHz` on the 100 MHz one, so players
@@ -170,9 +170,9 @@ The driver's lines during play no longer wait for the log. The core is 1.6.3, as
   driver says about the screen in the first frames (the TV's game mode, a fixed rate, FreeSync, HDR). The
   same text goes to the same stderr, a few milliseconds later. The lines at the start and at the end are
   written where they are said, as before. `PND_LOG_THREAD=0` writes every line at once again
-  (`docs/06-environment.md`). Thanks to gibletto, who found the repeated frame in his Marvel vs. Capcom 2
+  ([`docs/06-environment.md`](docs/06-environment.md)). Thanks to gibletto, who found the repeated frame in his Marvel vs. Capcom 2
   port.
-- `docs/07-debugging.md`, Logs: how to keep a log of your own on the card without holding the game's
+- [`docs/07-debugging.md`](docs/07-debugging.md), Logs: how to keep a log of your own on the card without holding the game's
   thread.
 
 ## 0.5.78 (2026-12-10)
@@ -191,7 +191,7 @@ animation without a black moment, and the GPU's clock from the core.
   has no scaler and spread such a frame over its whole width: a vertical arcade game turned upright (360 x
   480) came out far too wide there. Now it is 640 x 480 (480p at 31 kHz, 480i at 15 kHz, 640 x 240 with
   `PND_240P`), the same on HDMI as before. The program sees its own window: its viewport, scissor and
-  pixel reads are unchanged. `PND_PORTRAIT=0` turns it off (`docs/06-environment.md`).
+  pixel reads are unchanged. `PND_PORTRAIT=0` turns it off ([`docs/06-environment.md`](docs/06-environment.md)).
 - The start animation without a black moment (0.5.75): the TV's game mode, a fixed frame rate's screen
   mode (`PND_HZ`) and FreeSync (`PND_VRR`) are set once the start animation has ended. They went out 1.5 s
   after the start, and a TV goes black for a moment when it switches, which cut into the animation right
@@ -212,10 +212,10 @@ honest extension list.
   core 1.6.1 those boards played static with the sound, with 1.6.0 nothing at all.
 - `PND_SOA_SCISSOR=cull` (by Turbochop): indexed triangles that lie wholly outside the scissor box are
   dropped on the fast path before they are packed, which the GPU would otherwise discard at the
-  scissor. `count` only counts them. Off by default (`docs/06-environment.md`).
+  scissor. `count` only counts them. Off by default ([`docs/06-environment.md`](docs/06-environment.md)).
 - `GL_EXT_blend_func_separate` is no longer in the extension string (0.5.73): the GPU has one pair of
   blend factors for colour and alpha, and `glBlendFuncSeparate` applies the colour pair to alpha too. A
-  separate alpha pair needs a second pass with the colour mask off for now (`docs/03-opengl.md`).
+  separate alpha pair needs a second pass with the colour mask off for now ([`docs/03-opengl.md`](docs/03-opengl.md)).
 
 ## 0.5.72 (2026-12-05)
 
@@ -223,7 +223,7 @@ The TV's game mode as the player sets it, and core 1.6.1.
 
 - The driver asks a TV for its game mode (ALLM on HDMI) unless `PND_TV_GAME=0`, and now reads Pinedra
   Collection's Settings, Display, TV game mode (`tv_game=` in `settings/all.cfg`) itself when the variable
-  isn't set: the player's choice holds for every program, yours included (`docs/06-environment.md`).
+  isn't set: the player's choice holds for every program, yours included ([`docs/06-environment.md`](docs/06-environment.md)).
 - Core 1.6.1: on I/O boards with an expander (the A/V Pro 9.2), whose DAC takes I2S on the analog sound
   pins, the sound works again. The pins now come from registers in their own I/O cells, and the board's
   mode switch counts only after two agreeing reads.
@@ -236,7 +236,7 @@ A fixed frame rate no longer takes a screen out of the player's mode.
   chose in MiSTer.ini. That mode now goes only to a screen whose EDID lists 1920 x 1080: a VGA
   monitor behind an HDMI adapter, or a 1920 x 1200 one, could show no picture with it. Any other
   screen keeps its mode and its own refresh, and the swap waits for that refresh
-  (`docs/06-environment.md`).
+  ([`docs/06-environment.md`](docs/06-environment.md)).
 
 ## 0.5.70 (2026-12-04)
 
@@ -244,7 +244,7 @@ Up to six players, and lit draws with fog as fast as without it.
 
 - Core 1.6.0 passes all of MiSTer's pads on, players 1 to 6. SDL adds "MiSTer gamepad 2" to
   "MiSTer gamepad 6" as their players first press something, in player order
-  (`docs/04-sdl2.md`, "More players"). A program for one player sees what it saw before.
+  ([`docs/04-sdl2.md`](docs/04-sdl2.md), "More players"). A program for one player sees what it saw before.
 - Lit draws with fog stay on the driver's fast path, for every fog mode: a game that turns fog on in
   every room no longer falls back to the slow vertex path for its lit models (Tomb Raider's port:
   12.3 ms to 8.4 ms a frame at one spot).
@@ -261,7 +261,7 @@ A texture list for tracking down memory leaks.
   the CPU and in the core's memory, and whether it's a render target or was uploaded ahead. Compare
   two lists a few minutes apart to see which textures pile up. It found a leak in Hexen's engine
   (dsda-doom 0.25.6) that filled the texture memory overnight. Nothing changes without the
-  variable (`docs/06-environment.md`).
+  variable ([`docs/06-environment.md`](docs/06-environment.md)).
 
 ## 0.5.68 (2026-11-30)
 
@@ -272,10 +272,10 @@ The OSD's Video page with Full screen, and fog on the driver's fast path.
   Aspect ratio (Original, or Full screen: the picture fills the HDMI mode, and the analog output's
   picture with `vga_scaler=1`), the analog video settings, and for a CRT the picture's position, a
   flicker filter and the visible area. The core applies the aspect ratio, the position and the
-  flicker filter itself (`docs/08-shipping.md`).
+  flicker filter itself ([`docs/08-shipping.md`](docs/08-shipping.md)).
 - The driver takes the visible area the player chose on that page when `PND_SAFE` is not set: a
   640 x 480 window is drawn reduced in its framebuffer's middle. `PND_SAFE` still wins
-  (`docs/06-environment.md`).
+  ([`docs/06-environment.md`](docs/06-environment.md)).
 - Fog by the distance from the eye (linear, exp and exp2, getting thicker with the distance) no
   longer keeps a draw off the driver's fast path (driver 0.5.67): the driver thread of a game that
   fogs nearly every draw needs about a third less time.
@@ -424,8 +424,8 @@ Your system's own refresh rate on the analog output, for emulators of systems th
   for a Naomi or an NTSC console, 59.185 for a Neo Geo. The 60 Hz modes take 53 to 63, the 50 Hz
   modes 47 to 53, within 0.01 a second at 15 kHz and 0.02 at 31 kHz, and HDMI follows where
   MiSTer.ini has `vsync_adjust=1` or `2`. The call returns the rate in force
-  (`docs/09-emulators.md`, "Frames, sound, threads").
-- Ordered translucency: `docs/11-ordered-translucency.md` says what it is for, why it is in the
+  ([`docs/09-emulators.md`](docs/09-emulators.md), "Frames, sound, threads").
+- Ordered translucency: [`docs/11-ordered-translucency.md`](docs/11-ordered-translucency.md) says what it is for, why it is in the
   driver and how to use it. Window-space triangles with a corner past the guard band are cut at the
   band (they were dropped before 0.5.46), and `GL_ORDER_PARTS_PND` sets how many parts an ordered
   set's cuts may make (0.5.47, default 1024).
@@ -448,7 +448,7 @@ Naomi games do with their PowerVR GPU.
   (`GL_ORDER_KEY_ARRAY_PND`). `GL_PND_window_vertices`: x and y in pixels, the depth and 1/w as
   you give them, no matrices or lighting (`GL_WINDOW_VERTICES_PND`, `glWindowOriginPND`). BGRA
   colour arrays (`GL_ARB_vertex_array_bgra`) and a minimum triangle area (`glCullMinAreaPND`).
-  `docs/09-emulators.md` shows how a renderer moves its sorting and vertex conversion there.
+  [`docs/09-emulators.md`](docs/09-emulators.md) shows how a renderer moves its sorting and vertex conversion there.
 - The back buffer kept across a swap when asked (`pnd_gl_preserve`, `PND_PRESERVE`).
 - Lines without multisampling by GL's single-sampled rule, so XOR drawing comes out as on a PC.
 - Reads of the frame being drawn are exact (`glReadPixels` mid-frame), `glRasterPos`,
@@ -456,11 +456,11 @@ Naomi games do with their PowerVR GPU.
 - `glDrawPixels`, `glBitmap`, dashed lines (`glLineStipple`), `glPolygonStipple` and the
   accumulation buffer (`glAccum`).
 - Texture uploads while an ordered set is open keep the images the set's triangles were given.
-- The guide: which window sizes stay sharp on 1080p and 720p output (`docs/02-the-gpu.md`).
+- The guide: which window sizes stay sharp on 1080p and 720p output ([`docs/02-the-gpu.md`](docs/02-the-gpu.md)).
 - The tools we use to make games faster: `tools/arm/threads.sh` (every thread's share of a CPU and
-  your main thread's time waiting for its core) and `tools/arm/cpuclock`; in `docs/07-debugging.md`
+  your main thread's time waiting for its core) and `tools/arm/cpuclock`; in [`docs/07-debugging.md`](docs/07-debugging.md)
   how the threads share the two cores, and why `framepace` belongs on the core your program
-  needs less (on its core it costs your program time); in `docs/08-shipping.md` profile-guided
+  needs less (on its core it costs your program time); in [`docs/08-shipping.md`](docs/08-shipping.md) profile-guided
   builds, step by step.
 
 ## 0.5.37 (2026-11-21)
@@ -469,7 +469,7 @@ The first release for testers.
 
 - Driver 0.5.37, core 1.1.0 (`core/Pinedra SDK.rbf`), SDL2 2.30.9.
 - Standalone ports: a port ships its own copy of the core, the driver and the runtime, and needs
-  nothing else on the MiSTer (`docs/08-shipping.md`). `standalone/launcher.sh`, the SDK's daemon,
+  nothing else on the MiSTer ([`docs/08-shipping.md`](docs/08-shipping.md)). `standalone/launcher.sh`, the SDK's daemon,
   starts it, or a daemon of your own does. `standalone/setup.sh` is the player's one-time setup.
 - The driver's source in `driver/`, which builds the same `lib/libGL.so.1` and `lib/libGLU.so.1`
   bit for bit. GitHub builds them at every push and checks that (`.github/workflows`).

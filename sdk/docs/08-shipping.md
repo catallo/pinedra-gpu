@@ -20,7 +20,7 @@ static `.a` from the container, or ship the `.so` files in your `lib/` with the 
 
 Things that help on this CPU: `-O2` (or `-O3` for hot code), link-time optimisation (`-flto`),
 `-Wl,-Bsymbolic-functions` for shared libraries that call their own exported functions. Profile
-before tuning (`07-debugging.md`).
+before tuning ([`07-debugging.md`](07-debugging.md)).
 
 ### Profile-guided builds
 
@@ -136,7 +136,7 @@ Two things to know:
 
 - MiSTer treats the entry as an arcade game, so a player's `[arcade]` section in `MiSTer.ini`
   applies to it. A section named as your `setname` further down in that file takes a setting back.
-- The names are for a program that gets its pad through Pinedra (`04-sdl2.md`, "Input"). A program
+- The names are for a program that gets its pad through Pinedra ([`04-sdl2.md`](04-sdl2.md), "Input"). A program
   that reads the controllers from Linux itself never sees what the dialog maps, so its buttons
   must not be named there.
 

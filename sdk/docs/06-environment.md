@@ -3,7 +3,7 @@
 The driver and the runtime's SDL read these from the program's environment: set them in your
 start script (`run.sh`). Many of them are player settings that Pinedra Collection sets for Pinedra's
 own games: for your program, offer what makes sense in your own menu or config file, and
-otherwise leave them unset. `12-opengl-es2.md` says which of them the ES2 core's driver takes.
+otherwise leave them unset. [`12-opengl-es2.md`](12-opengl-es2.md) says which of them the ES2 core's driver takes.
 
 ## Screen and frames
 
@@ -46,7 +46,7 @@ otherwise leave them unset. `12-opengl-es2.md` says which of them the ES2 core's
 | `PND_THREAD=0` | No driver thread: the driver works in your thread |
 | `PND_FAST=0` | The exact path for every draw (slow, for comparisons) |
 | `PND_SOA_SCISSOR=count` / `cull` | Count eligible indexed triangles outside the hardware scissor, or reject them on the fast path. The default is off. Results are printed when the GL context closes |
-| `PND_WAKE_KB=N` | Wake the sleeping driver thread only every N KB of calls (16 or 32 for emulators, `09-emulators.md`) |
+| `PND_WAKE_KB=N` | Wake the sleeping driver thread only every N KB of calls (16 or 32 for emulators, [`09-emulators.md`](09-emulators.md)) |
 | `PND_DRIVER_CORE=N`, `PND_AUDIO_CORE=N` | Which ARM core the driver thread, or SDL's audio and timer threads, run on |
 | `PND_NICE=N` | The driver threads' nice level (-10 default) |
 | `PND_USB_IRQ=0` / `1` | The USB controller's interrupt: `0` leaves it on core 0, `1` keeps it on core 1. By default the driver moves it to core 1 while core 0 is full (driver 0.5.82) |
@@ -57,13 +57,13 @@ otherwise leave them unset. `12-opengl-es2.md` says which of them the ES2 core's
 |---|---|
 | `PND_AUDIO_MS=N` | How much sound SDL keeps queued for the core: N ms in whole periods of 10.7 ms, about 21 to 256 (32 without). Longer for a program heard with gaps (a mixer that makes a large buffer at once, a main thread that holds the audio thread up), at as much delay for every sound |
 
-## Measuring and debugging (`07-debugging.md`)
+## Measuring and debugging ([`07-debugging.md`](07-debugging.md))
 
 | Variable | What |
 |---|---|
 | `PND_HUD=1` / `2` / `3` | The driver's overlay: 1 FPS, frame time, CPU and GPU time with a graph, 2 notices of what the start runs with, 3 both. Alt + Print Screen turns the statistics on and off while the program runs (`pnd_gl_hud`) |
 | `PND_STATS=1` | At the end: where the frames' time went, draws, uploads, unsupported calls. `PND_STATS=N`: the same every N frames, with the texture heap (free memory, the largest free block, the blocks waiting for frames in flight, the uploads and the waits for room since the last line), and at the end too |
-| `PND_LOG_THREAD=0` | The driver's lines during play (`PND_STATS=N`'s, what it says about the screen in the first frames) written at once in the thread that says them, as before 0.5.79. Without it a thread of their own writes them, so a stderr on the SD card holds no frame (`07-debugging.md`, Logs) |
+| `PND_LOG_THREAD=0` | The driver's lines during play (`PND_STATS=N`'s, what it says about the screen in the first frames) written at once in the thread that says them, as before 0.5.79. Without it a thread of their own writes them, so a stderr on the SD card holds no frame ([`07-debugging.md`](07-debugging.md), Logs) |
 | `PND_TEXDUMP=PREFIX` | With `PND_STATS=N`: every texture with its size and memory, written to `PREFIX.N` at each statistics line, for finding textures that pile up (0.5.69) |
 | `PND_FRAMELOG=FILE` | A CSV line a frame: wall time, wait for the core, CPU times |
 | `PND_PROF=FILE` | Sample every thread's CPU time into FILE (`tools/profsym.py` reads it), `PND_PROF_US=N` every N us (1000) |
@@ -79,4 +79,4 @@ otherwise leave them unset. `12-opengl-es2.md` says which of them the ES2 core's
 ## Set by the daemon, not by your program
 
 `PND_GONE_NOTE=FILE`: where the driver notes that the core went away. The SDK's launcher sets it,
-a daemon of your own should too (`08-shipping.md`, "Rules for your own daemon").
+a daemon of your own should too ([`08-shipping.md`](08-shipping.md), "Rules for your own daemon").

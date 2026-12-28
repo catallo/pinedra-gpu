@@ -164,11 +164,11 @@ follow them reads the program's configuration (`ports/doom/run.sh`).
 
 ## On the ES2 profile's core (2026-12-16)
 
-With the ES2 profile's core loaded (identity "PES2", `doc/SPEC_ES2.md`) the
+With the ES2 profile's core loaded (identity "PES2", [`doc/SPEC_ES2.md`](SPEC_ES2.md)) the
 "pinedra" video driver makes its OpenGL context through EGL instead of
 `libGL.so.1`: Mesa with the ES2 profile's driver (`driver/es2`), whose
 libraries the program's start script puts first in its library path
-(`driver/es2/README.md`). Nothing of this runs on the GL core, which reports
+([`driver/es2/README.md`](../driver/es2/README.md)). Nothing of this runs on the GL core, which reports
 the identity "PNDR".
 
 - **Contexts:** OpenGL ES 2.0 and 1.1 (`SDL_GL_CONTEXT_PROFILE_ES`, major 2 or
@@ -199,7 +199,7 @@ the identity "PNDR".
 
 ## On a core without OpenGL (2026-12-23)
 
-SDL takes a core by its interface level (`doc/CORE.md` §6, "Levels"), so it
+SDL takes a core by its interface level ([`doc/CORE.md`](CORE.md) §6, "Levels"), so it
 also starts on Pinedra GPU SPEC VR2 (identity "PVR2") from that core's level 2
 on, and on any later core that writes the word at 0xC0.
 

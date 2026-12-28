@@ -240,7 +240,7 @@ the rasterizer walks the tile in quads.
 **Record reader** (`rtl/core/rec_fetch.sv`, 2026-10-28, change E of
 `BUDGET.md`): a DDR master of its own (arbiter master 7) walks the tile
 table and the list chunks and reads every record in one burst (the list
-entry carries its length, `CORE.md` §2) into a 256-word FIFO, as long as
+entry carries its length, [`CORE.md`](CORE.md) §2) into a 256-word FIFO, as long as
 the whole record fits and fewer than two of its reads are out; a command
 FIFO tells the sequencer tile, record, tile end and frame end. A record
 then costs the sequencer its words, one a clock, not two memory latencies
@@ -287,7 +287,7 @@ steering the 1,430 bits of the planes' accumulators failed by 1.1 and 2.1
 ns in two seeds of 15 (one adder per plane with operands picked by the
 flag, tried for area, took about 250 ALMs more than the two: the choice
 in front of the carry chain does not fit into the adder's ALMs). With
-four state slots (`CORE.md` §4) the texture unit's configuration is
+four state slots ([`CORE.md`](CORE.md) §4) the texture unit's configuration is
 indexed by {slot, stage} out of eight; its pass issue, which had read a
 pass's size and format through that mux behind the row FIFO, takes them
 from the quad instead (22 bits written beside it at the FIFO's input).
@@ -707,7 +707,7 @@ averages (three adds and a shift each), one 64-bit write beat. Load is
 the inverse. Both run on the second tile buffer while the first is
 being rendered.
 
-**As built** (2026-10-26): two tile buffers (`CORE.md` §4), no sweep.
+**As built** (2026-10-26): two tile buffers ([`CORE.md`](CORE.md) §4), no sweep.
 The banks of each lane are 1,024 entries deep, address bit 9 picks the
 buffer, and a third RAM of 1,024 × 10 bits per lane holds each entry's
 generation, compared before the data register; an older generation reads

@@ -1,6 +1,6 @@
 # fpga/own: Pinedra's own framework
 
-What replaces `fpga/sys/`: written from `doc/FRAMEWORK_INTERFACE.md`, Intel's
+What replaces `fpga/sys/`: written from [`doc/FRAMEWORK_INTERFACE.md`](../../doc/FRAMEWORK_INTERFACE.md), Intel's
 and the chip makers' documentation and what the device shows (CLAUDE.md in
 this folder's root). Nothing here is taken from `fpga/sys/`.
 
@@ -127,8 +127,8 @@ timing probe, no full compile and no device yet.
 | `snd_ring.sv`, `snd_out.sv` | Linux's sound: the ring read through memory port 2, the SPI messages, rate matching; I2S, S/PDIF, the 1-bit streams | 10 |
 | `board_io.sv` | buttons and their debouncing, the I/O expander's I2C, the reset button's order | 12.2 to 12.5 |
 | `dc_ram.sv` | a memory block written on one clock and read on another; `lut_ram`, a small memory in logic (MLAB) read without a clock | |
-| `ip/` | Intel's blocks, generated for our settings (`ip/README.md`): the HPS's interfaces, the core's PLL (100, 25 and 200 MHz), the HDMI PLL and its reconfiguration, the audio PLL, the clock multiplexer | 8, 13.1, 13.2, 22 |
-| `probe_own.sv` | the blocks' Fmax probes (`doc/TIMING.md` §5) | |
+| `ip/` | Intel's blocks, generated for our settings ([`ip/README.md`](ip/README.md)): the HPS's interfaces, the core's PLL (100, 25 and 200 MHz), the HDMI PLL and its reconfiguration, the audio PLL, the clock multiplexer | 8, 13.1, 13.2, 22 |
+| `probe_own.sv` | the blocks' Fmax probes ([`doc/TIMING.md`](../../doc/TIMING.md) §5) | |
 
 ## Checking it
 
@@ -1003,7 +1003,7 @@ benches.
 - **The PLL** (`ip/core_pll_u.v`, made again from `ip/ip_gen.tcl`): a third
   output, `outclk_2`, 200 MHz, phase 0, duty cycle 50 %. Outputs 0 and 1
   are as they were (100 and 25 MHz, phase 0) and feed what they fed. Behind
-  them the generator chose other counters (`ip/README.md`): 400 MHz into
+  them the generator chose other counters ([`ip/README.md`](ip/README.md)): 400 MHz into
   the counters (M 8; the VCO at 800 MHz behind its post-divider of 2),
   divided by 4, 16 and 2, where it had 300 MHz divided by 3 and 12. Every
   counter starts on the same phase of the VCO, so each rising edge of the
@@ -1940,7 +1940,7 @@ changed for them):
    (the old framework's build keeps `fpga/rtl/pll/`).*
 
 The first seventeen of the earlier ones are answered in
-`doc/FRAMEWORK_INTERFACE.md` section 15 (2026-11-12), and the code follows
+[`doc/FRAMEWORK_INTERFACE.md`](../../doc/FRAMEWORK_INTERFACE.md) section 15 (2026-11-12), and the code follows
 the answers: the reset request stands
 from the load until main has shown code 0 and then 2; Print Screen's
 release and Pause as the programs get them today; 0x39 and 0x3E answered

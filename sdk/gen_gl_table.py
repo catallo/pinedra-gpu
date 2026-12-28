@@ -82,7 +82,7 @@ def main():
       "against OpenGL 1.0 to 1.5 as Mesa's `GL/gl.h` and `GL/glext.h` declare them. A function the\n"
       "driver does not export is not there: a program that calls it fails to link (or gets NULL from\n"
       "`pnd_gl_get_proc`, `SDL_GL_GetProcAddress`). Some exported functions accept only part of what\n"
-      "OpenGL allows; `docs/03-opengl.md` says where.\n\n")
+      "OpenGL allows; [`docs/03-opengl.md`](03-opengl.md) says where.\n\n")
     total = sum(len(v) for v in core.values())
     got = sum(1 for v in core.values() for n in v if n in have)
     w("**%d of OpenGL 1.0 to 1.5's %d functions.**\n\n" % (got, total))
@@ -115,7 +115,7 @@ def main():
     w(", ".join("`%s`" % n for n in extra) + "\n\n")
     own = sorted(n for n in have if n.startswith("pnd_gl_"))
     w("## The driver's own calls\n\n")
-    w("`include/pinedra.h` declares the ones that are part of the SDK (`docs/05-driver-calls.md`);\n"
+    w("`include/pinedra.h` declares the ones that are part of the SDK ([`docs/05-driver-calls.md`](05-driver-calls.md));\n"
       "the library exports more, which Pinedra's own programs use: they may change.\n\n")
     w(", ".join("`%s`" % n for n in own) + "\n")
 

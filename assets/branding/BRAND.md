@@ -24,4 +24,4 @@ The names and the logo are not to be used in a way that makes another project, r
 look like Pinedra's own.
 
 Everything else in this repository stays under its licence as stated in `COPYING`, `COPYING.LESSER` and
-`NOTICE.md`.
+[`NOTICE.md`](../../NOTICE.md).
