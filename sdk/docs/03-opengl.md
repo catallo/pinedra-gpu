@@ -4,16 +4,16 @@ The driver is OpenGL 1.x with the fixed-function pipeline: `glGetString(GL_VERSI
 `1.4 Pinedra <driver version>`. Programs written for desktop OpenGL 1.1 to 1.5 (or GL ES 1.1)
 mostly run unchanged. There are no shaders: anything with GLSL, ARB programs or GL 2.0+ needs
 its fixed-function path (many engines have one: the `gl1` renderers). For programs that have none
-there is a second core with shaders, not part of the SDK yet: `12-opengl-es2.md`.
+there is a second core with shaders, in a release of its own: [`12-opengl-es2.md`](12-opengl-es2.md).
 
-`gl-functions.md` (generated from the library) lists every function and extension the driver
+[`gl-functions.md`](gl-functions.md) (generated from the library) lists every function and extension the driver
 has, and what of OpenGL 1.0 to 1.5 is missing.
 
 ## Context and frames
 
 - With SDL2: `SDL_GL_CreateContext`, `SDL_GL_SwapWindow`, `SDL_GL_SetSwapInterval`. The window's
   size is the framebuffer's.
-- Without SDL: `pnd_gl_open(w, h)`, `pnd_gl_swap()`, `pnd_gl_close()` (`05-driver-calls.md`).
+- Without SDL: `pnd_gl_open(w, h)`, `pnd_gl_swap()`, `pnd_gl_close()` ([`05-driver-calls.md`](05-driver-calls.md)).
 - One context a process, double (in fact up to quadruple) buffered, with depth, stencil and two
   samples a pixel.
 - GLX and EGL: the few GLX calls loaders make without a display (`glXGetProcAddress`,
@@ -56,11 +56,11 @@ has, and what of OpenGL 1.0 to 1.5 is missing.
   `glOrderKeyPointerPND` or `glOrderKeyfPND`), `GL_PND_window_vertices` (vertices as window x, y,
   depth and 1/w, no matrices: `GL_WINDOW_VERTICES_PND`, `glWindowOriginPND`), BGRA colour arrays
   (`GL_ARB_vertex_array_bgra`) and a minimum triangle area (`glCullMinAreaPND`). See
-  `09-emulators.md`, and for the ordering `11-ordered-translucency.md`.
+  [`09-emulators.md`](09-emulators.md), and for the ordering [`11-ordered-translucency.md`](11-ordered-translucency.md).
 
 ## What isn't
 
-- Shaders of any kind, GL 2.0 and later (`12-opengl-es2.md`: the ES2 core has them).
+- Shaders of any kind, GL 2.0 and later ([`12-opengl-es2.md`](12-opengl-es2.md): the ES2 core has them).
 - Colour index mode. Pixel rectangles of depth, stencil or colour indices.
 - Reading textures back (`glGetTexImage`) and `glGetTexParameter*` (stubs).
 - Secondary colour (`GL_EXT_secondary_color`): use a second texture unit or a second pass.
@@ -84,13 +84,13 @@ A call the driver doesn't support (a stub, or arguments it doesn't take) is igno
   Lines and points follow from their next draw. Without the context's multisampling
   (`PND_MSAA=0`) `glEnable` gives none.
 - **`glFinish`** and the queries the driver can't answer on your side wait for the driver thread
-  (`02-the-gpu.md`): avoid them in the frame loop.
+  ([`02-the-gpu.md`](02-the-gpu.md)): avoid them in the frame loop.
 - **The swap** returns early: the driver thread and the core finish the frame while you build
-  the next one (`02-the-gpu.md`).
+  the next one ([`02-the-gpu.md`](02-the-gpu.md)).
 
 ## Getting the fast path
 
 The driver has a fast path (binary32 maths, indexed draws) and an exact one (the reference
 model's double precision). Most draws take the fast one by themselves. A draw takes the exact
-path when it uses projective texture coordinates (q other than 1). See `09-emulators.md` for
+path when it uses projective texture coordinates (q other than 1). See [`09-emulators.md`](09-emulators.md) for
 the texture-upload fast path and what makes draws cheap.

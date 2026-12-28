@@ -4,9 +4,12 @@ The other chapters are about the GPU's own core, the GL core, which has no shade
 also be built as a second core, the **ES2 core**, that runs a program for every pixel, with a driver
 of its own: Mesa 21.3.9 with a Pinedra driver in it. This chapter is for programs that need shaders.
 
-**It is not part of the SDK yet.** The SDK's `core/` and `lib/` are the GL core and its driver. The
-ES2 core and its driver are built from the repository (below), so this is for trying a port out,
-not yet for shipping one.
+**It comes in a release of its own, not in the SDK.** The SDK's `core/` and `lib/` are the GL core and its
+driver. The ES2 core and its driver are on the repository's
+[Releases page](https://github.com/catallo/pinedra-gpu/releases) as `es2-` and a date: one zip with the core
+for 125 and for 100 MHz, the driver's libraries (`lib/`), the start animation (`splash`) and the licences,
+which you ship too. SDL2 and the rest of the runtime come from the SDK, version 0.5.84 or later. Pinedra
+Collection has games on this core, and loads it for them.
 
 ## Which core
 
@@ -14,15 +17,15 @@ not yet for shipping one.
 |---|---|---|
 | OpenGL | 1.x and ES 1.1, fixed function | ES 2.0, ES 1.1 and desktop 2.1 (GLSL ES 1.00, GLSL 1.20) |
 | Library | `libGL.so.1` | `libEGL.so.1`, `libGLESv2.so.2`, `libGLESv1_CM.so.1`, `swrast_dri.so` |
-| Without SDL | `pnd_gl_open` (`05-driver-calls.md`) | EGL |
+| Without SDL | `pnd_gl_open` ([`05-driver-calls.md`](05-driver-calls.md)) | EGL |
 | Multisampling | two samples a pixel | none |
 | Largest texture | 2048 x 2048 | 4096 x 4096 |
 | Texture units | 2 | 8 |
-| In the SDK | yes | not yet |
+| Where to get it | in the SDK | a release of its own, `es2-...` |
 
 One core is loaded at a time, and each driver refuses the other's core. If your engine has a
-fixed-function renderer, use it on the GL core: that is the one the SDK ships and players have. The
-ES2 core is for programs that have none.
+fixed-function renderer, use it on the GL core: that is the one the SDK is made for. The ES2 core is for
+programs that have none.
 
 ## What the driver offers
 
@@ -89,7 +92,7 @@ SDL_GL_SetSwapInterval(1);
 - One context at a time. It is current on the thread that called `SDL_GL_MakeCurrent` last.
 - A request for multisampling is ignored.
 - SDL's 2D renderer works, by its "opengl" renderer. There is no "opengles2" one on this core either.
-- Input and sound are as in `04-sdl2.md`.
+- Input and sound are as in [`04-sdl2.md`](04-sdl2.md).
 
 ## Without SDL
 
@@ -121,7 +124,7 @@ Every picture waits for one refresh of the screen. `eglSwapInterval` doesn't cha
 (`void pnd_es2_swap_interval(int refreshes)`).
 
 When the player loads another core, the program is asked to end just as on the GL core: SIGTERM, 3
-seconds, status 75 (`05-driver-calls.md`, "When the player leaves"). A sound thread of your own asks
+seconds, status 75 ([`05-driver-calls.md`](05-driver-calls.md), "When the player leaves"). A sound thread of your own asks
 `int pnd_es2_core_gone(void)`, found the same way, in place of `pnd_gl_core_gone`.
 
 ## The start animation
@@ -137,12 +140,13 @@ exec ./mygame
 
 It takes about 7 seconds and a gamepad's button ends it early. Its corner says `core es2` with the core's
 version, the core's clock and the driver's version. `PND_SPLASH` and `PND_SPLASH_TURN` work as on the GL core
-(`06-environment.md`): with `PND_SPLASH=0` it returns at once, and without the variable it plays once after
+([`06-environment.md`](06-environment.md)): with `PND_SPLASH=0` it returns at once, and without the variable it plays once after
 each core load. It also returns at once, with status 1, when the ES2 core isn't loaded.
 
 ## Building the core and the driver
 
-In a clone of github.com/catallo/pinedra-gpu, with Docker:
+The release has both ready to ship. You need a build of your own to change them, or for the headers and
+libraries that a program without SDL is compiled with. In a clone of github.com/catallo/pinedra-gpu, with Docker:
 
 ```sh
 docker build -t pinedra-arm driver/docker
@@ -150,8 +154,9 @@ driver/es2/build.sh work          # the driver: work/es2/arm/lib/, a quarter of 
 ```
 
 The headers and the libraries to link with are in `work/es2/inst-arm/include` and
-`work/es2/inst-arm/lib`. SDL2 has to know this core and its driver: take the runtime of the same clone
-(`ports/runtime/build.sh work`), not another release's. With an older one the picture tears.
+`work/es2/inst-arm/lib`. SDL2 has to know this core and its driver: with a driver you built, take the runtime
+of the same clone (`ports/runtime/build.sh work`), with the release's the SDK's (0.5.84 or later). With an
+older one the picture tears.
 
 The core is the usual Quartus build with the macro `PND_ES2` in the project file, and `PND_CLK125` for
 125 MHz (the repository's README, "Building the core"). The core has levels of its own, 10 now: the
@@ -170,7 +175,7 @@ exec ./mygame
 `LIBGL_ALWAYS_SOFTWARE` is Mesa's way to this driver, it doesn't mean the CPU draws. If the ES2 core
 isn't loaded, though, the CPU does draw: `GL_RENDERER` then says `softpipe`.
 
-A daemon of your own that waits for the program before (`08-shipping.md`, "Rules for your own
+A daemon of your own that waits for the program before ([`08-shipping.md`](08-shipping.md), "Rules for your own
 daemon") has to look for `swrast_dri.so` beside `libGL.so` in the processes' maps, as the
 `sdk/standalone/launcher.sh` of the same clone does. The one of SDK 0.5.83 and before looks for
 `libGL.so` only.
@@ -214,7 +219,7 @@ CPU is the limit.
 
 ## Environment variables
 
-Of the driver's variables in `06-environment.md` the ES2 driver takes these: `PND_VSYNC`, `PND_HZ`,
+Of the driver's variables in [`06-environment.md`](06-environment.md) the ES2 driver takes these: `PND_VSYNC`, `PND_HZ`,
 `PND_VRR`, `PND_TV_GAME`, `PND_HDR`, `PND_CPU_MHZ`, `PND_PORTRAIT`, `PND_GONE_NOTE`, and three with a
 difference:
 
@@ -241,4 +246,4 @@ Its own begin with `PND_ES2_`. The ones a port may want:
 
 [The driver's README](https://github.com/catallo/pinedra-gpu/blob/main/driver/es2/README.md) has all of
 them, and its [specification](https://github.com/catallo/pinedra-gpu/blob/main/doc/SPEC_ES2.md) what the
-core does. `pndreplay`, `PND_STATS` and `PND_FRAMELOG` (`07-debugging.md`) are for the GL driver.
+core does. `pndreplay`, `PND_STATS` and `PND_FRAMELOG` ([`07-debugging.md`](07-debugging.md)) are for the GL driver.

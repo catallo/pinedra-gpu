@@ -28,7 +28,7 @@ aligned.
 | 2 | [32] | multisample: 1 = two samples per pixel (four until SPEC D29) |
 | 2 | [33] | discard: tiles start with color 0, no load (SPEC §4.3, `FRAME_END` A bit 0) |
 | 2 | [34] | off-screen: the finished frame is not handed to the screens (SPEC §4.3, `FRAME_END` A bit 1; `core_top.sv`) |
-| 2 | [35], [36] | with the parameter `ES2`: depth and stencil are stored, are loaded (`SPEC_ES2.md` §7); else 0 |
+| 2 | [35], [36] | with the parameter `ES2`: depth and stencil are stored, are loaded ([`SPEC_ES2.md`](SPEC_ES2.md) §7); else 0 |
 | 3 | [31:0] | tile table base (byte address, 64-aligned) |
 | 3 | [47:32] | tiles in x |
 | 3 | [63:48] | tiles in y |
@@ -36,7 +36,7 @@ aligned.
 | 4 | [63:32] | with the parameter `ES2`: base of depth and stencil (byte address, 64-aligned); else 0 |
 | 5 | [31:0] | fence address (byte address, 4-aligned); 0 = none |
 | 5 | [63:32] | fence value, written when the frame is complete |
-| 6 | [31:3], [0] | with the parameter `ES2`: the clear map's address (0 = none), `FORGET` (`SPEC_ES2.md` §7); else 0 |
+| 6 | [31:3], [0] | with the parameter `ES2`: the clear map's address (0 = none), `FORGET` ([`SPEC_ES2.md`](SPEC_ES2.md) §7); else 0 |
 | 6 | [63:32] | with the parameter `ES2`: the clear map's colour, as stored; else 0 |
 | 7 | | reserved, 0 |
 
@@ -115,7 +115,7 @@ texture descriptors):
 | 0–15 | registers 0x00–0x1F, two 32-bit registers per word (register 2i in [31:0], 2i+1 in [63:32]) |
 | 16–19 | texture descriptor of stage 0 (8 × 32-bit, SPEC §8.1), or 0 |
 | 20–23 | texture descriptor of stage 1, or 0 |
-| 24–31 | reserved, 0; with the parameter `ES2` words 24–27 are registers 0x40–0x47 (`SPEC_ES2.md` §8) |
+| 24–31 | reserved, 0; with the parameter `ES2` words 24–27 are registers 0x40–0x47 ([`SPEC_ES2.md`](SPEC_ES2.md) §8) |
 
 With the parameter `ES2` a snapshot has 512 bytes: words 32–55 are the
 descriptors of texture units 2 to 7, words 56–63 are 0.
@@ -233,9 +233,9 @@ little-endian.
 | 0x40 | core | written with 0x18: [31:0] clocks the core's DDR port made a request wait since reset (how busy the memory it shares with the HDMI scaler and the ARM is; two readings a known time apart give the share), [47:32] scanout underruns since reset (saturating), [63:48] frames that waited for their framebuffer to leave the screen (§5; saturating) |
 | 0x48 | host | the analog picture's position (§7, "Position"): [4:0] H, 2 pixels right a step, [12:8] V, a line down a step, two's complement; taken at every poll, the first after reset too, while [63:32] is `0x534F5041` ("APOS"), else no move (another core's memory, or none written since power-on); from identity level 19 (core 1.5.0) written 0 after reset as 0x60, and without the tag the position and [17:16] come from the option word (§7, "The OSD's Video page"). Written by the daemon at every load of one of Pinedra's cores from Pinedra Collection's setting, and by Config as it changes (the driver's `pnd_gl_position`); low word first. [17:16], under the same tag: the interlaced modes' lines mixed against their flicker (§7, "Lines mixed against flicker"): 0 not, 1 three parts to one, 2 half and half |
 | 0x50 | host | waiting for a frame (below, "Waiting for a frame"): [23:0] the longest time from one refresh of HDMI to the next, in clocks of the core (10 ns), while [63:32] is `0x54494157` ("WAIT") and it is not 0; anything else: no waiting. Taken at every poll, the first after reset too. Written by the driver (`dev_frame_wait`); low word first |
-| 0x58 | core | the core's own version, written after reset right after 0x10 (identity level 15 on, core 1.1.0): [15:0] PATCH, [31:16] MINOR, [47:32] MAJOR, [63:48] the core clock in MHz in the 125 MHz core (125; `doc/FRAMEWORK_INTERFACE.md` section 29), 0 in every 100 MHz core, as in all before (`core_top.sv`'s `VER_*` and `CLK_MHZ`, the same as its OSD's V line: `fpga/mkconfstr.py` refuses a compile where they differ; the ES2 profile's core has a version of its own, `SPEC_ES2.md` §8). A program reads it only from level 15: an older core does not write it, and the memory keeps what the core loaded before left there. SPEC D37 |
+| 0x58 | core | the core's own version, written after reset right after 0x10 (identity level 15 on, core 1.1.0): [15:0] PATCH, [31:16] MINOR, [47:32] MAJOR, [63:48] the core clock in MHz in the 125 MHz core (125; [`doc/FRAMEWORK_INTERFACE.md`](FRAMEWORK_INTERFACE.md) section 29), 0 in every 100 MHz core, as in all before (`core_top.sv`'s `VER_*` and `CLK_MHZ`, the same as its OSD's V line: `fpga/mkconfstr.py` refuses a compile where they differ; the ES2 profile's core has a version of its own, [`SPEC_ES2.md`](SPEC_ES2.md) §8). A program reads it only from level 15: an older core does not write it, and the memory keeps what the core loaded before left there. SPEC D37 |
 | 0x60 | host | the OSD's lines hidden (identity level 16, core 1.2.0): [15:0] the mask main asks the framework for (command 0x2E; the lines' `H` and `h` flags in `fpga/confstr/*.txt`), while [63:32] is `0x45444948` ("HIDE"); anything else: none hidden. Taken at every poll. The core writes 0 here after reset, with 0x10: the memory outlives a core, and a mask one program left must not hide the lines of the next core loaded. Pinedra's daemon sets bit 0 for Pinedra Collection and the collection's games (`ports/launcher/pinedrad.sh`): their analog video lines are Pinedra Collection's (Settings, Display); and bit 1 for Pinedra Collection itself (core 1.3.0's string): its OSD has no "Quit to Pinedra Collection" (0x2018). From identity level 22, [23:16] is the number of a program's own OSD lines at 0x3000 ("A program's own OSD lines", below): at a number that is neither 0 nor the one taken last, the core copies them into its menu. 0 is no number, so one who writes the mask alone and leaves these bits 0 changes nothing of the lines |
-| 0x68 | host | options the ARM holds (level 16): [15:0] values, [31:16] which of the option word's bits 15:0 are held, while [63:32] is `0x444C4F48` ("HOLD"); anything else: none. While a held bit differs from its value, the core asks the framework to take its option word with that bit set (`doc/FRAMEWORK_INTERFACE.md` section 23; main then reads the word back, command 0x29), once and then not again for 41 us. Taken at every poll, written 0 after reset as 0x60. The daemon holds bits 6:1, Pinedra Collection's analog video settings, for the collection |
+| 0x68 | host | options the ARM holds (level 16): [15:0] values, [31:16] which of the option word's bits 15:0 are held, while [63:32] is `0x444C4F48` ("HOLD"); anything else: none. While a held bit differs from its value, the core asks the framework to take its option word with that bit set ([`doc/FRAMEWORK_INTERFACE.md`](FRAMEWORK_INTERFACE.md) section 23; main then reads the word back, command 0x29), once and then not again for 41 us. Taken at every poll, written 0 after reset as 0x60. The daemon holds bits 6:1, Pinedra Collection's analog video settings, for the collection |
 | 0x70 | host | the refresh a program asks for (identity level 18, core 1.4.0; §7, "Refresh set by a program"): the table's entries for 480p [15:0], 480i [31:16], 240p [47:32] and 576i [63:48], each [8:0] periods of the 25 MHz video clock added to every line and [15:9] lines added to every field, two's complement |
 | 0x78 | host | ... 288p's entry [15:0], and [63:32] `0x4E414353` ("SCAN") for both words; anything else: every mode's own timing. Taken at every poll, from the next field on. The core writes 0 to both after reset, as to 0x60: a program's rate leaves with its core. A program writes the tag last (and clears it first), so no table half written is taken |
 | 0xC0 | core | the interface level ("Levels", below), written after reset with 0x10 by the GL core from identity level 22 and by every variant built with its files of that level (`core_top.sv`'s `IFACE`, passed to `cmd_proc.sv`). [15:0] the interface level, [31:16] the core's own level (0x10 [47:32]), [63:32] the core's tag (0x10 [31:0]). A program takes [15:0] only while the two other fields repeat the word at 0x10: an older core does not write the word, and the memory keeps what the core loaded before left there |
@@ -281,13 +281,13 @@ says two things about itself. A program asks for the one that is meant
 for it, and never for the other.
 
 - **The tag and the level** (0x10). The tag names the variant: "PNDR" is
-  the GL core, "PES2" the OpenGL ES 2 profile's (`doc/SPEC_ES2.md` §8,
+  the GL core, "PES2" the OpenGL ES 2 profile's ([`doc/SPEC_ES2.md`](SPEC_ES2.md) §8,
   which also has the rule for a new tag). The level counts what that
   variant draws with, and each variant counts from 1. Only the variant's
   own driver asks for it: the driver refuses a core with another tag, and
   the level tells it what it may send.
 - **The interface level.** The cores share what this document and
-  `doc/FRAMEWORK_INTERFACE.md` describe: the memory map, the ring and the
+  [`doc/FRAMEWORK_INTERFACE.md`](FRAMEWORK_INTERFACE.md) describe: the memory map, the ring and the
   bin heap, this control block's words for the daemon, the OSD and the
   screen (0x30 [63:33], 0x48 to 0x78, 0x2008 to 0x2018), the input ring,
   and behind them the framework with its OSD lines, pads and video
@@ -469,7 +469,7 @@ is [63:48] i mod 65536, [47:44] type, [31:0] payload:
 | 3 | joystick 0 buttons | `joystick_0`: [0] right, [1] left, [2] down, [3] up, [4..11] A B X Y L R Select Start |
 | 4 | joystick 0 sticks | [7:0] left x, [15:8] left y, [23:16] right x, [31:24] right y, −127 to 127 |
 | 5, 7, 9, 11, 13 | joystick 1 to 5 buttons | MiSTer's pads 1 to 5, players 2 to 6 (identity level 20, core 1.6.0: main's commands 0x03, 0x10 to 0x13), type 3 + 2 p, as type 3 |
-| 6, 8, 10, 12, 14 | joystick 1 to 5 stick | one stick of pad p (main's 0x1A, 0x3D), type 4 + 2 p: [7:0] x, [15:8] y, −127 to 127, [16] 1 the right stick (a pad's event per stick: the framework keeps no state per pad, `doc/FRAMEWORK_INTERFACE.md` section 27) |
+| 6, 8, 10, 12, 14 | joystick 1 to 5 stick | one stick of pad p (main's 0x1A, 0x3D), type 4 + 2 p: [7:0] x, [15:8] y, −127 to 127, [16] 1 the right stick (a pad's event per stick: the framework keeps no state per pad, [`doc/FRAMEWORK_INTERFACE.md`](FRAMEWORK_INTERFACE.md) section 27) |
 
 A reader starts at the count it finds, reads the entries up to the
 current count and checks each entry's sequence number (an entry not yet
@@ -582,7 +582,7 @@ the screen refreshes.
 with variable refresh shows a frame when it comes, within the range of
 frame rates it follows. Our own framework's output stage can lengthen a
 frame's vertical front porch line by line
-(`doc/FRAMEWORK_INTERFACE.md` section 17; the old framework's cannot, and
+([`doc/FRAMEWORK_INTERFACE.md`](FRAMEWORK_INTERFACE.md) section 17; the old framework's cannot, and
 `0x2008` [17] says which is there): it takes `fb_base` where the porch ends
 and raises its blank level then, so the level's rise is still the take, the
 refresh the driver's vertical sync counts. With a time in `0x50`,
@@ -663,7 +663,7 @@ apart, and how MiSTer's own cores send theirs. Until 1.6.4 the two were at
 the line's start (lines 243/246) and at pixel 397 or 400 of lines 242/245
 or 289/292: the same half line between the fields, but both the line's
 blanking (130 pixels, 10 µs) away from the line syncs. The progressive
-modes are as they were (`doc/FRAMEWORK_INTERFACE.md` section 30).
+modes are as they were ([`doc/FRAMEWORK_INTERFACE.md`](FRAMEWORK_INTERFACE.md) section 30).
 
 **Refresh set by a program** (core 1.4.0, identity level 18; 2026-11-24). An emulator shows its
 system's frames at the system's own rate: 59.94 a second for a Naomi, a Dreamcast or an NTSC
@@ -702,7 +702,7 @@ clock by the fields the framework counts, which it reads again when the framewor
 signal changes. A change of the refresh alone changes no size, so the scanout pulses `vid_retimed`
 (a `core_top` output) at the end of the active lines of a field whose line or field length differs
 from the field before, and the framework toggles "new mode" with it as with a size change
-(`doc/FRAMEWORK_INTERFACE.md` section 25).
+([`doc/FRAMEWORK_INTERFACE.md`](FRAMEWORK_INTERFACE.md) section 25).
 
 The core checks none of it. The driver (`driver/src/scan.c`, `pnd_gl_set_refresh`, `PND_SCAN_HZ`;
 driver 0.5.48) picks for each mode the pair nearest the rate within what CRTs take: line rates of
@@ -765,7 +765,7 @@ after reset, as 0x60, so a word one program wrote does not hold for the
 next core loaded. Bit 7 ("Full screen") goes out as `core_top`'s
 `pic_fill`: the framework then reports no aspect ratio for the picture
 and MiSTer's scaler fills the HDMI mode with it
-(`doc/FRAMEWORK_INTERFACE.md` section 26); the analog scanout does not
+([`doc/FRAMEWORK_INTERFACE.md`](FRAMEWORK_INTERFACE.md) section 26); the analog scanout does not
 change. Bits 24:20, the visible area (100 % − the value, 80 % at most
 20), are not the core's: the driver reads them at 0x2010 for a program
 without `PND_SAFE` (Pinedra's titles get theirs from `settings.sh`).

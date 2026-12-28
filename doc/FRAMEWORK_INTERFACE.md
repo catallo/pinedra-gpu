@@ -286,7 +286,7 @@ and from them sets the scaler and reports the mode.
   to the core, not to pins (13.1).
 - **Memory:** the FPGA reads and writes the HPS's DDR3 through the
   FPGA-to-SDRAM ports. Pinedra's own use of them is described in
-  `doc/CORE.md`; the video port's in 9.3, the audio ring's in 10.3.
+  [`doc/CORE.md`](CORE.md); the video port's in 9.3, the audio ring's in 10.3.
 
 ## 5. What Pinedra needs of all this
 
@@ -297,7 +297,7 @@ A first working core needs far less than the whole:
   and the rest accepted and ignored;
 - of section 3: the configuration string, the option word both ways, the
   pads, sticks, mouse and keyboard (they feed the input bridge,
-  `doc/CORE.md` §6), the video measurements, and the fixed answers;
+  [`doc/CORE.md`](CORE.md) §6), the video measurements, and the fixed answers;
 - the OSD overlay on both outputs;
 - HDMI output of the core's framebuffer at the mode main sets, and the
   analog output with direct video and 15 kHz (required: never dropped).
@@ -342,7 +342,7 @@ section 31).
 **"The menu is open"**: the FPGA tells the core whether the menu is shown,
 so that a core may pause. It is 1 after a show command with bits 2 and 3
 both 0, and 0 after hide (an info box does not count). Pinedra's core gets
-this signal; it currently has no use for it beyond what `doc/CORE.md`
+this signal; it currently has no use for it beyond what [`doc/CORE.md`](CORE.md)
 says.
 
 ### 6.3 Where and how large it is shown
@@ -400,16 +400,16 @@ the lines show without anything new on main's side. Main finds the item of
 a chosen line by counting every item that begins with a letter, drawn or
 not: the items it does not draw (`J`, `jn`, `V`) stand at the string's end,
 behind every line, or each choice would land on another item
-(`doc/CORE.md` section 6).
+([`doc/CORE.md`](CORE.md) section 6).
 The memory is the same block as before, initialized from the same file, and
 `quartus_cdb --update_mif` still swaps the string of a finished compile.
-`doc/CORE.md` §6, "A program's own OSD lines".
+[`doc/CORE.md`](CORE.md) §6, "A program's own OSD lines".
 
 The option word: 128 bits, 0 after power-up; main loads the saved value
 when the core starts and writes the whole word after every change in the
 menu. Bit 0 is by convention "reset" (main pulses it for a reset entry;
 ours has none). Pinedra uses bits 6:1 for its video options and passes
-bits 63:0 on to the ARM side (`doc/CORE.md` §6, control block 0x2010);
+bits 63:0 on to the ARM side ([`doc/CORE.md`](CORE.md) §6, control block 0x2010);
 which bit means what is in `fpga/confstr/pinedra.txt`.
 
 ## 8. The HDMI pixel clock and a change of mode
@@ -443,7 +443,7 @@ output keeps running on the old clock.
 "Low latency" (bit 15 of P8) asks the FPGA to trim the pixel clock
 continuously so that HDMI's frame rate follows the core's (MiSTer.ini's
 `vsync_adjust=2`). Pinedra does not use it (its HDMI path shows a
-framebuffer; `doc/CORE.md` §5): accept the bit and ignore it.
+framebuffer; [`doc/CORE.md`](CORE.md) §5): accept the bit and ignore it.
 
 To be confirmed on the device before relying on it: the exact register
 numbers main writes (a capture of one mode change settles it).
@@ -526,7 +526,7 @@ read for the whole frame. The core is told when the output is in its
 vertical blank (a level, high during the blank; its exact edges are not
 described yet), and Pinedra's core relies on both: it changes the address
 only outside that blank's sampling point and does not draw into the
-framebuffer the output reads (`doc/CORE.md` §5, "Framebuffers on screen").
+framebuffer the output reads ([`doc/CORE.md`](CORE.md) §5, "Framebuffers on screen").
 A new output stage may define this handshake more simply (for example:
 "the address is sampled at the start of the blank; `taken` pulses with the
 address that was sampled"), as long as CORE.md is changed with it.
@@ -665,7 +665,7 @@ wrapping at the length.
 
 The I/O board's VGA socket: 6 bits each of red, green and blue (the top 6
 of 8), horizontal sync, vertical sync. Analog video must keep working in
-every release, 15 kHz included (`doc/CORE.md` §7 has Pinedra's own
+every release, 15 kHz included ([`doc/CORE.md`](CORE.md) §7 has Pinedra's own
 scanout, which produces the video described here as "the core's").
 
 ### 11.1 What is shown
@@ -900,7 +900,7 @@ corrected there.)
 | 2 | 64 bits | 8-byte words, 29 bits | the audio clock, 24.576 MHz | the audio ring's reads (10.3) |
 
 Addresses are of the whole SDRAM from 0; the FPGA's half is 0x2000_0000 to
-0x3FFF_FFFF in bytes (`doc/CORE.md` §5), and the audio ring lies where
+0x3FFF_FFFF in bytes ([`doc/CORE.md`](CORE.md) §5), and the audio ring lies where
 Linux's driver says.
 
 **Reset and the ports.** After the FPGA is loaded, everything is held in
@@ -1010,7 +1010,7 @@ Also in the glue:
 
 ### 13.6 Quartus settings that are ours
 
-The project's timing rules are in `doc/TIMING.md` (ours). The settings
+The project's timing rules are in [`doc/TIMING.md`](TIMING.md) (ours). The settings
 that carry them, to be set again in the new project file: device
 5CSEBA6U23I7; optimisation for speed, "high performance effort", standard
 fit, placement effort multiplier 2, router timing optimisation maximum;
@@ -1035,7 +1035,7 @@ In the order they will be written:
 
 ## 15. Answers to the implementation's questions (2026-11-12)
 
-To the seventeen questions of `fpga/own/README.md`, in its order, and the
+To the seventeen questions of [`fpga/own/README.md`](../fpga/own/README.md), in its order, and the
 open point of section 8. From the old framework's behaviour and from what
 MiSTer's main program (its public source, the current master) sends. Where
 the implementation's choice differs from the old behaviour it says
@@ -1181,7 +1181,7 @@ start write (address 2, data 0) as section 8 says.
 
 ## 16. Answers to the five points left open (2026-11-13)
 
-To "What the answers leave open" in `fpga/own/README.md`, in its order.
+To "What the answers leave open" in [`fpga/own/README.md`](../fpga/own/README.md), in its order.
 From the old framework's behaviour and the Linux sound driver's source
 (MiSTer's kernel, public). All five confirm the implementation's choice.
 
@@ -1911,7 +1911,7 @@ released ones of 20261115 included.
 
 It stays that way in the FPGA. A copy of every frame at that address would be memory traffic
 for each frame and logic for something a player does now and then. The picture is in the
-core's memory already (the framebuffer the screen took last, `doc/CORE.md` section 5: control
+core's memory already (the framebuffer the screen took last, [`doc/CORE.md`](CORE.md) section 5: control
 block 0x2008 [63:32], and its size in the last frame's descriptor at 0x180), and the daemon
 that starts the games puts it in place of main's file (`ports/launcher/pinedrad.sh`,
 `pinedra_shot.py`): it watches main's screenshots folder, and a file that appears in the folder
@@ -1961,7 +1961,7 @@ keeps them, once for all of Pinedra's games; for those the lines leave the
 menu, and the ARM tells the core which values to keep. A program of
 someone else on the same core keeps the lines and its own saved values.
 Both halves of this are in the core (`rtl/core/core_top.sv`, the control
-block's 0x60 and 0x68 in `doc/CORE.md` §6); the framework passes two things
+block's 0x60 and 0x68 in [`doc/CORE.md`](CORE.md) §6); the framework passes two things
 on.
 
 ### 23.1 The mask of hidden lines (command 0x2E)
@@ -2159,7 +2159,7 @@ blocks and 9 DSP blocks of that.
 ## 25. The core's video retimed (2026-11-24)
 
 Why: since core 1.4.0 a program may set the analog output's refresh (the scanout's lines a little
-longer or shorter, its fields a few lines more or fewer; `doc/CORE.md` section 7, "Refresh set by
+longer or shorter, its fields a few lines more or fewer; [`doc/CORE.md`](CORE.md) section 7, "Refresh set by
 a program"), and HDMI is to follow it where MiSTer.ini has `vsync_adjust=1` or `2`. Main sets the
 HDMI clock from the video measurements (3.1, W8/W9 the time from one vertical sync to the next),
 but it reads them only when W1's counter goes up, and today that happens only when the measured
@@ -2255,7 +2255,7 @@ event's type, [31:0] its payload, held until the next event. No state is kept pe
 - a word whose high byte is 0xFF does not hold back a pad's event (a stick's y of -1 is such a byte):
   only the mouse and the keyboard know "ignore".
 
-Pad 0 stays as it was (levels, 13.4). The types are those of the core's input ring (`doc/CORE.md`
+Pad 0 stays as it was (levels, 13.4). The types are those of the core's input ring ([`doc/CORE.md`](CORE.md)
 section 6): the core writes an event into it as it comes. Two events are a transaction apart at the
 least, which the core takes within a few clocks.
 
@@ -2267,7 +2267,7 @@ Each command's event with its type and payload, the high word 0 after W1 alone, 
 ## 28. The 15 kHz pixel named by the core (2026-12-09)
 
 Why: since core 1.4.0 a program's refresh (section 25) may make a 15 kHz line an odd number of
-25 MHz periods long, half a pixel longer, which the scanout waits at the line's end (`doc/CORE.md`
+25 MHz periods long, half a pixel longer, which the scanout waits at the line's end ([`doc/CORE.md`](CORE.md)
 section 7, "Refresh set by a program"). The analog path took a 15 kHz pixel every second cycle of
 an enable that ran free, so the half pixel could not show: such lines left the path a period longer
 and shorter in turn, the line sync and the picture together. A CRT's line sync averages over many
@@ -2319,7 +2319,7 @@ have needed the scanout in a clock domain of its own.
   clocks a 25 MHz period (5; 10 a pixel at 15 kHz, 5 for the half pixel), and `vid_pe`
   (section 28) is 1 over the five clocks of a pixel's first period. The 100 MHz core's scanout
   is the same logic as before (its divider of 3 bits as it was).
-- The control block's 0x58 says the clock in its top 16 bits, 125 (`doc/CORE.md` section 6); every
+- The control block's 0x58 says the clock in its top 16 bits, 125 ([`doc/CORE.md`](CORE.md) section 6); every
   100 MHz core writes 0 there, as all before. The driver (0.5.78) turns the core's clock counts into
   time with it: the longest refresh while waiting for a frame (FreeSync's low limit, CTRL + 0x50),
   the frame queue's measure of the core, the overlay's and the statistics' core times.
@@ -2365,7 +2365,7 @@ both fields.
 
 ### 30.1 The signal
 
-From core 1.6.5 (`rtl/core/scanout.sv`, `doc/CORE.md` section 7) the interlaced modes' field sync
+From core 1.6.5 (`rtl/core/scanout.sv`, [`doc/CORE.md`](CORE.md) section 7) the interlaced modes' field sync
 begins and ends with the line sync's beginning in the field of the upper lines (lines 243 and 246
 at 480i, 290 and 293 at 576i), and half a line before that place, in the same lines, in the field
 of the lower lines. Against before, both fields' syncs come 0.84 lines later: the picture stands

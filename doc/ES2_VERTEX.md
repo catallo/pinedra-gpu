@@ -50,7 +50,7 @@ round differently, so an edge between them can differ by 1/256 pixel or so (§6)
 
 ## 3. The packet and the program
 
-`SPEC_ES2.md` §4.1 has the packet `VERTS`. `vtx_fetch`, `setup_unit` and `binner` stay as they are: a `DRAW` reads the result as it
+[`SPEC_ES2.md`](SPEC_ES2.md) §4.1 has the packet `VERTS`. `vtx_fetch`, `setup_unit` and `binner` stay as they are: a `DRAW` reads the result as it
 reads the ARM's vertices today.
 
 The driver (`mf_verts.c`) copies an unchanged buffer into the GPU's memory once, each vertex once and only the components that
@@ -69,7 +69,7 @@ the banks.
 As built (`rtl/es2/vert_unit.sv`, states `S_VWAIT` and `S_VRUN` of `rtl/es2/tile_renderer.sv`):
 
 - `vert_in` asks for four vertices in one burst and makes a register of every one or two words. They go through the queue of
-  `quad_inputs`, each for one pixel of a row. So an input register begins with 8 bytes, which the packet says (`SPEC_ES2.md` §4.1).
+  `quad_inputs`, each for one pixel of a row. So an input register begins with 8 bytes, which the packet says ([`SPEC_ES2.md`](SPEC_ES2.md) §4.1).
 - The program is loaded by the loader of the pixels' programs, at the start of the banks, up to 1,024 instructions.
 - `vert_out` keeps the results by quad, output and row, converts two components a clock and writes through the FIFO and the write
   engine of the tile's resolve.
