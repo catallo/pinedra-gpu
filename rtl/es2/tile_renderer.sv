@@ -71,6 +71,16 @@ module tile_renderer #(
     input  logic [63:0] tm_dout,            // the DDR read data, a copy next to the cache
     input  logic        tm_dout_ready,
 
+    // a VERTS packet (SPEC_ES2 §4.1): its words 1 to 6 as they come, then v_start with word 0 and VARYING_SIZE. v_done: a
+    // pulse, all vertices are in memory. The next packet's words come after it
+    input  logic        v_we,
+    input  logic [2:0]  v_i,
+    input  logic [31:0] v_w,
+    input  logic        v_start,
+    input  logic [23:0] v_w0,
+    input  logic [15:0] v_vsize,
+    output logic        v_done,
+
     output logic [31:0] out_fb_base,        // framebuffer of the last accepted descriptor
     output logic [11:0] out_fb_w, out_fb_h,
     output logic [13:0] out_fb_stride,
@@ -140,10 +150,11 @@ module tile_renderer #(
 
     // tile position
     logic [15:0] tx, ty;
+    logic        sc_whole;                   // the scissor covers the tile
     logic [31:0] tile_row_base;              // fb_base + tile_y0 * stride
     logic [31:0] row_addr;                   // byte address of the current row of the tile
     logic [11:0] q_a, q_b, q_c, q_d;         // record box clipped to the tile (first step of the quad range)
-    // received record groups (three words, rec_fetch.sv), registered with their place (stage R0) before use (R1):
+    // received record groups (two or three words, tile_fetch.sv), registered with their place (stage R0) before use (R1):
     // group 0 words 0-2 (header), 1 the edges' values, 2 their slopes (one item a clock: the group stays three clocks),
     // 3 depth, 4 1/w, 5 and later the components
     logic        rg_v;
@@ -198,8 +209,8 @@ module tile_renderer #(
     logic [NB-1:0] ez_inc;                     // per buffer: a record of its tile may raise the depth
     logic signed [64:0] z_kbox;
     // the walker's depth bound, summed and saturated here: 24 bits to the walker instead of two
-    // 65-bit values (2026-11-17); z_p0 is record_prep's fourth item and z_kbox comes from words 2
-    // and 11, both settled long before the record loads
+    // 65-bit values (2026-11-17); z_p0 is plane_prep's fourth item and z_kbox comes from the
+    // depth's slopes; the record loads once both have settled (zb_seen)
     logic [23:0] z_bnd;
     always_ff @(posedge clk) begin
         logic signed [65:0] zs;
@@ -268,6 +279,7 @@ module tile_renderer #(
         .room(room), .is_px(is_px), .is_slot(is_slot), .slot_use(step_slots), .idle(s_idle),
         .in_v(b_v), .in_rdy(b_rdy), .in_row(b_row), .in_last(b_last), .in_reg(b_reg), .in_cov(b_cov), .in_slot(b_slot), .in_d(b_d),
         .in_tex(b_tex), .in_treg(b_treg), .rq_v(rq_v), .rq_row(rq_row), .rq_slot(rq_slot), .rq_samp(rq_samp), .rq_c(rq_c),
+        .vtx(vm), .v_wr(vi_wr), .v_row(vi_row), .v_last(vi_last), .v_r(vi_r), .v_px(vi_px), .v_slot(cur_slot), .v_d(vi_q),
         .m_pop(sh_v), .m_v(m_v), .m_slot(m_slot), .m_at(m_at), .m_cov(m_cov), .m_front(m_front), .m_z(m_z));
     logic        b_v, b_rdy, b_tex, b_row, b_last, rq_v, rq_row;
     logic [1:0]  b_slot, rq_slot;
@@ -291,12 +303,54 @@ module tile_renderer #(
         .tr_v(tr_v), .tr_rgba(tr_rgba));
     sh_core u_core (
         .clk(clk), .rst(rst), .prog_we(prog_we), .prog_a(ld_a), .prog_d(prog_d), .uni_we(uni_we), .uni_a(ld_a[7:0]), .uni_d(uni_d),
-        .cfg_we(cfg_we), .cfg_slot(cur_slot), .cfg_pc({pb_bank, 8'd0}), .cfg_u({ub_bank, 6'd0}), .cfg_half(regs2[1][24]), .cfg_nar(regs2[1][25]),
+        .cfg_we(cfg_we), .cfg_slot(cur_slot), .cfg_pc(vm ? 10'd0 : {pb_bank, 8'd0}), .cfg_u(vm ? 8'd0 : {ub_bank, 6'd0}), .cfg_half(regs2[1][24] && !vm), .cfg_nar(regs2[1][25] && !vm),
         .in_v(in_v), .in_rdy(in_rdy), .in_row(in_row), .in_reg(in_reg), .in_d(in_d), .in_last(in_last), .in_cov(in_cov), .in_slot(in_slot),
         .in_tex(in_tex), .in_treg(in_treg), .in_td(in_td),
         .tq_v(cq_v), .tq_rdy(cq_rdy), .tq_row(cq_row), .tq_slot(cq_slot), .tq_samp(cq_samp), .tq_bias(cq_bias), .tq_c(cq_c),
         .tr_v(cr_v), .tr_d(cr_d),
-        .out_v(sh_v), .out_row(sh_row), .out_alive(sh_alive), .out_rgba(sh_rgba), .idle(sh_idle));
+        .out_v(sh_v), .out_row(sh_row), .out_alive(sh_alive), .out_rgba(sh_rgba), .idle(sh_idle),
+        .vtx(vm), .vo_we(vo_we), .vo_row(vo_row), .vo_q(vo_q), .vo_dst(vo_dst), .vo_d(vo_d), .v_done(vq_done), .v_q(vq_q), .v_free(vq_free));
+
+    // ---- vertex programs: the packet, and what is beside the core (vert_unit.sv) ----
+    logic        v_req, vm;                  // a packet waits or is at work; at work: the core is the vertices'
+    logic        v_go, v_flush;              // its program is loaded; it has ended
+    logic [27:0] v_prog, v_uni;
+    logic [28:0] v_src, v_dst;
+    logic [9:0]  v_n;
+    logic [6:0]  v_slots;
+    logic [16:0] v_count;
+    logic [15:0] v_in, v_out;
+    logic [2:0]  v_nin;
+    logic [3:0]  v_nvar;
+    logic        vi_req, vi_ack, vi_wr, vi_row, vi_last;
+    logic [28:0] vi_addr;
+    logic [7:0]  vi_n;
+    logic [3:0]  vi_r;
+    logic [1:0]  vi_px;
+    logic [95:0] vi_q;
+    logic [1:0]  vo_we;
+    logic        vo_row, vq_done, vq_free, vo_wr, vo_end;
+    logic [3:0]  vo_q, vo_dst, vq_q;
+    logic [1:0][95:0] vo_d;
+    logic [63:0] vo_w;
+    logic [9:0]  v_up;                       // words in the FIFO that the write engine has not been told of
+    always_ff @(posedge clk) begin
+        if (v_we) case (v_i)
+            3'd1: v_prog <= v_w[31:4];
+            3'd2: begin v_n <= v_w[9:0]; v_slots <= v_w[16:10]; end
+            3'd3: v_uni <= v_w[31:4];
+            3'd4: v_src <= v_w[31:3];
+            3'd6: v_count <= v_w[16:0];
+            default: ;
+        endcase
+        if (v_start) begin v_in <= v_w0[23:8]; v_nin <= v_w0[6:4]; v_nvar <= v_w0[3:0]; v_out <= v_vsize; end
+    end
+    vert_in u_vin (.clk(clk), .rst(rst), .start(v_go), .src(v_src), .count(v_count), .nin(v_nin), .sizes(v_in),
+        .req(vi_req), .addr(vi_addr), .n(vi_n), .ack(vi_ack), .d_v(rx_beat && vm && state == S_VRUN), .d(sq_dout),
+        .wr(vi_wr), .row(vi_row), .last(vi_last), .r(vi_r), .px(vi_px), .q(vi_q), .pop(vm && b_v && b_rdy));
+    vert_out u_vout (.clk(clk), .rst(rst), .start(v_go), .count(v_count), .nvar(v_nvar), .sizes(v_out),
+        .o_we(vo_we), .o_row(vo_row), .o_q(vo_q), .o_dst(vo_dst), .o_d(vo_d), .v_done(vq_done), .v_q(vq_q), .v_free(vq_free),
+        .room(rb_room), .w_v(vo_wr), .w(vo_w), .done(vo_end));
 
     logic        tq_v, tq_rdy, tq_row, tq_bias, tr_v;
     logic [1:0]  tq_slot;
@@ -329,9 +383,9 @@ module tile_renderer #(
     logic [1:0]  pb_bank, ub_bank;
     wire  [9:0]  sh_n = regs2[1][9:0];       // instructions - 1
     wire  [6:0]  sh_u = regs2[1][16:10];     // uniform slots
-    sh_banks #(.KW(38)) u_pb (.clk(clk), .rst(rst), .flush(rf_start), .look(bk_look), .take(pb_take), .key({regs2[0][31:4], sh_n}),
+    sh_banks #(.KW(38)) u_pb (.clk(clk), .rst(rst), .flush(rf_start || v_flush), .look(bk_look), .take(pb_take), .key({regs2[0][31:4], sh_n}),
         .size(sh_n[9] ? 2'd2 : {1'b0, sh_n[8]}), .slot(cur_slot), .slot_free(slot_free), .known(pb_known), .free(pb_free), .bank(pb_bank));
-    sh_banks #(.KW(35)) u_ub (.clk(clk), .rst(rst), .flush(rf_start), .look(bk_look), .take(ub_take), .key({regs2[2][31:4], sh_u}),
+    sh_banks #(.KW(35)) u_ub (.clk(clk), .rst(rst), .flush(rf_start || v_flush), .look(bk_look), .take(ub_take), .key({regs2[2][31:4], sh_u}),
         .size({1'b0, sh_u > 7'd64}), .slot(cur_slot), .slot_free(slot_free), .known(ub_known), .free(ub_free), .bank(ub_bank));
 
     // ---- pixels from the core to the lanes ----
@@ -434,7 +488,8 @@ module tile_renderer #(
         );
     // the latest snapshot is the loading record's state; stencil must keep on a failed stencil or
     // depth test, since a pixel failing the depth test may fail the stencil test first
-    assign z_en = EZ && regs[3][0] && (regs[3][3:1] == 3'd1 || regs[3][3:1] == 3'd3) &&
+    // EQUAL goes by LEQUAL's test: the tile's depth only falls while ez_inc is 0, so a pixel behind it stays unequal
+    assign z_en = EZ && regs[3][0] && (regs[3][3:1] == 3'd1 || regs[3][3:1] == 3'd2 || regs[3][3:1] == 3'd3) &&
                   (!st_sf[r_front][0] || st_so[r_front][5:0] == 6'd0) && !ez_inc[cur_buf];
     assign z_lt = (regs[3][3:1] == 3'd1);
     always_comb for (int b = 0; b < NB; b++) g_zd[b] = g_zs[b][23:0];
@@ -465,12 +520,13 @@ module tile_renderer #(
         S_IDLE, S_DESC, S_TILE, S_LOAD, S_ENTRY, S_REC, S_REC_END, S_SNAP, S_SNAP_SLOT,
         S_SNAP_WR, S_BANK, S_PROG, S_PROG_RD, S_REC_LOAD, S_LDEC, S_LDRAIN, S_CLEAR_DEC, S_CLEAR_FOLD, S_CLEAR_DRAIN, S_CLEAR_SET,
         S_CLEAR, S_TEND,
-        S_CMAP, S_FENCE, S_CMAP_WB, S_DONE
+        S_CMAP, S_FENCE, S_CMAP_WB, S_DONE,
+        S_VWAIT, S_VRUN
     } state_t;
-    state_t state;
+    state_t state, v_ret;
     // the sequencer uses the direct ports or is about to (the resolve does not start)
     wire dir_req = dir_mode || (state == S_LDRAIN) || (state == S_LOAD) || (state == S_CLEAR_DRAIN) ||
-                   (state == S_CLEAR_SET) || (state == S_CLEAR);
+                   (state == S_CLEAR_SET) || (state == S_CLEAR) || (state == S_VWAIT) || vm;
 
     logic        pristine;                   // every entry of the tile reads as its buffer's start value
     logic        cl_fold;                    // the clear covers the tile and merges into the start value
@@ -498,7 +554,7 @@ module tile_renderer #(
     // a triangle waits for a context before it takes one, and the components for VARYING_SIZE in a new snapshot
     assign rf_dpop = (state == S_REC) && (r_left != 8'd0) && !(rg_v && rg_k == 6'd2 && es != 2'd2) &&
                      (g_k != 6'd1 || ctx_free) && (g_k < 6'd5 || !r_snap || sn_g >= 5'd10);
-    assign rf_cpop = rf_cv && (((state == S_TILE) && (rf_kind == 2'd3 || 16'(rf_ty) == ty)) || (state == S_ENTRY));
+    assign rf_cpop = rf_cv && !v_req && (((state == S_TILE) && (rf_kind == 2'd3 || 16'(rf_ty) == ty)) || (state == S_ENTRY));
     wire rf_take = rf_dpop && rf_dv;
     // record header
     logic [3:0]  r_kind;
@@ -615,7 +671,10 @@ module tile_renderer #(
     assign out_offscreen = offscreen;
 
     always_ff @(posedge clk) begin
-        done <= 1'b0; prep_start <= 1'b0; rf_start <= 1'b0; item_valid <= 1'b0; rec_load <= 1'b0; st_wr <= 1'b0;
+        done <= 1'b0; prep_start <= 1'b0; rf_start <= 1'b0; rec_load <= 1'b0; st_wr <= 1'b0;
+        v_done <= 1'b0; v_go <= 1'b0; v_flush <= 1'b0; vi_ack <= 1'b0;
+        if (v_start) v_req <= 1'b1;
+        if (v_we && v_i == 3'd5) v_dst <= v_w[31:3];
         rb_wr <= 1'b0; cm_we <= 1'b0; sig_we <= 2'b00; rb_commit <= 1'b0; rb_drop <= 1'b0; q_push <= 1'b0;
         cm_match <= resolve(g_color[cur_buf]) == cm_color;
         bk_look <= 1'b0; pb_take <= 1'b0; ub_take <= 1'b0; cfg_we <= 1'b0; prog_we <= 1'b0; uni_we <= 1'b0;
@@ -740,7 +799,7 @@ module tile_renderer #(
             rx_left <= 8'd8; rx_k <= 8'd0; rx_busy <= 1'b1;
             state_valid <= 1'b0; cm_on <= 1'b0;
             state <= S_DESC;
-        end
+        end else if (v_req) begin v_ret <= S_IDLE; bk_wait <= 3'd7; state <= S_VWAIT; end
         S_DESC: begin
             if (rx_beat && rx_k[2:0] == 3'd0) bad_desc <= (sq_dout[31:0] != 32'h4652_4D50);
             // the framebuffer parameters are taken only from a descriptor with the magic word
@@ -802,7 +861,7 @@ module tile_renderer #(
         end
         // ----------------------------------------------------------
         // ---- the next tile with records, from the record reader (its row base one tile row a clock) ----
-        S_TILE: if (rf_cv) begin
+        S_TILE: if (v_req) begin v_ret <= S_TILE; bk_wait <= 3'd7; state <= S_VWAIT; end else if (rf_cv) begin
             if (rf_kind == 2'd3) state <= S_FENCE;
             else if (16'(rf_ty) != ty) begin
                 ty <= ty + 16'd1;
@@ -854,7 +913,7 @@ module tile_renderer #(
             end
         end
         // ---- the tile's next record, or its end ----
-        S_ENTRY: if (rf_cv) begin
+        S_ENTRY: if (v_req) begin v_ret <= S_ENTRY; bk_wait <= 3'd7; state <= S_VWAIT; end else if (rf_cv) begin
             if (rf_kind == 2'd2) state <= S_TEND;
             else begin
                 r_left <= 8'd1;                // the header's group; it tells the rest
@@ -863,7 +922,7 @@ module tile_renderer #(
                 state <= S_REC;
             end
         end
-        // ---- receive a record, a group of three words a clock; stream its items into record_prep ----
+        // ---- receive a record, a group a clock; stream its items into record_prep ----
         S_REC: begin
             if (rg_v) begin
                 logic [63:0] w0, w1, w2, w;
@@ -894,17 +953,8 @@ module tile_renderer #(
                     6'd2: begin
                         r_dedx[es] <= w[23:0];
                         r_dedy[es] <= w[55:32];
-                        item_valid <= 1'b1; item_idx <= 6'(es);
-                        item_c0 <= 48'(r_e[es]);
-                        item_c1 <= 48'($signed(w[31:0]));
-                        item_c2 <= 48'($signed(w[63:32]));
                     end
-                    default: begin
-                        item_valid <= 1'b1; item_idx <= rg_k; item_e <= w0[55:48];
-                        item_var <= rg_var; item_comp <= rg_comp;
-                        if (rg_k == 6'd3) begin r_zc1 <= w1[47:0]; r_zc2 <= w2[47:0]; end
-                        item_c0 <= w0[47:0]; item_c1 <= w1[47:0]; item_c2 <= w2[47:0];
-                    end
+                    default: ;                 // planes: into coef_fix
                 endcase
             end
             // the header's group gives the record's length: a clear is that group alone, a
@@ -951,6 +1001,11 @@ module tile_renderer #(
                 rx_busy <= 1'b1;
                 ld_at <= ld_at + 28'd32; ld_n <= (ld_n > 11'd32) ? ld_n - 11'd32 : 11'd0;
                 state <= S_PROG_RD;
+            end else if (vm && ld_uni) begin
+                cfg_we <= 1'b1; v_go <= 1'b1; v_up <= 10'd0;
+                state <= S_VRUN;
+            end else if (vm) begin
+                ld_uni <= 1'b1; ld_at <= v_uni; ld_a <= 10'd0; ld_n <= {4'd0, v_slots};
             end else if (ld_uni) begin
                 cfg_we <= 1'b1; sh_ok <= 1'b1;
                 state <= !loaded ? S_LDEC : S_REC_LOAD;
@@ -981,14 +1036,9 @@ module tile_renderer #(
         // has left it; load the tile unless it is a full color clear; under DISCARD never:
         // any clear of the whole tile is merged into the start value ----
         S_LDEC: if (!res_pend[nxt_buf] && !inv_run) begin
-            logic [11:0] sx0, sy0, sx1, sy1;
             logic        whole, fill, lc, lz, mf;
             logic [63:0] sv;
-            sx0 = regs[0][11:0]; sy0 = regs[0][27:16]; sx1 = regs[1][11:0]; sy1 = regs[1][27:16];
-            if (regs[1][15:12] != 4'd0) sx1 = 12'hFFF;       // scissor max beyond 4095: unlimited
-            if (regs[1][31:28] != 4'd0) sy1 = 12'hFFF;
-            whole = (r_kind == 4'd1) && sx0 <= tile_x0 && sy0 <= tile_y0 &&
-                    sx1 >= tile_x0 + 12'(cols) && sy1 >= tile_y0 + 12'(rows);
+            whole = (r_kind == 4'd1) && sc_whole;
             lc = !discard && !(whole && r_cmask[0] && regs[12][3:0] == 4'hF);
             // the clear map: a tile whose bit is set holds the map's colour, which it starts with instead of a load
             mf = lc && cm_on && !cm_forget && cm_bit;
@@ -1022,15 +1072,7 @@ module tile_renderer #(
         // ---- clear: merged into the start value while the tile holds nothing else and the
         // clear covers it (decided a clock ahead), otherwise drain, then read-modify-write
         // over the rectangle ----
-        S_CLEAR_DEC: begin
-            logic [11:0] sx0, sy0, sx1, sy1;
-            sx0 = regs[0][11:0]; sy0 = regs[0][27:16]; sx1 = regs[1][11:0]; sy1 = regs[1][27:16];
-            if (regs[1][15:12] != 4'd0) sx1 = 12'hFFF;       // scissor max beyond 4095: unlimited
-            if (regs[1][31:28] != 4'd0) sy1 = 12'hFFF;
-            cl_fold <= pristine && sx0 <= tile_x0 && sy0 <= tile_y0 &&
-                       sx1 >= tile_x0 + 12'(cols) && sy1 >= tile_y0 + 12'(rows);
-            state <= S_CLEAR_FOLD;
-        end
+        S_CLEAR_DEC: begin cl_fold <= pristine && sc_whole; state <= S_CLEAR_FOLD; end
         S_CLEAR_FOLD: begin
             if (cl_fold) begin
                 logic [63:0] sv;
@@ -1160,11 +1202,37 @@ module tile_renderer #(
             done <= 1'b1;
             state <= S_IDLE;
         end
+        // ---- vertices: once no pixel is in the core and no resolve uses its FIFO; the program goes where the pixels' were,
+        // so what the core's memories hold is forgotten, and the next triangle has its own loaded ----
+        S_VWAIT: if (bk_wait == 3'd0 && drained && sh_idle && !rs_run && !sg_busy && !rb_commit && !rb_drop && !q_push) begin
+            vm <= 1'b1;
+            ld_n <= {1'b0, v_n} + 11'd1; ld_at <= v_prog; ld_uni <= 1'b0; ld_a <= 10'd0;
+            state <= S_PROG;
+        end
+        S_VRUN: begin
+            logic [4:0] nb;
+            if (vi_req && !vi_ack && !ddr_rd) begin
+                ddr_rd <= 1'b1; ddr_addr <= vi_addr; ddr_burstcnt <= vi_n; vi_ack <= 1'b1;
+            end
+            // the results' words to the write engine, 16 at a time
+            rb_wr <= vo_wr; rb_din <= vo_w; rb_commit <= 1'b1;
+            nb = v_up >= 10'd16 ? 5'd16 : v_up[4:0];
+            if (!q_push && q_n == 2'd0 && !v_go && (v_up >= 10'd16 || (vo_end && !vo_wr && v_up != 10'd0))) begin
+                q_push <= 1'b1; q_pbase <= {v_dst, 3'd0}; q_prows <= 6'd1; q_pcols <= {nb, 1'b0};
+                v_dst <= v_dst + 29'(nb);
+                v_up <= v_up - 10'(nb) + 10'(vo_wr);
+            end else v_up <= v_up + 10'(vo_wr);
+            if (!v_go && vo_end && !vo_wr && v_up == 10'd0 && !q_push && q_n == 2'd0 && !wo_run) begin
+                vm <= 1'b0; v_req <= 1'b0; v_done <= 1'b1; v_flush <= 1'b1; sh_ok <= 1'b0; rb_commit <= 1'b0;
+                state <= v_ret;
+            end
+        end
         default: state <= S_IDLE;
         endcase
         if (rst) begin
+            v_req <= 1'b0; vm <= 1'b0; v_done <= 1'b0; v_go <= 1'b0; v_flush <= 1'b0; vi_ack <= 1'b0;
             state <= S_IDLE; done <= 1'b0; ddr_rd <= 1'b0; cm_on <= 1'b0; cm_we <= 1'b0; ddr_we <= 1'b0; rx_left <= 8'd0; rx_busy <= 1'b0; r_snap <= 1'b0;
-            prep_start <= 1'b0; item_valid <= 1'b0; rec_load <= 1'b0; st_wr <= 1'b0; dir_mode <= 1'b0;
+            prep_start <= 1'b0; rec_load <= 1'b0; st_wr <= 1'b0; dir_mode <= 1'b0;
             rb_wr <= 1'b0; loaded <= 1'b0; sg_busy <= 1'b0; q_push <= 1'b0; rb_commit <= 1'b0; rb_drop <= 1'b0;
             sig_we <= 2'b00;
             ez_inc <= '0;
@@ -1196,6 +1264,24 @@ module tile_renderer #(
         end
         if (state == S_ENTRY) begin g_k <= 6'd0; nx_var <= 3'd0; nx_comp <= 2'd0; nx_wrap <= 1'b0; end
         if (rst) rg_v <= 1'b0;
+    end
+
+    // The items of a record: the edges from their registers, a plane through coef_fix. Three clocks from a group to its item
+    typedef struct packed { logic v, z, plane; logic [5:0] i; logic [2:0] n; logic [1:0] c; logic signed [7:0] e; } item_t;
+    item_t       it [0:2];
+    logic signed [47:0] fx [3];
+    assign it[0] = {rg_v && rg_k >= 6'd2, rg_k == 6'd3, rg_k != 6'd2, rg_k == 6'd2 ? 6'(es) : rg_k, rg_var, rg_comp, rg[103:96]};
+    coef_fix u_c0 (.clk, .v(rg[95:64]), .z(it[0].z), .c(fx[0]));
+    coef_fix u_c1 (.clk, .v(rg[31:0]),  .z(it[0].z), .c(fx[1]));
+    coef_fix u_c2 (.clk, .v(rg[63:32]), .z(it[0].z), .c(fx[2]));
+    always_ff @(posedge clk) begin
+        it[1] <= it[0]; it[2] <= it[1];
+        item_valid <= it[2].v; item_idx <= it[2].i; item_var <= it[2].n; item_comp <= it[2].c; item_e <= it[2].e;
+        item_c0 <= it[2].plane ? fx[0] : 48'(r_e[it[2].i[1:0]]);
+        item_c1 <= it[2].plane ? fx[1] : 48'(r_dedx[it[2].i[1:0]]);
+        item_c2 <= it[2].plane ? fx[2] : 48'(r_dedy[it[2].i[1:0]]);
+        if (it[2].v && it[2].z) begin r_zc1 <= fx[1]; r_zc2 <= fx[2]; end
+        if (rst) begin it[1].v <= 1'b0; it[2].v <= 1'b0; item_valid <= 1'b0; end
     end
 
     // ==================================================================
@@ -1240,6 +1326,15 @@ module tile_renderer #(
         if (rst) begin
             wo_run <= 1'b0; wo_we <= 1'b0;
         end
+    end
+
+    // the scissor covers the tile: compared a clock ahead of S_LDEC and S_CLEAR_DEC. The registers have been
+    // there since S_SNAP, two clocks before it at least, and the tile since S_TILE
+    always_ff @(posedge clk) begin
+        logic [11:0] sx1, sy1;
+        sx1 = regs[1][15:12] != 4'd0 ? 12'hFFF : regs[1][11:0];     // scissor max beyond 4095: unlimited
+        sy1 = regs[1][31:28] != 4'd0 ? 12'hFFF : regs[1][27:16];
+        sc_whole <= regs[0][11:0] <= tile_x0 && regs[0][27:16] <= tile_y0 && sx1 >= tile_x0 + 12'(cols) && sy1 >= tile_y0 + 12'(rows);
     end
 
     // the current record's edges and depth bound are what the walker takes with rec_load: z_bnd has settled 7 clocks after

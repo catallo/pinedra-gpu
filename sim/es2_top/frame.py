@@ -5,7 +5,7 @@ bytes, then the data as 8-byte words, the highest byte first. The targets are le
 import struct
 import sys
 
-LENGTH = [1, 2, 4, 1, 1, 3, 9, 4, 2, 3]
+LENGTH = [1, 2, 4, 1, 1, 3, 9, 4, 2, 3, 7]
 d = open(sys.argv[1], "rb").read()
 magic, n = struct.unpack_from("<2I", d)
 assert magic == 0x3247464D

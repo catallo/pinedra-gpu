@@ -56,6 +56,11 @@ module quad_inputs #(parameter int NB = 2, BW = $clog2(NB)) (    // tile buffers
     output logic [1:0][95:0] in_d,
     output logic        in_tex,                 // the row's texels go to a register (early_tex.sv):
     output logic [3:0]  in_treg,                // the same one, or one behind the inputs
+    // ---- vertex programs (vert_unit.sv): while `vtx` the queue takes registers from here; in_cov names the pixel ----
+    input  logic        vtx, v_wr, v_row, v_last,
+    input  logic [3:0]  v_r,
+    input  logic [1:0]  v_px, v_slot,
+    input  logic [95:0] v_d,
     // ---- such a row on its way into the queue: its coordinates ----
     output logic        rq_v, rq_row,
     output logic [1:0]  rq_slot,
@@ -159,7 +164,7 @@ module quad_inputs #(parameter int NB = 2, BW = $clog2(NB)) (    // tile buffers
         else if (beat && ph) wr <= wr + 4'd1;
         if (q_pop && !empty) begin wk <= wn; wv <= 1'b1; end
         fin <= (q_pop && empty) || (w_end && wk.q.done); fin_c <= empty && q_pop ? q.ctx : wk.q.ctx;
-        owed <= owed + {8'd0, beat} - {8'd0, in_v && in_rdy};
+        owed <= owed + {8'd0, beat} - {8'd0, in_v && in_rdy && !vtx};
         rows <= rows + {8'd0, beat && wr == 4'd0} - {8'd0, m_pop};
         if (rst) begin wv <= 1'b0; wr <= 4'd0; owed <= 9'd0; rows <= 9'd0; fin <= 1'b0; end
     end
@@ -285,9 +290,10 @@ module quad_inputs #(parameter int NB = 2, BW = $clog2(NB)) (    // tile buffers
     end endgenerate
     logic b_wr; logic [208:0] b_di; logic [2:0] b_samp;
     always_ff @(posedge clk) begin
-        b_wr <= ov[0] && !rst;
+        b_wr <= (vtx ? v_wr : ov[0]) && !rst;
         b_samp <= so.samp;
         b_di <= {so.tr, so.tex, so.row, so.last, so.r, so.cov, so.slot, vf};
+        if (vtx) b_di <= {5'd0, v_row, v_last, v_r, 2'b00, v_px, v_slot, v_d, v_d};
     end
     assign rq_v = b_wr && b_di[204]; assign rq_row = b_di[203]; assign rq_slot = b_di[193:192]; assign rq_samp = b_samp;
     assign rq_c = {b_di[167:96], b_di[71:0]};

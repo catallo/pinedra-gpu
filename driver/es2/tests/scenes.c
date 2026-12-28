@@ -51,8 +51,37 @@ static GLuint prog(const char *fs)
     glUniformMatrix4fv(glGetUniformLocation(p, "m"), 1, 0, I);
     return p;
 }
+/* BUFFERS=1: the arrays given to arr() go into buffer objects at each draw, which the driver may take for vertex
+ * programs on the GPU (PND_ES2_VERTS=2) */
+static struct {
+    const float *p;
+    int n;
+} given[2];
+static void draw_arrays(GLenum mode, GLint first, GLsizei count)
+{
+    GLuint b[2];
+    if (!given[0].p || !getenv("BUFFERS")) {
+        glDrawArrays(mode, first, count);
+        return;
+    }
+    glGenBuffers(2, b);
+    for (int k = 0; k < 2; k++) {
+        glBindBuffer(GL_ARRAY_BUFFER, b[k]);
+        glBufferData(GL_ARRAY_BUFFER, (first + count) * given[k].n * 4, given[k].p, GL_STATIC_DRAW);
+        glVertexAttribPointer(k, given[k].n, GL_FLOAT, 0, 0, 0);
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+    glDrawArrays(mode, first, count);
+    for (int k = 0; k < 2; k++)
+        glVertexAttribPointer(k, given[k].n, GL_FLOAT, 0, 0, given[k].p);
+    glDeleteBuffers(2, b);
+}
 static void arr(const float *p, int np, const float *a, int na)
 {
+    given[0].p = p;
+    given[0].n = np;
+    given[1].p = a;
+    given[1].n = na;
     glVertexAttribPointer(0, np, GL_FLOAT, 0, 0, p);
     glVertexAttribPointer(1, na, GL_FLOAT, 0, 0, a);
     glEnableVertexAttribArray(0);
@@ -67,7 +96,7 @@ static void quad(float x0, float y0, float x1, float y1, float z, float s, float
     y1 += shift;
     const float p[] = {x0, y0, z, x1, y0, z, x0, y1, z, x1, y1, z}, a[] = {0, 0, s, 0, 0, t, s, t};
     arr(p, 3, a, 2);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    draw_arrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 static GLuint tex(int w, int h, GLenum f, GLenum t, int filter, int wrap, int seed)
 {
@@ -120,7 +149,7 @@ static void s_flat(void)
     glGetIntegerv(GL_CURRENT_PROGRAM, &p);
     glUniform4f(glGetUniformLocation(p, "c"), .3, .7, .1, 1);
     arr(T3, 2, C3, 4);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    draw_arrays(GL_TRIANGLES, 0, 3);
     glUniform4f(glGetUniformLocation(p, "c"), .9, .1, .8, .5);
     quad(-.2, -.2, .3, .5, 0, 1, 1);
 }
@@ -128,7 +157,7 @@ static void s_smooth(void)
 {
     prog("void main() { gl_FragColor = v; }");
     arr(T3, 2, C3, 4);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    draw_arrays(GL_TRIANGLES, 0, 3);
 }
 static void s_persp(void)
 {
@@ -143,7 +172,7 @@ static void s_clip(void)
     const float m[16] = {3, 0, 0, 0, 0, 3, 2, 2, 0, 0, 1, 1, .5, 0, .5, 1};
     glUniformMatrix4fv(glGetUniformLocation(p, "m"), 1, 0, m);
     arr(T3, 2, C3, 4);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    draw_arrays(GL_TRIANGLES, 0, 3);
 }
 static void s_strip_fan(void)
 {
@@ -156,14 +185,14 @@ static void s_strip_fan(void)
             a[4 * i + k] = (i * (k + 3) % 7) / 6.;
     }
     arr(p, 2, a, 4);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 20);
+    draw_arrays(GL_TRIANGLE_STRIP, 0, 20);
     for (int i = 1; i < 20; i++) {
         p[2 * i] = .5 * cos(i * .33);
         p[2 * i + 1] = -.5 + .4 * sin(i * .33);
     }
     p[0] = 0;
     p[1] = -.5;
-    glDrawArrays(GL_TRIANGLE_FAN, 0, 20);
+    draw_arrays(GL_TRIANGLE_FAN, 0, 20);
 }
 static void s_indexed(void)
 {
@@ -205,26 +234,26 @@ static void s_lines_points(void)
     prog("void main() { gl_FragColor = v; }");
     arr(T3, 2, C3, 4);
     glLineWidth(3);
-    glDrawArrays(GL_LINE_LOOP, 0, 3);
-    glDrawArrays(GL_POINTS, 0, 3);
+    draw_arrays(GL_LINE_LOOP, 0, 3);
+    draw_arrays(GL_POINTS, 0, 3);
 }
 static void s_lines_thin(void)
 {
     prog("void main() { gl_FragColor = v; }");
     arr(T3, 2, C3, 4);
-    glDrawArrays(GL_LINE_LOOP, 0, 3);
+    draw_arrays(GL_LINE_LOOP, 0, 3);
     const float p[] = {-.9, .5, .9, .45, .3, -.9, .33, .9};
     arr(p, 2, C3, 4);
-    glDrawArrays(GL_LINES, 0, 2);
-    glDrawArrays(GL_LINE_STRIP, 2, 1);
+    draw_arrays(GL_LINES, 0, 2);
+    draw_arrays(GL_LINE_STRIP, 2, 1);
     arr(p + 4, 2, C3, 4);
-    glDrawArrays(GL_LINES, 0, 2);
+    draw_arrays(GL_LINES, 0, 2);
 }
 static void s_pointcoord(void)
 {
     prog("void main() { gl_FragColor = vec4(gl_PointCoord, 0.5, 1.0); }");
     arr(T3, 2, C3, 4);
-    glDrawArrays(GL_POINTS, 0, 3);
+    draw_arrays(GL_POINTS, 0, 3);
 }
 static void s_tex_nearest(void)
 {
@@ -312,8 +341,8 @@ static void s_cube(void)
                 a[] = {-1.5, -1.3, 1.1,  1.5,  -1.3, .8,  -1.4, 1.6,  .9,  1.2,  1.7,  1,
                        1.5,  1.3,  -1.1, -1.5, 1.3,  -.8, 1.4,  -1.6, -.9, -1.2, -1.7, -1};
     arr(p, 2, a, 3);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    glDrawArrays(GL_TRIANGLE_STRIP, 4, 4);
+    draw_arrays(GL_TRIANGLE_STRIP, 0, 4);
+    draw_arrays(GL_TRIANGLE_STRIP, 4, 4);
 }
 static void s_bias(void)
 {
@@ -362,7 +391,7 @@ static void s_blend(void)
         glBlendFuncSeparate(F[i % 15], F[(i * 4 + 2) % 14], F[(i * 2 + 5) % 15], F[(i * 7 + 1) % 14]);
         glBlendEquationSeparate(E[i % 3], E[i / 3 % 3]);
         arr(p, 2, a, 4);
-        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        draw_arrays(GL_TRIANGLE_STRIP, 0, 4);
     }
 }
 static void s_scissor_clipped(void)
@@ -370,16 +399,16 @@ static void s_scissor_clipped(void)
     prog("void main() { gl_FragColor = v; }");
     const float p[] = {-1.5, -1, 1.5, -.8, 0, 1.7};
     arr(p, 2, C3, 4);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    draw_arrays(GL_TRIANGLES, 0, 3);
     glEnable(GL_SCISSOR_TEST);
     glScissor(40, 30, 60, 70);
     glEnable(GL_CULL_FACE);
     glCullFace(GL_FRONT);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    draw_arrays(GL_TRIANGLES, 0, 3);
     glCullFace(GL_BACK);
     prog("void main() { gl_FragColor = v.gbra; }");
     arr(p, 2, C3, 4);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    draw_arrays(GL_TRIANGLES, 0, 3);
 }
 /* triangles across the sides of a viewport inside the target: a little, far, and so far that they are clipped */
 static void s_viewport_sides(void)
@@ -388,7 +417,7 @@ static void s_viewport_sides(void)
     prog("void main() { gl_FragColor = v * vec4(.3, .5, .9, 1.0); }");
     const float big[] = {-9, -9, 9, -9, 0, 12}, one[12] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
     arr(big, 2, one, 4);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    draw_arrays(GL_TRIANGLES, 0, 3);
     prog(TEXFS);
     tex(32, 32, GL_RGBA, GL_UNSIGNED_BYTE, 0, GL_CLAMP_TO_EDGE, 1);
     quad(-1.2, -.3, -.8, .2, 0, 1, 1);
@@ -400,9 +429,9 @@ static void s_viewport_sides(void)
     const float m[16] = {1.5, 0, 0, .4, 0, 1.3, .5, .3, 0, 0, 1, 0, 0, 0, .1, 1};
     glUniformMatrix4fv(glGetUniformLocation(p, "m"), 1, 0, m);
     arr(T3, 2, C3, 4);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
-    glDrawArrays(GL_LINE_LOOP, 0, 3);
-    glDrawArrays(GL_POINTS, 0, 3);
+    draw_arrays(GL_TRIANGLES, 0, 3);
+    draw_arrays(GL_LINE_LOOP, 0, 3);
+    draw_arrays(GL_POINTS, 0, 3);
     glViewport(0, 0, W, H);
 }
 /* OpenGL ES 1.1's user clip plane (glClipPlanef, as Neverball's reflections use it), in a context of its own:
@@ -428,10 +457,10 @@ static void s_es1_clip_plane(void)
     cp(4, GL_FLOAT, 0, col);
     ecs(0x8074 /* GL_VERTEX_ARRAY */);
     ecs(0x8076 /* GL_COLOR_ARRAY */);
-    glDrawArrays(GL_TRIANGLES, 0, 9);
+    draw_arrays(GL_TRIANGLES, 0, 9);
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE);
-    glDrawArrays(GL_TRIANGLES, 9, 3);
+    draw_arrays(GL_TRIANGLES, 9, 3);
 }
 static void s_mask(void)
 {
@@ -440,7 +469,7 @@ static void s_mask(void)
     glClear(GL_COLOR_BUFFER_BIT);
     glColorMask(1, 0, 1, 0);
     arr(T3, 2, C3, 4);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    draw_arrays(GL_TRIANGLES, 0, 3);
 }
 static void s_depth(void)
 {
@@ -456,7 +485,7 @@ static void s_depth(void)
         glUniform4f(glGetUniformLocation(p, "c"), 1, .5, .1, 1);
         const float q[] = {x + .1, y + .1, -.4, x + .46, y + .1, .4, x + .1, y + .8, 0};
         arr(q, 3, C3, 4);
-        glDrawArrays(GL_TRIANGLES, 0, 3);
+        draw_arrays(GL_TRIANGLES, 0, 3);
         quad(x, y + .5, x + .3, y + .6, 0, 1, 1);
     }
 }
@@ -471,7 +500,7 @@ static void s_depth_range(void)
     glUniform4f(glGetUniformLocation(p, "c"), 1, 0, 0, 1);
     const float q[] = {-.3, -.9, -1, .9, -.5, 1, -.2, .9, .3};
     arr(q, 3, C3, 4);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    draw_arrays(GL_TRIANGLES, 0, 3);
     glClearDepthf(.45);
     glEnable(GL_SCISSOR_TEST);
     glScissor(60, 50, 60, 60);
@@ -491,11 +520,11 @@ static void s_offset(void)
         glDisable(GL_POLYGON_OFFSET_FILL);
         glUniform4f(glGetUniformLocation(p, "c"), .1, .3, .9, 1);
         arr(q, 3, C3, 2);
-        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        draw_arrays(GL_TRIANGLE_STRIP, 0, 4);
         glEnable(GL_POLYGON_OFFSET_FILL);
         glPolygonOffset(i % 3 - 1, i / 3 ? -4 : 4);
         glUniform4f(glGetUniformLocation(p, "c"), .9, .6, .1, 1);
-        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        draw_arrays(GL_TRIANGLE_STRIP, 0, 4);
     }
 }
 static void s_stencil(void)
@@ -561,7 +590,7 @@ static void s_cull(void)
         const float p[] = {x, y, x + .4, y, x, y + .4, x, y + .45, x, y + .85, x + .4, y + .45},
                     a[] = {1, .2, .3, 1, 1, .2, .3, 1, 1, .2, .3, 1, 1, .2, .3, 1, 1, .2, .3, 1, 1, .2, .3, 1};
         arr(p, 2, a, 4);
-        glDrawArrays(GL_TRIANGLES, 0, 6);
+        draw_arrays(GL_TRIANGLES, 0, 6);
     }
 }
 static void s_fragcoord(void)
@@ -569,7 +598,7 @@ static void s_fragcoord(void)
     prog("void main() { gl_FragColor = vec4(fract(gl_FragCoord.xy / 16.0), gl_FragCoord.z, gl_FragCoord.w); }");
     const float p[] = {-.9, -.8, -.5, 1, 1.6, -1.2, .4, 2, -.1, 1.2, .9, 1.4};
     arr(p, 4, C3, 4);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    draw_arrays(GL_TRIANGLES, 0, 3);
 }
 static void s_discard(void)
 {
@@ -633,7 +662,7 @@ static void s_vertex_flow(void)
                 a[n][3] = 1;
             }
     arr(p[0], 2, a[0], 4);
-    glDrawArrays(GL_TRIANGLES, 0, n);
+    draw_arrays(GL_TRIANGLES, 0, n);
 }
 static void s_math(void)
 {
@@ -667,7 +696,7 @@ static void s_fbo(void)
     glEnable(GL_DEPTH_TEST);
     prog("void main() { gl_FragColor = v; }");
     arr(T3, 2, C3, 4);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    draw_arrays(GL_TRIANGLES, 0, 3);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, W, H);
     glDisable(GL_DEPTH_TEST);
@@ -683,7 +712,7 @@ static void parts(int w, int h, const float (*a)[3])
               s = a[i][0] / w, t = a[i][1] / h, u = 40 / a[i][2] / w, v = 40 / a[i][2] / h,
               c[] = {s, t, 0, 1, s + u, t, 0, 1, s, t + v, 0, 1, s + u, t + v, 0, 1};
         arr(p, 2, c, 4);
-        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        draw_arrays(GL_TRIANGLE_STRIP, 0, 4);
     }
 }
 static void s_fbo_big(void)
@@ -695,7 +724,7 @@ static void s_fbo_big(void)
     glEnable(GL_DEPTH_TEST);
     prog("void main() { gl_FragColor = v; }");
     arr(T3, 2, C3, 4);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    draw_arrays(GL_TRIANGLES, 0, 3);
     glEnable(GL_SCISSOR_TEST);
     glScissor(1990, 1000, 900, 2100);
     prog("void main() { gl_FragColor = vec4(fract(gl_FragCoord.xy / 64.0), fract(gl_FragCoord.y / 4096.0), 1.0); }");
@@ -749,7 +778,7 @@ static void s_fbo_16bit(void)
         glEnable(GL_BLEND);
         glBlendFunc(GL_DST_ALPHA, GL_ONE_MINUS_DST_ALPHA);
         arr(T3, 2, C3, 4);
-        glDrawArrays(GL_TRIANGLES, 0, 3);
+        draw_arrays(GL_TRIANGLES, 0, 3);
         glDisable(GL_BLEND);
         glReadPixels(4, 4, 8, 8, GL_RGBA, GL_UNSIGNED_BYTE, d);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -781,7 +810,7 @@ static void s_depth_tex(void)
     prog("void main() { gl_FragColor = v; }");
     const float q[] = {-.9, -.9, -1, .9, -.7, 1, -.1, .9, .1};
     arr(q, 3, C3, 4);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    draw_arrays(GL_TRIANGLES, 0, 3);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, W, H);
     glDisable(GL_DEPTH_TEST);
@@ -799,7 +828,7 @@ static void s_fbo_keep(void)
     glEnable(GL_DEPTH_TEST);
     prog("void main() { gl_FragColor = v; }");
     arr(T3, 2, C3, 4);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    draw_arrays(GL_TRIANGLES, 0, 3);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, W, H);
     quad(-1, -1, -.5, -.5, 0, 1, 1);
@@ -820,7 +849,7 @@ static void s_fbo_mip(void)
     fbo(64, 64, 0, &t);
     prog("void main() { gl_FragColor = v; }");
     arr(T3, 2, C3, 4);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    draw_arrays(GL_TRIANGLES, 0, 3);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, W, H);
     prog(TEXFS);
@@ -834,7 +863,7 @@ static void s_copytex(void)
 {
     prog("void main() { gl_FragColor = v; }");
     arr(T3, 2, C3, 4);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    draw_arrays(GL_TRIANGLES, 0, 3);
     tex(64, 64, GL_RGBA, GL_UNSIGNED_BYTE, 0, GL_CLAMP_TO_EDGE, 1);
     glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 8, 4, 30, 20, 50, 55);
     prog(TEXFS);
@@ -848,7 +877,7 @@ static void s_read_middle(void)
     prog("void main() { gl_FragColor = v; }");
     glEnable(GL_DEPTH_TEST);
     arr(T3, 2, C3, 4);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    draw_arrays(GL_TRIANGLES, 0, 3);
     glReadPixels(0, 50, W, 4, GL_RGBA, GL_UNSIGNED_BYTE, d);
     quad(-1, -1, 0, 0, .5, 1, 1);
     tex(W / 4, 16, GL_RGBA, GL_UNSIGNED_BYTE, 0, GL_CLAMP_TO_EDGE, 1);
@@ -881,7 +910,7 @@ static void s_deriv(void)
                "dFdx(v.x + v.y) - 5.0 * dFdy(v.x - v.y), 1.0); }");
     const float p[] = {-.9, -.9, .7, -.6, -.5, .9, .9, .5}, a[] = {0, 0, 1, .3, .2, 1.2, 2, 1.5};
     arr(p, 2, a, 2);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    draw_arrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 static void s_deriv_persp(void)
 {
@@ -909,7 +938,7 @@ static void s_deriv_fbo(void)
                "1.0); }");
     const float p[] = {-.9, -.9, .7, -.6, -.5, .9, .9, .5}, a[] = {0, 0, 1, .3, .2, 1.2, 2, 1.5};
     arr(p, 2, a, 2);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    draw_arrays(GL_TRIANGLE_STRIP, 0, 4);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     glViewport(0, 0, W, H);
     prog(TEXFS);
@@ -931,7 +960,7 @@ static void s_varyings(void)
     glLinkProgram(p);
     glUseProgram(p);
     arr(T3, 2, C3, 4);
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    draw_arrays(GL_TRIANGLES, 0, 3);
 }
 
 #define S(n) {#n, s_##n}
@@ -956,7 +985,7 @@ static void floor_at(float u0, float v0, int from)
             }
     arr(p[0], 3, a[0], 4);
     for (int k = 0; k < from; k++)
-        glDrawArrays(GL_TRIANGLES, 0, n);
+        draw_arrays(GL_TRIANGLES, 0, n);
 }
 static void s_shadow(void)
 {
@@ -1065,12 +1094,12 @@ static void s_minmax(void)
         glViewport(k * W / 4, 0, W / 4, H);
         glDisable(GL_BLEND);
         arr(q, 2, bg, 4);
-        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        draw_arrays(GL_TRIANGLE_STRIP, 0, 4);
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         glBlendEquationSeparate(rgb[k], alpha[k]);
         arr(q, 2, fg, 4);
-        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        draw_arrays(GL_TRIANGLE_STRIP, 0, 4);
     }
     glBlendEquation(GL_FUNC_ADD);
     glDisable(GL_BLEND);
@@ -1088,7 +1117,7 @@ static void s_bools(void)
             glUniform1i(u[i], k >> i & 1);
         glViewport(k % 8 * W / 8, k / 8 * H / 2, W / 8, H / 2);
         arr(q, 2, cl, 4);
-        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        draw_arrays(GL_TRIANGLE_STRIP, 0, 4);
     }
     glViewport(0, 0, W, H);
 }
@@ -1134,7 +1163,7 @@ static void s_s3tc(void)
     static const float q[8] = {-1, -1, 1, -1, -1, 1, 1, 1}, c[16] = {1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 1, 1, 1, 1};
     prog("void main() { gl_FragColor = v; }");
     arr(q, 2, c, 4);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    draw_arrays(GL_TRIANGLE_STRIP, 0, 4);
     prog("uniform sampler2D s; void main() { gl_FragColor = texture2D(s, v.xy); }");
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -1201,7 +1230,7 @@ static void s_target_levels(void)
         glDisable(GL_SCISSOR_TEST);
         const float s = .3f + .2f * z, p[6] = {-s, -s, s, -s, z * .2f, s};
         arr(p, 2, C3, 4);
-        glDrawArrays(GL_TRIANGLES, 0, 3);
+        draw_arrays(GL_TRIANGLES, 0, 3);
         if (z < 3 || n)
             glGenerateMipmap(GL_TEXTURE_2D);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -1211,7 +1240,7 @@ static void s_target_levels(void)
                                c[16] = {0, 0, 0, 1, 1, 0, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1};
             glViewport(k % 4 * W / 4, n * H / 2 + (l ? h + 2 + (l > 1 ? h / 2 + 2 : 0) : 0), w >> l, h >> l);
             arr(q, 2, c, 4);
-            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+            draw_arrays(GL_TRIANGLE_STRIP, 0, 4);
         }
     }
 }
@@ -1233,7 +1262,7 @@ static void s_large(void)
         e[N - 1 - i] = i;
     }
     arr(p[0], 2, a[0], 4);
-    glDrawArrays(GL_TRIANGLES, 0, N);
+    draw_arrays(GL_TRIANGLES, 0, N);
     for (int i = 0; i < N; i++)
         p[i][1] += .95f;
     glDrawElements(GL_TRIANGLES, N, GL_UNSIGNED_INT, e);
@@ -1355,6 +1384,7 @@ int main(int c, char **v)
         glViewport(0, 0, W, H);
         glClearColor(0, 0, 0, 1);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
+        given[0].p = NULL;
         A[i].f();
         glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, px);
         GLenum e = glGetError();

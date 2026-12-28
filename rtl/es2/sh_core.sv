@@ -56,7 +56,18 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
     output logic          out_row,
     output logic [1:0]    out_alive,    // covered and not discarded
     output logic [1:0][31:0] out_rgba,
-    output logic          idle
+    output logic          idle,
+    // vertex programs (SPEC_ES2 §4.1, vert_unit.sv): four vertices in the place of a quad's pixels, in quads of 16 registers.
+    // While `vtx`, an input register is for the pixels of a row that in_cov[1:0] names, a quad gives out no colours but the
+    // results of its ALU instructions with wmask 0 and of its END, and it leaves when v_free says so
+    input  logic          vtx,
+    output logic [1:0]    vo_we,
+    output logic          vo_row,
+    output logic [3:0]    vo_q, vo_dst,
+    output logic [1:0][95:0] vo_d,
+    output logic          v_done,       // the oldest quad has ended,
+    output logic [3:0]    v_q,          // this one
+    input  logic          v_free
 );
     localparam int QB = 5, NQ = 1 << QB;
     localparam logic [NQ-1:0] ONE = 1;
@@ -181,6 +192,15 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
         if (r) begin ready <= '0; first <= '0; end
     end
 
+    // ---- a vertex program's outputs ----
+    logic gl_vo;
+    always_ff @(posedge clk) begin
+        gl_vo <= vtx && gv[LAT-1] && (g[LAT-1].kind == K_END || (g[LAT-1].kind == K_ALU && g[LAT-1].wmask == 4'd0)) && !r;
+        v_done <= vtx && done[head] && !v_free && !r;
+    end
+    assign vo_we = {2{gl_vo}} & gl.run; assign vo_row = gl.row; assign vo_q = gl.q[QB-1:1]; assign vo_dst = gl.dst; assign vo_d = res;
+    assign v_q = head[QB-1:1];
+
     // ---- texture requests, through a FIFO. 32 quads have at most 64 rows waiting ----
     genvar n, k;
     tag_t gx; logic gxv; assign gx = g[LAT+2]; assign gxv = gv[LAT+2];
@@ -212,7 +232,9 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
     // one or the next quad's: each row has its own memory blocks. As rows alternate, no clock is lost.
     // A row 0 without texels waits in their place for row 1, so that both are written in one clock: a narrow instruction's
     // result takes both rows' memory, and in such a clock row 0 can still come
-    logic s_v, s_row; logic [3:0] s_reg; logic [1:0][95:0] s_d;
+    logic s_v, s_row; logic [1:0] s_px; logic [3:0] s_reg;
+    wire  [1:0] in_px = in_cov[1:0] | {2{!vtx}};
+    logic [1:0][95:0] s_d;
     wire   in_half = s_half[in_slot];
     wire   in_skip = in_v && !in_half && tail[0] && !used[QB];
     assign s_go = s_v && ext_ready[s_row] && !(tx_v && tx_row == s_row);
@@ -225,14 +247,14 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
     always_ff @(posedge clk) begin
         if (s_go) s_v <= 1'b0;
         if (in_go) begin
-            s_v <= in_s; s_row <= in_row; s_last <= in_last; s_q <= tail; s_reg <= at8(in_tex ? in_treg : in_reg, tail); s_d <= in_tex ? in_td : in_d;
+            s_v <= in_s; s_row <= in_row; s_px <= in_px; s_last <= in_last; s_q <= tail; s_reg <= at8(in_tex ? in_treg : in_reg, tail); s_d <= in_tex ? in_td : in_d;
         end
         if (r) s_v <= 1'b0;
     end
     always_comb for (int w = 0; w < 2; w++) begin
-        ext_we[w] = {2{s_go && s_row == w[0]}}; ext_a[w] = {s_q[QB-1:1], s_reg}; ext_mask[w] = 4'hF; ext_d[w] = s_d;
+        ext_we[w] = {2{s_go && s_row == w[0]}} & s_px; ext_a[w] = {s_q[QB-1:1], s_reg}; ext_mask[w] = 4'hF; ext_d[w] = s_d;
         if (tx_v ? tx_row == w[0] : !(s_v && s_row == w[0]) && in_row == w[0]) begin
-            ext_we[w] = tx_v ? tx_run : {2{in_go && in_w}};
+            ext_we[w] = tx_v ? tx_run : {2{in_go && in_w}} & in_px;
             ext_a[w] = tx_v ? {tx_q[QB-1:1], tx_dst} : {tail[QB-1:1], at8(in_reg, tail)};
             ext_mask[w] = tx_v ? tx_mask : 4'hF; ext_d[w] = tx_v ? tx_d : in_d;
         end
@@ -251,8 +273,8 @@ module sh_core import sh_pkg::*; #(parameter int PA = 10) (
     logic [NQ-1:0] both;                // a quad's colours came from a narrow END
     logic [1:0] al3; logic [1:0][31:0] c3;
     wire o_wr = gxv && gx.kind == K_END;
-    assign o_go = done[head];
-    assign free = o_go && rrow;
+    assign o_go = done[head] && !vtx;
+    assign free = vtx ? v_free : o_go && rrow;
     wire   o_skip = skip[head];
     logic [QB:0] take, give;
     always_comb begin

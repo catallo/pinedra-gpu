@@ -3,7 +3,7 @@
 import struct
 from dataclasses import replace
 
-from . import conv, core
+from . import conv, core, f24
 from .commands import (
     OP_NOP,
     OP_SET_REG,
@@ -15,6 +15,7 @@ from .commands import (
     OP_SET_FB,
     OP_SET_DEPTH,
     OP_SET_CLEAR_MAP,
+    OP_VERTS,
     FORGET,
     SIGS,
     tile_signature,
@@ -91,7 +92,7 @@ class Gpu:
         self.bins = {}  # (tx, ty) -> list of records
         self.cmap = 0, 0  # the clear map (ES2 §7): word 1 (address, FORGET), colour; none at 0
         self.banks = Banks(PROG_BANK), Banks(UNI_BANK)
-        self.stats = dict(triangles=0, culled=0, quads=0, pixels=0, frames=0, instructions=0, killed=0, kept=0, same=0)
+        self.stats = dict(triangles=0, culled=0, quads=0, pixels=0, frames=0, instructions=0, killed=0, kept=0, same=0, vertices=0)
 
     # --- command processor (§9.1) ---------------------------------------
     def execute(self, words):
@@ -137,6 +138,8 @@ class Gpu:
                 self.fb = replace(self.fb, depth_base=pkt[1])
             elif op == OP_SET_CLEAR_MAP:
                 self.cmap = pkt[1], pkt[2]
+            elif op == OP_VERTS:
+                self.verts([((a << 8 | b >> 8) >> 2 * k & 3) + 1 for k in range((b >> 4 & 7) + 1)], b & 15, *pkt[1:])
             else:
                 raise ValueError("bad opcode")
             i += length
@@ -164,6 +167,33 @@ class Gpu:
                 continue
             for tile in tiles_of_bbox(rec.bbox):
                 self.bins.setdefault(tile, []).append(rec)
+
+    def verts(self, inputs, varyings, prog, size, uniforms, source, target, count):
+        """Vertices through a program, written as DRAW reads them (ES2 §4.1)"""
+        assert varyings <= 8
+        sizes = [(self.regs[VARYING_SIZE] >> 2 * k & 3) + 1 for k in range(varyings)]
+        word = self.mem.read32
+        ins = [core.decode(sum(word(prog + 16 * k + 4 * j) << 32 * j for j in range(4))) for k in range((size & 1023) + 1)]
+        uni = [[word(uniforms + 16 * k + 4 * c) & 0xFFFFFF for c in range(4)] for k in range(size >> 10 & 127)]
+        uni += [[0] * 4] * (256 - len(uni))
+        step, stride = 8 * sum(n + 1 >> 1 for n in inputs), vertex_bytes(sizes)
+        for first in range(0, count, 4):
+            regs = [[[0] * 4 for _ in range(16)] for _ in range(4)]
+            for p in range(min(4, count - first)):
+                at = source + (first + p) * step
+                for r, n in enumerate(inputs):
+                    regs[p][r] = [word(at + 4 * c) & 0xFFFFFF for c in range(n)] + [0, 0, 0, f24.ONE][n:]
+                    at += 8 * (n + 1 >> 1)
+            out = [[[0] * 4 for _ in range(16)] for _ in range(4)]
+            self.stats["instructions"] += core.quad(ins, 0, uni, 0, regs, [True] * 4, None, out=out)[2]
+            for p in range(min(4, count - first)):
+                (x, y, z, w), at = out[p][0], target + (first + p) * stride
+                fields = [conv.f24_to_fixed(v, 8, 0x1FFFFF) for v in (x, y)]
+                fields += [max(0, conv.f24_to_fixed(z, 0, 0xFFFFFF)), conv.f24_to_f32(w)]
+                fields += [conv.f24_to_f32(v) for k, n in enumerate(sizes) for v in out[p][1 + k][:n]]
+                for k, v in enumerate(fields + [0] * (len(fields) & 1)):
+                    self.mem.write32(at + 4 * k, v & 0xFFFFFFFF)
+                self.stats["vertices"] += 1
 
     def bin_clear(self, mask):
         state = self.snapshot()

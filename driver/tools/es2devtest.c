@@ -1,8 +1,8 @@
 /* es2devtest.c - the device layer opened for the ES2 profile's core (dev_open_es2), emulated: its level, its
  * window, and the packets' lengths at the end of the ring. The profile's SET_DEPTH (opcode 8, two words) must not
  * be cut at the ring's end; the GL core's lengths stay as they were, where opcode 8 is a NOP's. Then each packet of the
- * profile, with every number of words left before the end from 1 to 12. Prints what it checks; status 0 when all of
- * it holds. */
+ * profile, with every number of words left before the end from 1 to 12. Then the interface level (dev_iface_level)
+ * from control blocks as cores leave them. Prints what it checks; status 0 when all of it holds. */
 #include <stdio.h>
 #include <string.h>
 #include "../src/dev.h"
@@ -63,6 +63,14 @@ static int whole_packets(pnd_dev *d)
     return good;
 }
 
+/* the interface level of a core with this tag and level, and this word at 0xC0 */
+static uint32_t iface(uint32_t tag, uint32_t level, uint32_t lo, uint32_t hi)
+{
+    uint32_t c[0x100 / 4] = { 0 };
+    c[0x10 / 4] = tag, c[0x14 / 4] = level, c[0xC0 / 4] = lo, c[0xC4 / 4] = hi;
+    return dev_iface_level(c);
+}
+
 int main(void)
 {
     pnd_dev *e = dev_open_es2(1);
@@ -85,6 +93,17 @@ int main(void)
     r = fill(g);
     check(r[PND_RING_WORDS - 1] == 8u << 24 && r[0] == 0x34000000u, "dev_open: opcode 8 is one word, as before");
     dev_close(g);
+
+    check(iface(PND_TAG, 22, 22u << 16 | 22, PND_TAG) == 22, "interface level: the GL core of level 22 says it");
+    check(iface(PND_ES2_TAG, 11, 11u << 16 | 22, PND_ES2_TAG) == 22, "the ES2 core of level 11 says it");
+    check(iface(PND_TAG, 21, 0, 0) == 21, "a GL core without the word: its own level");
+    check(iface(PND_ES2_TAG, 10, 0, 0) == 21, "an ES2 core without the word: 21");
+    check(iface(PND_ES2_TAG, 10, 11u << 16 | 22, PND_ES2_TAG) == 21, "the word a newer ES2 core left is not taken");
+    check(iface(PND_ES2_TAG, 10, 22u << 16 | 22, PND_TAG) == 21, "nor the GL core's, on the ES2 core");
+    check(iface(PND_TAG, 21, 11u << 16 | 22, PND_ES2_TAG) == 21, "nor the ES2 core's, on the GL core");
+    check(iface(PND_ES2_TAG, 11, 11u << 16, PND_ES2_TAG) == 21, "a word with level 0 is none");
+    check(iface(0x33534550u, 1, 1u << 16 | 23, 0x33534550u) == 23, "a tag that is not known, with the word");
+    check(iface(0x33534550u, 1, 0, 0) == 0, "and without it: 0");
     printf("es2devtest: %s\n", bad ? "FAILED" : "ok");
     return bad;
 }

@@ -2,7 +2,7 @@
 // varyings. Takes the place of rtl/setup/setup_fp.sv, with the same units and the same timing:
 //
 //   issue t; operands at the units in t + 3; product in t + 8, sum in t + 10, scaled value in t + 5, written to the
-//   registers; a quantized coefficient leaves 3 clocks after its product or sum
+//   registers; a coefficient leaves the clock after its product or sum
 //
 // The program is a loop over the components of one triangle after the other, pipelined: setup_prog.py says how. A round of 11
 // clocks starts a component; its tag says whose it is and moves on a place each round, so an operation with stage s finds the
@@ -25,7 +25,9 @@ module setup_prog #(parameter UCODE = "setup_prog.hex") (
     output logic        done,
     output logic        rec_we,
     output logic [8:0]  rec_waddr,          // {slot, word}
-    output logic [55:0] rec_wdata           // {exponent of a C0, coefficient}
+    output logic [1:0]  rec_j,              // which coefficient: C1 and C2 share a word, C0 has the next one
+    output logic [31:0] rec_val,
+    output logic [7:0]  rec_exp             // of a C0
 );
     localparam int LW_MUL = 8, LW_ADD = 10, LW_AUX = 5;
     typedef struct packed {                 // FIELDS of setup_prog.py, the last one first
@@ -167,33 +169,15 @@ module setup_prog #(parameter UCODE = "setup_prog.hex") (
     assign a_waddr = ta[LW_ADD].w ? ta[LW_ADD].d : tx[LW_AUX].d;
     assign a_wdata = ta[LW_ADD].w ? add_r : aux_r;
 
-    // ---- quantizer (SPEC §9.3.7): 8 fraction bits for Z, 31 for the rest. Decode; shift; round, sign, saturate ----
-    logic q1_v, q1_s, q1_zero, q1_inf, q2_v, q2_s, q2_sat, q2_g, q2_st; logic [23:0] q1_m; logic signed [10:0] q1_sh;
-    logic [46:0] q2_mag; logic [6:0] q1_w, q2_w; logic [7:0] q1_e, q2_e; logic q1_last, q2_last; logic [1:0] q1_slot, q2_slot;
-    logic [31:0] v; tag_t t; logic [71:0] win; logic signed [10:0] k; logic inc; logic [47:0] x, coef;
-    always_comb begin
-        t = tm[LW_MUL].q ? tm[LW_MUL] : ta[LW_ADD]; v = tm[LW_MUL].q ? mul_r : add_r;
-        k = q1_sh + 11'sd25;
-        win = q1_zero || k < 11'sd0 ? 72'd0 : {48'd0, q1_m} << k[5:0];
-        inc = q2_g & (q2_st | q2_mag[0]);
-        x = q2_s ? ~{1'b0, q2_mag} : {1'b0, q2_mag};
-        coef = q2_sat ? {q2_s, {47{!q2_s}}} : x + {47'd0, q2_s ^ inc};
-    end
+    // ---- a coefficient leaves as the binary32 it is; coef_fix.sv makes its fixed point in front of the renderer ----
+    logic [31:0] v; tag_t t;
+    always_comb begin t = tm[LW_MUL].q ? tm[LW_MUL] : ta[LW_ADD]; v = tm[LW_MUL].q ? mul_r : add_r; end
     always_ff @(posedge clk) begin
-        q1_v <= t.q; q1_s <= v[31]; q1_zero <= v[30:23] == 8'd0; q1_inf <= v[30:23] == 8'hFF; q1_m <= {1'b1, v[22:0]};
-        q1_sh <= $signed({3'b000, v[30:23]}) - 11'sd150 + (t.z ? 11'sd8 : 11'sd31);
-        q1_w <= 7'd9 + 7'(t.c) + {t.c, 1'b0} + 7'(t.j); q1_slot <= t.slot;
-        q1_e <= t.z || t.j != 2'd0 ? 8'd0 : ereg2[t.e];
-        q1_last <= t.q && t.fin && t.j == 2'd0;      // a component's C0 comes after its slopes
-
-        q2_v <= q1_v; q2_s <= q1_s; q2_w <= q1_w; q2_e <= q1_e; q2_last <= q1_last; q2_slot <= q1_slot;
-        q2_sat <= !q1_zero && (q1_inf || q1_sh >= 11'sd24);
-        q2_mag <= win[71:25]; q2_g <= win[24]; q2_st <= |win[23:0] || (!q1_zero && k < 11'sd0);
-
-        rec_we <= q2_v; rec_waddr <= {q2_slot, q2_w};
-        rec_wdata <= {q2_e, coef};
-        done <= q2_last;
-        if (rst) begin q1_v <= 1'b0; q2_v <= 1'b0; rec_we <= 1'b0; q1_last <= 1'b0; q2_last <= 1'b0; done <= 1'b0; end
+        rec_we <= t.q; rec_val <= v; rec_j <= t.j;
+        rec_exp <= t.z ? 8'd0 : ereg2[t.e];
+        rec_waddr <= {t.slot, 7'd8 + {t.c, 1'b0} + 7'(t.j == 2'd0)};
+        done <= t.q && t.fin && t.j == 2'd0;         // a component's C0 comes after its slopes
+        if (rst) begin rec_we <= 1'b0; done <= 1'b0; end
     end
 endmodule
 

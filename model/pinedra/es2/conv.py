@@ -30,3 +30,19 @@ def s16_to_f24(s):
     n = m << lz
     r = (n >> 15) + (n >> 14 & 1)
     return (s < 0) << 23 | (78 - lz + (r >> 17)) << 16 | r & 0xFFFF
+
+
+def f24_to_fixed(f, frac, top):
+    """f24 to a whole number of 2^-frac, a half away from zero, its size at most `top` (a vertex's x, y and z, ES2 §4.1)"""
+    e = f >> 16 & 127
+    s = 79 - frac - e  # the mantissa's 17 bits stand for (1 to 2) * 2^(e - 63)
+    m = 0x10000 | f & 0xFFFF
+    m = 0 if e == 0 or s > 17 else top if s < -24 else (m >> s - 1) + 1 >> 1 if s > 0 else m << -s
+    m = min(m, top)
+    return -m if f >> 23 else m
+
+
+def f24_to_f32(f):
+    """f24 to the bits of the same binary32"""
+    e = f >> 16 & 127
+    return 0 if e == 0 else (f >> 23) << 31 | e + 64 << 23 | (f & 0xFFFF) << 7
