@@ -27,6 +27,8 @@ still at 0.5: version 1.0.0 is the one that freezes `pinedra.h`.
 
 ## Not released yet
 
+- **A game's own OSD lines on the ES2 core:** its driver has `pnd_es2_osd_value` and `pnd_es2_osd_pressed`, found with
+  `dlsym` (`docs/12-opengl-es2.md`). The lines need ES2 core 1.1.0, which isn't released yet.
 - **A file picked in MiSTer's OSD:** `game = Load game: *.iso, *.zip` in a game's OSD file opens MiSTer's file browser,
   and the program gets the path (`PND_OSD_GAME`, or `pinedra_osd.py wait` while it runs). For engines that play many games.
   It is in `standalone/pinedra_osd.py` alone and works on every core that shows a game's lines

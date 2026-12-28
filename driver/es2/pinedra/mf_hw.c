@@ -189,6 +189,11 @@ mf_hw_area(struct mf_hw *h)
 {
    return dev_osd_area(h->d);
 }
+uint64_t
+mf_hw_osd(struct mf_hw *h, int pulsed)
+{
+   return dev_osd_word(h->d, pulsed);
+}
 void
 mf_hw_close(struct mf_hw *h)
 {

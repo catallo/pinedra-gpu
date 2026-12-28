@@ -8,4 +8,9 @@
  * (1: 0x2018) as the core has it now, into *W; 0 without a core (no context yet, emulation) */
 int pnd_osd_word(int which, uint64_t *w);
 
+/* the two calls (osd.c says what they give; sdk/include/pinedra.h has them for games). The ES2 core's driver
+ * is built with osd.c too: its pnd_osd_word and its names for the calls are in driver/es2/pinedra/mf_screen.c */
+int pnd_gl_osd_value(const char *name);
+int pnd_gl_osd_pressed(const char *name);
+
 #endif

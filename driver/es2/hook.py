@@ -32,6 +32,8 @@ put("src/gallium/targets/dri/meson.build", "    driver_swrast, driver_r300,", " 
 # the vertical sync's interval for SDL's "pinedra" video driver and the core's
 # going for its audio driver (mf_screen.c), found by name once EGL loaded us
 put("src/gallium/targets/dri/dri.sym", "\t\t__driDriverGetExtensions*;\n", "\t\tpnd_es2_swap_interval;\n\t\tpnd_es2_core_gone;\n")
+# a game's own lines in MiSTer's OSD, for the game itself (mf_screen.c)
+put("src/gallium/targets/dri/dri.sym", "\t\tpnd_es2_core_gone;\n", "\t\tpnd_es2_osd_value;\n\t\tpnd_es2_osd_pressed;\n")
 H = "src/gallium/auxiliary/target-helpers/sw_helper.h"
 put(
     H,

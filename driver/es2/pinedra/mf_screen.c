@@ -17,6 +17,7 @@
 #include "mf_compile.h"
 #include "mf_driver.h"
 #include "mf_public.h"
+#include "osd.h"
 #include "swap_rule.h"
 #include "mf_rate.h"
 
@@ -989,6 +990,28 @@ PUBLIC int
 pnd_es2_core_gone(void)
 {
    return mf_hw_gone();
+}
+/* A game's own lines in MiSTer's OSD: the table of them and the two calls are
+   the GL core's driver's (driver/src/osd.c), which reads the core's words
+   through this. Without a core (the C model) it has the choices of the game's
+   start */
+int
+pnd_osd_word(int which, uint64_t *w)
+{
+   if (!the_screen || !the_screen->hw)
+      return 0;
+   *w = mf_hw_osd(the_screen->hw, which);
+   return 1;
+}
+PUBLIC int
+pnd_es2_osd_value(const char *name)
+{
+   return pnd_gl_osd_value(name);
+}
+PUBLIC int
+pnd_es2_osd_pressed(const char *name)
+{
+   return pnd_gl_osd_pressed(name);
 }
 
 struct pipe_screen *

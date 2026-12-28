@@ -197,7 +197,8 @@ if (pnd_gl_osd_pressed("coin") == 1)          /* chosen since the call before */
 
 Ask once a frame or less often. Both calls cost a read of the core's memory and nothing else. A
 script can wait for the next change instead: `pinedra_osd.py wait osd.txt` prints `detail=1` or
-`coin` and ends.
+`coin` and ends. The ES2 core's driver has the two calls as `pnd_es2_osd_value` and `pnd_es2_osd_pressed`
+([`12-opengl-es2.md`](12-opengl-es2.md)).
 
 **Picking a file.** An engine that plays many games can let the player choose one in the OSD:
 
