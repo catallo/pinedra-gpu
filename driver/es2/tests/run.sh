@@ -305,6 +305,21 @@ for p in 0 1; do for c in same close many between cull; do
     unset GALLIUM_DRIVER PND_ES2_GPU PND_ES2_PASSES
     for f in $O/off/*.rgba; do cmp -s $f $O/on/${f##*/} || { echo "$c, passes $p: ${f##*/} differs"; bad=1; }; done
 done; done
+echo "== Uploads written straight into a texture (PND_ES2_TILES=1): the texels as without it"
+# uploads.c: the texels after each upload, also outside its rectangle; upload_order.c: an upload between two draws that
+# sample the texture. Without and with the driver thread
+for t in 0 1; do
+    O=/w/es2/scenes/uploads/$t; rm -rf $O; mkdir -p $O/0 $O/1
+    export GALLIUM_DRIVER=pinedra PND_ES2_GPU=model PND_ES2_THREAD=$t
+    for m in 0 1; do
+        PND_ES2_TILES=$m $H/uploads $O/$m cases > $O/$m/cases.log 2>&1 && PND_ES2_TILES=$m $H/uploads $O/$m stress > $O/$m/stress.log 2>&1 || { echo "tiles $m, thread $t: failed"; tail -3 $O/$m/cases.log $O/$m/stress.log; bad=1; }
+        PND_ES2_TILES=$m $H/upload_order > $O/$m/order.log 2>&1 || { echo "tiles $m, thread $t: an upload between two draws"; grep WRONG $O/$m/order.log; bad=1; }
+    done
+    unset GALLIUM_DRIVER PND_ES2_GPU PND_ES2_THREAD
+    for f in checks.csv stress.csv; do cmp $O/0/$f $O/1/$f && [ -s $O/1/$f ] || { echo "thread $t: $f differs"; bad=1; }; done
+    grep -q "direct texture tiles enabled" $O/1/order.log || { echo "thread $t: PND_ES2_TILES=1 was not taken"; bad=1; }
+    echo "thread $t: $(cat $O/1/checks.csv $O/1/stress.csv | wc -l) lines of checks, $(tail -1 $O/1/order.log)"
+done
 echo "== For information: the same scenes against softpipe, whose rules differ in places (lines, 16-bit targets)"
 python3 -B $T/compare.py /w/es2/scenes/pinedra /w/es2/scenes/softpipe 99 || true
 exit $bad

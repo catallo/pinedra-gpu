@@ -116,6 +116,10 @@ if [ $WHAT != arm ]; then
         -L$O/lib -lEGL -lGLESv2 -lm
     gcc -O2 -std=gnu11 -Wall -Wextra -Werror -I$E/inst-host/include /repo/driver/es2/tests/sprites.c -o $O/sprites \
         -L$O/lib -lEGL -lGLESv2
+    gcc -O2 -std=gnu11 -Wall -Wextra -Werror -I$E/inst-host/include /repo/driver/es2/tests/uploads.c -o $O/uploads \
+        -L$O/lib -lEGL -lGLESv2 -lm
+    gcc -O2 -std=gnu11 -Wall -Wextra -Werror -I$E/inst-host/include /repo/driver/es2/tests/upload_order.c -o $O/upload_order \
+        -L$O/lib -lEGL -lGLESv2
     gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/extensions.c -o $O/extensions \
         -L$O/lib -lEGL -lGLESv2 -lm
     gcc -O2 -std=gnu11 -Wall -Wextra -Werror -DDRIVER_VERSION="\"$(cat /repo/driver/VERSION)\"" \
