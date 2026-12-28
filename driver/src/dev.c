@@ -67,7 +67,7 @@ struct pnd_dev {
     uint32_t head;              /* last CMD_HEAD read */
     uint32_t fence;             /* emulation: the last fence passed */
     uint32_t rfence;            /* ... and the reads' one (PND_RFENCE) */
-    uint32_t version;           /* the core's (control block 0x14); on the ES2 profile's, PND_ES2_SHARED */
+    uint32_t version;           /* the core's interface level (dev_iface_level); on the GL core its level (0x14) too */
     uint32_t es2_level;         /* the ES2 profile's core: its level (0x14), 0 on the GL core */
     const uint8_t *words;       /* the packets' lengths, by opcode & words_mask */
     unsigned words_mask;
@@ -501,6 +501,15 @@ static int phys_mapped_by_other(uint32_t lo, uint32_t hi, char *who, size_t n);
 static uint32_t bin_base_v, bin_size_v;
 static int bin_fallback;                /* the heap stayed in the window: another program maps the memory below */
 
+/* dev.h: the order of doc/CORE.md §6, "Levels" */
+uint32_t dev_iface_level(const volatile uint32_t *c)
+{
+    uint32_t tag = c[0x10 / 4], level = c[0x14 / 4], v = c[0xC0 / 4];
+    if (c[0xC4 / 4] == tag && v >> 16 == level && (v & 0xFFFF))
+        return v & 0xFFFF;
+    return tag == PND_TAG ? level : tag == PND_ES2_TAG ? PND_ES2_SHARED : 0;
+}
+
 static int start_session(pnd_dev *d)
 {
     volatile uint32_t *c = reg32(d, PND_CTRL);
@@ -509,7 +518,7 @@ static int start_session(pnd_dev *d)
             fprintf(stderr, "pinedra: no core of the ES2 profile (identity %08x)\n", c[0x10 / 4]);
             return -1;
         }
-    } else if (c[0x10 / 4] != 0x52444E50) {
+    } else if (c[0x10 / 4] != PND_TAG) {
         fprintf(stderr, "pinedra: no Pinedra core (identity %08x)\n", c[0x10 / 4]);
         return -1;
     }
@@ -523,7 +532,7 @@ static int start_session(pnd_dev *d)
     *reg32(d, PND_RFENCE) = 0;
     /* the bin heap by the core's identity level: a core writes it at its reset, long before a
      * program starts; the level the session then confirms must be on the same side of 14 */
-    uint32_t level = d->es2_level ? PND_ES2_SHARED : c[0x14 / 4];
+    uint32_t level = dev_iface_level(c);
     bin_choose(level);
     /* below the window only where no other program maps that memory (phys_mapped_by_other) */
     char who[96];
@@ -553,9 +562,9 @@ static int start_session(pnd_dev *d)
         }
         usleep(100);
     }
-    d->version = c[0x14 / 4];
+    d->version = dev_iface_level(c);
     if (d->es2_level)
-        d->es2_level = d->version, d->version = PND_ES2_SHARED;
+        d->es2_level = c[0x14 / 4];
     if ((d->version >= 14) != (level >= 14)) {
         fprintf(stderr, "pinedra: the core's identity level went from %u to %u while the session started\n",
                 level, d->version);

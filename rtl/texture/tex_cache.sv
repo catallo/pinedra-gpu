@@ -308,8 +308,20 @@ module tex_cache #(
 
     // ways busy (their other slot still read by pairs in the queue), the slot of each way's
     // line, the round-robin victim pointer per set
-    logic [255:0] busy, gen;
-    logic [1:0]  rr [64];
+    // In memories by set, for an allocation reads and writes one set and a release one: {a bit per way that each allocation
+    // turns, victim pointer, slots} and a bit per way that each release turns. A way is busy while its two bits differ.
+    // The invalidation, before which all ways are released, clears both. The releases' twice, for its two readers
+    (* ramstyle = "MLAB, no_rw_check" *) logic [9:0] al_m [64];
+    (* ramstyle = "MLAB, no_rw_check" *) logic [3:0] rl_a [64];
+    (* ramstyle = "MLAB, no_rw_check" *) logic [3:0] rl_b [64];
+    wire  [9:0]  al_q = al_m[a_line[5:0]];
+    logic [3:0]  a_al;                      // the allocations' bits of a_line's set
+    wire  [3:0]  busy = al_q[9:6] ^ rl_a[a_line[5:0]];
+    logic        al_we, rl_we; logic [5:0] al_wa, rl_wa; logic [9:0] al_wd; logic [3:0] rl_wd;
+    always_ff @(posedge clk) begin
+        if (al_we) al_m[al_wa] <= al_wd;
+        if (rl_we) begin rl_a[rl_wa] <= rl_wd; rl_b[rl_wa] <= rl_wd; end
+    end
     // fills: lines from allocation to completion, in order
     (* ramstyle = "MLAB" *) logic [25:0] ft_line [NF];
     (* ramstyle = "MLAB" *) logic [LB+9:0] ft_sb [NF];  // {set, way, slot, row parity, bpp}
@@ -398,12 +410,12 @@ module tex_cache #(
                 pr = 4'd0;
                 for (int k = 0; k < 8; k++)
                     if (use4[k] && h4[k] && ln4[k][5:0] == a_line[5:0]) pr[w4[k]] = 1'b1;
-                fr = ~busy[{a_line[5:0], 2'b00} +: 4] & ~pr;
-                r = rr[a_line[5:0]];
+                fr = ~busy & ~pr;
+                r = al_q[5:4];
                 for (int k = 0; k < 4; k++) fo[k] = fr[2'(r + 2'(k))];
                 f = fo[0] ? 2'd0 : fo[1] ? 2'd1 : fo[2] ? 2'd2 : 2'd3;
                 a_w <= r + f;
-                a_gs <= gen[{a_line[5:0], 2'b00} +: 4];
+                a_gs <= al_q[3:0]; a_al <= al_q[9:6];
                 for (int k = 0; k < 8; k++) a_eq[k] <= use4[k] && (ln4[k] == a_line);
                 if (fo != 4'd0) l4 <= S_FIRE;
 `ifdef VERILATOR
@@ -420,21 +432,17 @@ module tex_cache #(
         // ---- an allocation: the way's tag (written straight from these registers), busy,
         // its slot, the victim pointer, the fill ----
         if (fire) begin
-            busy[{a_line[5:0], a_w}] <= 1'b1;
-            gen[{a_line[5:0], a_w}] <= a_g;
-            rr[a_line[5:0]] <= a_w + 2'd1;
             ft_line[ft_tail[FB-1:0]] <= a_line;
             ft_sb[ft_tail[FB-1:0]] <= {a_line[5:0], a_w, a_g, a_jp, b_bpp[e4]};
             ft_tail <= ft_tail + 1'b1;
             a_cnt <= a_cnt + 10'd1;
             st_misses <= st_misses + 32'd1;
 `ifdef VERILATOR
-            if (busy[{a_line[5:0], a_w}]) $display("TEXCACHE: way %0d of set %0d taken while busy", a_w, a_line[5:0]);
+            if (busy[a_w]) $display("TEXCACHE: way %0d of set %0d taken while busy", a_w, a_line[5:0]);
             for (int x = 0; x < 4; x++)
                 if (tpeek[x][21] && tpeek[x][19:0] == a_line[25:6]) $display("TEXCACHE: line %h allocated while in way %0d", a_line, x);
 `endif
         end
-        if (rel_go) busy[vf_dout] <= 1'b0;
         // ---- into the queue ----
         q_wr <= push;
         if (push) begin
@@ -464,12 +472,16 @@ module tex_cache #(
         if (rst) begin
             b_head <= '0; b_look <= '0; b_tail <= '0; b_tail_q <= '0;
             v1 <= 1'b0; v2 <= 1'b0; v3 <= 1'b0; v4 <= 1'b0; l4 <= S_LOOK;
-            busy <= '0; gen <= '0;
-            for (int s = 0; s < 64; s++) rr[s] <= 2'd0;
             ft_tail <= '0; a_cnt <= 10'd0; q_wr <= 1'b0; q_room <= 1'b0; ft_room <= 1'b0;
             inv_req <= 1'b1; inv_on <= 1'b0;
             st_misses <= 32'd0;
         end
+    end
+    always_comb begin
+        al_we = inv_on || fire; al_wa = tw_wa;
+        al_wd = inv_on ? '0 : {a_al ^ (4'd1 << a_w), a_w + 2'd1, a_gs ^ (4'd1 << a_w)};
+        rl_we = inv_on || rel_go; rl_wa = inv_on ? inv_k[5:0] : vf_dout[7:2];
+        rl_wd = inv_on ? '0 : rl_b[vf_dout[7:2]] ^ (4'd1 << vf_dout[1:0]);
     end
     always_comb begin
         for (int x = 0; x < 4; x++) tw_we[x] = inv_on || (fire && a_w == 2'(x));

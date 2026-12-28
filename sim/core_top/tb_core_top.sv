@@ -76,7 +76,7 @@ module tb_core_top;
     initial forever begin
         @(posedge clk);
         if (rq.size() > 0) begin
-            rq_t r = rq.pop_front();
+            automatic rq_t r = rq.pop_front();
             while (cyc < r.t + 14) @(posedge clk);
             for (int i = 0; i < int'(r.n); i++) begin ddr_dout_ready <= 1; ddr_dout <= rd64(r.a + 29'(i)); @(posedge clk); end
             ddr_dout_ready <= 0;
@@ -84,7 +84,7 @@ module tb_core_top;
     end
 
     initial begin
-        int fd, rc, n, errors = 0;
+        automatic int fd, rc, n, errors = 0;
         logic [28:0] a; logic [63:0] v;
         fd = $fopen("mem.txt", "r");
         while (!$feof(fd)) begin rc = $fscanf(fd, "%h %h", a, v); if (rc != 2) break; mem[a] = v; end

@@ -55,6 +55,7 @@ module tb_osd_lines;
     cmd_proc #(.CTRL(CTRL), .VERSION(32'd22), .IFACE(16'd22), .POLL(64), .POLL_BUSY(64)) u (.clk, .rst,
         .m_rd, .m_we, .m_addr, .m_bcnt, .m_din, .m_be, .m_busy, .m_dout, .m_dout_ready(m_ready),
         .r_start, .r_desc(), .r_done(frame[5]), .r_bad(1'b0), .r_cycles(32'd0),
+        .v_we(), .v_i(), .v_w(), .v_start(), .v_w0(), .v_vsize(), .v_done(1'b0),
         .d_valid, .d_ready(1'b1), .d_vbase(), .d_count(), .d_ibase(), .d_fmt(),
         .x_flags(), .x_fmt(), .x_comps(), .x_sx0(), .x_sy0(), .x_sx1(), .x_sy1(), .x_cull(), .x_pof(), .x_pou(), .x_fbw(), .x_fbh(),
         .x_state(), .f_idle(1'b1), .s_idle(1'b1), .b_idle(1'b1), .bin_base(), .bin_lines(), .tiles_x(), .tiles_y(),

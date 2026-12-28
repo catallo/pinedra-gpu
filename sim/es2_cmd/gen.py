@@ -12,10 +12,11 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "model"))
 from pinedra import state as gl_state
 from pinedra.es2 import state
-from pinedra.es2.commands import OP_DRAW, OP_SET_CLEAR_MAP, OP_SET_DEPTH, PACKET_WORDS, CommandWriter, header
+from pinedra.es2.commands import OP_DRAW, OP_SET_CLEAR_MAP, OP_SET_DEPTH, OP_VERTS, PACKET_WORDS, CommandWriter, header
 
 R = random.Random(int(sys.argv[1]))
 FENCE = 0x31001000
+VERTS = []  # the words of each and VARYING_SIZE, the last first
 SETUP = [state.SCISSOR_MIN, state.SCISSOR_MAX, state.CULL, state.POLY_OFFSET_FACTOR, state.POLY_OFFSET_UNITS]
 
 
@@ -91,6 +92,11 @@ def ring(es2):
             else:
                 cmap = R.getrandbits(29) << 3 | R.randrange(2), R.getrandbits(32)
                 w.words += [header(OP_SET_CLEAR_MAP, R.randrange(256), R.randrange(65536)), *cmap]
+        elif k == 8 and es2 and R.random() < 0.5:  # one of no vertices is only counted
+            p = [header(OP_VERTS, R.randrange(256), R.randrange(65536))] + [R.getrandbits(32) for _ in range(5)] + [R.choice([0, 1, R.getrandbits(17)])]
+            w.words += p
+            if p[6]:
+                VERTS.append([s.words[s.place(state.VARYING_SIZE)] & 0xFFFF] + p[::-1])
         elif k == 8:
             unit, words = R.randrange(8 if es2 else 2), [R.getrandbits(32) for _ in range(8)]
             at = 32 + 8 * unit if unit < 2 else 48 + 8 * unit
@@ -129,3 +135,5 @@ with open("info.txt", "w") as info:
         write(name + "_desc.hex", descs)
         write(name + "_state.hex", ((s[i + 1], s[i]) for s in snaps + [fresh] for i in range(0, len(s), 2)))
         info.write("%d %d %d %d %d\n" % (len(words), packets, len(draws), len(snaps), len(descs)))
+    write("es2_verts.hex", VERTS)
+    info.write("%d\n" % len(VERTS))

@@ -13,6 +13,7 @@ fpga/own/*.log
 fpga/own/cfgstr.mif
 fpga/own/yc_sin.mif
 fpga/own/*.hex
+fpga/own/ip/pll_core_one.v
 fpga/probe/build_*/
 fpga/probe/results/
 fpga/probe/cfgstr.mif

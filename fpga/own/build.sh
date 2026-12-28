@@ -20,7 +20,8 @@
 # profile's version, its plain name is "Pinedra ES2", and cores makes the cores of ../confstr/cores_es2.txt.
 #
 # syn, fit and asm make cfgstr.mif from ../confstr/pinedra.txt first (conf_rom.sv's content)
-# and yc_sin.mif with mk_yc_sin.py (the colour encoder's sine, yc_enc.sv).
+# and yc_sin.mif with mk_yc_sin.py (the colour encoder's sine, yc_enc.sv), and in the container
+# ip/pll_core_one.v from the Quartus installation's file (ip/pll_one.sh).
 #
 # confstr, cores and keep take a finished compile only, one that passes asm's checks (the string
 # and the sine read from their files, every clock met): no released core comes from a compile that
@@ -41,6 +42,7 @@ set -e
 PROJECT="Pinedra"
 IMAGE="ryanfb/quartus-mister:latest"
 QUARTUS_BIN="/opt/intelFPGA_lite/17.0/quartus/bin"
+PLL_CORE="/opt/intelFPGA_lite/17.0/ip/altera/altera_pll_reconfig/altera_pll_reconfig_core.v"
 WORKDIR="/work"
 # with the macro PND_ES2 in Pinedra.qsf, the OpenGL ES 2.0 profile's core: its name and its version in the string
 ES2=
@@ -158,6 +160,7 @@ case "${1:-asm}" in
     syn|fit|asm)
         python3 ../mkconfstr.py $ES2 ../confstr/pinedra.txt cfgstr.mif > /dev/null
         python3 mk_yc_sin.py yc_sin.mif
+        run_quartus "ip/pll_one.sh ${PLL_CORE} ip/pll_core_one.v"
         # with the macro PND_ES2 in Pinedra.qsf, the OpenGL ES 2.0 profile: its files and tables (doc/SPEC_ES2.md §8)
         if [ -n "$ES2" ]; then
             sed -i 's/QIP_FILE files.qip/QIP_FILE files_es2.qip/' ${PROJECT}.qsf
@@ -240,7 +243,7 @@ case "${1:-asm}" in
         keep_compile
         ;;
     clean)
-        run_quartus "rm -rf db incremental_db output_files greybox_tmp *.qws *.rpt *.done *.smsg *.pin *.jdi cfgstr.mif yc_sin.mif"
+        run_quartus "rm -rf db incremental_db output_files greybox_tmp *.qws *.rpt *.done *.smsg *.pin *.jdi cfgstr.mif yc_sin.mif ip/pll_core_one.v"
         ;;
     *)
         echo "Usage: $0 {syn|fit|asm|clean|confstr FILE ...|cores|keep}"; exit 1 ;;

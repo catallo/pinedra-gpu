@@ -162,12 +162,12 @@ for test in (0, 1):
                     if isinstance(rec, ClearRecord):
                         n = 1
                     else:
-                        n = 15 + 3 * len(rec.var)
+                        n = 12 + 2 * len(rec.var)
                     if state != before:
                         emit(7, state)
                     before = state
                     for k in range(n):
-                        emit(4 + k % 3, w[k])
+                        emit(4 + (k if k < 2 else (k - 2) % 3 if k < 8 else k % 2), w[k])  # its place in the group
                 emit(2, 0)
         emit(3, 0)
 with open("info.txt", "w") as f:

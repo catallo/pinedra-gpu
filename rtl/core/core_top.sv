@@ -179,6 +179,11 @@ module core_top #(
 
     // ---- tile renderer ----
     logic        r_start, r_busy, r_done, r_bad, r_offscreen;
+    logic        v_we, v_start, v_done;      // ES2: a VERTS packet, cmd_proc's to the renderer
+    logic [2:0]  v_i;
+    logic [31:0] v_w;
+    logic [23:0] v_w0;
+    logic [15:0] v_vsize;
     logic [31:0] r_desc;
     logic [31:0] r_fb_base;
     logic [11:0] r_fb_w, r_fb_h;
@@ -194,6 +199,7 @@ module core_top #(
         .wo_we(m_we[6]), .wo_addr(m_addr[6]), .wo_bcnt(m_bcnt[6]), .wo_din(m_din[6]), .wo_be(m_be[6]), .wo_busy(m_busy[6]),
         .out_fb_base(r_fb_base), .out_fb_w(r_fb_w), .out_fb_h(r_fb_h), .out_fb_stride(r_fb_stride),
         .out_offscreen(r_offscreen), .bad_desc(r_bad),
+        .v_we, .v_i, .v_w, .v_start, .v_w0, .v_vsize, .v_done,
         .stat_tiles(st_tiles), .stat_records(st_recs), .stat_pixels(st_pix), .stat_cycles(st_cyc)
         );
 
@@ -358,7 +364,7 @@ module core_top #(
         .CLK_MHZ(CLK_MHZ == 100 ? 16'd0 : 16'(CLK_MHZ)), .IFACE(IFACE), .POLL(POLL), .ES2(ES2)) u_cp (
         .clk, .rst, .m_rd(m_rd[1]), .m_we(m_we[1]), .m_addr(m_addr[1]), .m_bcnt(m_bcnt[1]), .m_din(m_din[1]),
         .m_be(m_be[1]), .m_busy(m_busy[1]), .m_dout(dq_cp), .m_dout_ready(m_rdy[1]),
-        .r_start, .r_desc, .r_done, .r_bad, .r_cycles(st_cyc),
+        .r_start, .r_desc, .r_done, .r_bad, .r_cycles(st_cyc), .v_we, .v_i, .v_w, .v_start, .v_w0, .v_vsize, .v_done,
         .d_valid, .d_ready, .d_vbase, .d_count, .d_ibase, .d_fmt,
         .x_flags, .x_fmt, .x_comps, .x_sx0, .x_sy0, .x_sx1, .x_sy1, .x_cull, .x_pof, .x_pou, .x_fbw, .x_fbh, .x_state,
         .f_idle, .s_idle, .b_idle, .bin_base, .bin_lines, .tiles_x, .tiles_y,

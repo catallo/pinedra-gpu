@@ -1519,7 +1519,10 @@ framework can give.
 - *Looked at and left*: the PLL's reconfiguration block (`ip/pll_cfg.v`,
   Intel's, 1,078 ALMs: the framework's largest by far, but a replacement
   would have to drive the PLL's configuration port itself, which Intel
-  documents only through that block); the nearest steps across (`hu`) by
+  documents only through that block; since 2026-12-23 it is Intel's still,
+  but without the copies of 18 C counters, `ip/pll_one.sh`, and
+  `vid_mode.sv` writes only the registers in use: 655 to 683 ALMs in the
+  ES2 core instead of 970 to 1,030); the nearest steps across (`hu`) by
   the table's exact stepper (some 40 ALMs, but number 0's picture would
   change where two pixels are equally near); the tables two taps a word
   (Quartus infers no byte-enabled MLABs, and main's single writes need
