@@ -412,6 +412,11 @@ program of a port's own is needed for a page of options.
   and `pnd_gl_osd_pressed` (`driver/src/osd.c`) read the two words while
   the game runs. A program asks the interface level (22) first: an older
   core ignores the number.
+- **A file.** A line `SC0,ISOZIP,Load game;` (slots 0 to 3) is main's own
+  image slot: main opens its file browser, keeps the path in
+  `config/<name>.s0` and tells the core that an image is there, which the
+  core leaves unanswered, so nothing of the file is read. The path is for
+  the program (`pinedra_osd.py`), and takes no bits of the option word.
 
 **Command ring (SPEC §7.1).** A new epoch starts a ring session: the core
 reads `CMD_BASE`, `CMD_SIZE`, `BIN_BASE` and `BIN_SIZE`, sets every

@@ -27,6 +27,10 @@ still at 0.5: version 1.0.0 is the one that freezes `pinedra.h`.
 
 ## Not released yet
 
+- **A file picked in MiSTer's OSD:** `game = Load game: *.iso, *.zip` in a game's OSD file opens MiSTer's file browser,
+  and the program gets the path (`PND_OSD_GAME`, or `pinedra_osd.py wait` while it runs). For engines that play many games.
+  It is in `standalone/pinedra_osd.py` alone and works on every core that shows a game's lines
+  (`docs/08-shipping.md`, "The game's own lines in the OSD").
 - **SDL2 on Pinedra GPU SPEC VR2:** a program that draws with that core by itself gets its window, keyboard, mouse,
   controllers and sound from SDL. Before, SDL knew the GL core and the ES2 core alone. There is no OpenGL on that core,
   and SDL says so when it is asked for one.
