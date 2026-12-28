@@ -753,6 +753,16 @@ increment for NTSC, PAL and PAL-M, every other analog output against the path as
 encoder, and the vertical sync pin too when one of the conditions does not hold. The faults for both
 are the last ten of `sim/own_yc/faults.py`.
 
+**The compiles** (2026-12-27, this tree with main's level 11 of the ES2 profile, Quartus 17.0): the ES2
+core at 125 MHz does not fit with seed 2, main's seed until now; seeds 4 and 6 fit and meet every clock
+(+0.062 and +0.053 ns, 41,050 and 41,091 of 41,910 ALMs). `Pinedra.qsf` carries seed 4. The GL core
+(37,705 ALMs) meets every clock with seed 3 (+0.070 ns, the hold of the core's clock at -40 C) and with
+none of 4, 9, 12, 13 and 8203 (-0.250 to -9.945 ns); seed 2 does not fit: a GL core of this tree is
+compiled with seed 3 set by hand, as the file has one seed line for both. The seed-4 ES2 core ran the ES2
+driver's device test on a MiSTer (62 scenes, the same checksums as core 1.1.0), the seed-3 GL core the
+driver's texture test and the SDL tests there (31 of 31 accelerated, 7.43 ms a frame of 200 sprites,
+7.45 with core 1.7.0). The carrier on the pin itself has been on no board yet.
+
 ## A framebuffer of half the lines (section 20)
 
 The driver's 640 x 240 for 15 kHz CRTs holds a picture of 640 x 480, every
