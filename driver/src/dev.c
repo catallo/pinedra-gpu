@@ -76,8 +76,11 @@ struct pnd_dev {
     unsigned clk_mhz;           /* the core's clock (0x58 [63:48], 0 there: 100 MHz; dev_core_mhz) */
     uint32_t owner;             /* this program's claim at PND_OWNER */
     volatile int lost;          /* the core is gone or another program's: nothing reaches it any more (core_lost) */
-    uint64_t osd_word[2];       /* the OSD's two words as read last (dev_osd_word), and which were */
-    unsigned char osd_read[2];
+    /* the OSD's two words (dev_osd_word): as taken last, and whether one was; a new one that waits for the
+     * core's count to go on, and the count when it was first seen */
+    uint64_t osd_word[2], osd_next[2];
+    uint32_t osd_beat[2];
+    unsigned char osd_read[2], osd_new[2];
     uint32_t lost_fence;        /* ... and the fence reads as the latest one waited for */
     /* the core's count of its screen's refreshes as last read (beat_check) */
     int beat_have;
@@ -463,10 +466,14 @@ int dev_osd_area(pnd_dev *d)
 /* the OSD's option word (WHICH 0: the control block's 0x2010, hps_io's status[63:0]) or the word of
  * its pulsed lines (1: 0x2018, a bit flips each time its line is chosen), for a game's own lines
  * (osd.c). The core writes a word's halves together and a program reads them one after the other:
- * read until two looks agree (three at most). Once the core is gone its memory reads as zeros
- * (core_gone_now), which are no choice of the player's: the word stays as it was read last. Asked
- * after the read, as core_gone is set before the memory is taken away. 0 without a word: in
- * emulation, and when the core went before the first read */
+ * read until two looks agree (three at most).
+ * A game may ask in the moments in which its core goes, and must not take what it finds then for the
+ * player's. Once the loss is noticed the memory reads as zeros (core_gone_now). Before that, a core
+ * loaded again has written both words anew right after its reset, up to a refresh ahead of its first
+ * count (rtl/core/input_bridge.sv). So a word that differs from the one kept is taken only when the
+ * count of refreshes has gone on from where it was, which is a refresh later on a core that runs; a
+ * count that jumps is a core loaded again (beat_check). What was taken last stays when the core is
+ * gone. 0 without a word: in emulation, and when the core went before the first read */
 int dev_osd_word(pnd_dev *d, int which, uint64_t *w)
 {
     which = !!which;
@@ -479,9 +486,20 @@ int dev_osd_word(pnd_dev *d, int which, uint64_t *w)
         if (a == b)
             break;
     }
+    uint32_t beat = reg32(d, PND_CTRL + 0x2008)[0] & 0x1FFFF;     /* the count, and whose it is */
+    beat_check(d, dev_now_us(), -1);
+    /* asked after the reads: core_gone is set before the memory is taken away */
     if (!atomic_load(&core_gone)) {
-        d->osd_word[which] = a;
-        d->osd_read[which] = 1;
+        if (!d->osd_read[which] || d->version < 4)
+            d->osd_word[which] = a, d->osd_read[which] = 1;
+        else if (a != d->osd_word[which]) {
+            uint32_t step = (beat - d->osd_beat[which]) & 0xFFFF;
+            if (!d->osd_new[which] || a != d->osd_next[which] || (beat ^ d->osd_beat[which]) >> 16 || step >= BEAT_JUMP)
+                d->osd_new[which] = 1, d->osd_next[which] = a, d->osd_beat[which] = beat;
+            else if (step)
+                d->osd_word[which] = a, d->osd_new[which] = 0;
+        } else
+            d->osd_new[which] = 0;
     }
     *w = d->osd_word[which];
     return d->osd_read[which];

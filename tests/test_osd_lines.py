@@ -159,4 +159,4 @@ def test_the_drivers_calls_without_the_core():
                         os.path.join(ROOT, "driver", "tools", "osdlosttest.c"),
                         os.path.join(ROOT, "driver", "src", "osd.c")], check=True)
         r = subprocess.run([exe], capture_output=True, text=True)
-        assert r.returncode == 0 and r.stdout.count("PASS") == 2, r.stdout + r.stderr
+        assert r.returncode == 0 and r.stdout.count("PASS") == 3, r.stdout + r.stderr
