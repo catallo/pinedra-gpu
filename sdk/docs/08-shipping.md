@@ -162,6 +162,7 @@ coin     = Insert coin
 
 - `name = Label: Choice, Choice` is an option. The first choice is the one a new player has.
 - `name = Label` without choices is an action: the OSD closes and your program is told once.
+- `name = Label: *.iso, *.zip` is a file: the player picks one in MiSTer's file browser (below).
 - `-` is a separating line, and `[Sound]` puts the lines after it on a page of their own called
   Sound.
 - A name is made of letters, digits and `_`. A label and its longest choice have up to 26
@@ -197,6 +198,43 @@ if (pnd_gl_osd_pressed("coin") == 1)          /* chosen since the call before */
 Ask once a frame or less often. Both calls cost a read of the core's memory and nothing else. A
 script can wait for the next change instead: `pinedra_osd.py wait osd.txt` prints `detail=1` or
 `coin` and ends.
+
+**Picking a file.** An engine that plays many games can let the player choose one in the OSD:
+
+```
+game = Load game: *.iso, *.zip
+```
+
+- The browser starts in `games/<your setname>`, on the card or on a USB drive, and shows folders and the
+  files with these extensions, up to three letters or digits each. A setname with `same_dir="1"` has
+  the browser start in the folder of the core's own name instead, so leave that out.
+- Your program finds the file's full path in its environment: `PND_OSD_GAME=/media/fat/games/My Port/a.iso`.
+  Nothing stands behind the `=` when none was picked yet or the file is gone. A player can also go into
+  a .zip: the path then goes on behind it (`.../set.zip/a.iso`), and reading that is up to your program.
+- While it runs, `pinedra_osd.py wait osd.txt` prints `game=/path` when the player picks a file. The driver
+  has no call for it, as the path doesn't go through the core.
+- MiSTer keeps the last pick by itself, without "Save settings", so the next start has it. It opens the
+  file but neither MiSTer nor the core reads it, however large it is.
+- A game has up to four such lines, and they take none of the 38 bits of options and actions. The
+  player can pick a file, not a folder.
+
+An engine that has to be started again for another game can leave that to its start script. This one runs in
+bash, and the engine has to end when it gets SIGTERM:
+
+```sh
+game=$PND_OSD_GAME
+while :; do
+    ./engine "$game" & pid=$!
+    new=
+    while kill -0 $pid 2> /dev/null; do
+        line=$(python3 pinedra_osd.py wait osd.txt 2) || continue      # 2 seconds without a change
+        case "$line" in game=/*) new=${line#game=}; kill $pid; break ;; esac
+    done
+    wait $pid; status=$?
+    [ -n "$new" ] || exit $status
+    game=$new
+done
+```
 
 **Where the choices are kept.** They are the OSD's own, as on any MiSTer core: MiSTer keeps them
 for your game's name when the player picks "Save settings" in the OSD, and loads them with the

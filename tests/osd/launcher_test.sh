@@ -34,6 +34,11 @@ printf 'P1,Video;\nP1O[7],Aspect ratio,Original,Full screen;\n' > "$T/osd_video.
 ok "osd_video.txt beside the launcher follows the game's lines" '[ "$(txt)" = "O[26:25],Detail,Low,Medium,High;O[27],Mode,Arcade,Story;R[28],Insert coin;P1,Video;P1O[7],Aspect ratio,Original,Full screen;" ]'
 out=$( osd_lines "$T/nothing.txt" 2>&1; env | grep -c "^PND_OSD_[A-LN-Z]" )
 ok "a file that is not there: said, the program starts without" 'echo "$out" | grep -q "is not there" && [ "$(echo "$out" | tail -1)" = 0 ]'
+mkdir -p "$T/tmp" "$T/media/fat/config" "$T/media/fat/games/E"
+printf 'game = Load game: *.iso\n' > "$T/pick.txt"; printf E > "$T/tmp/CORENAME"
+f="$T/media/fat/games/E/it's \$(touch ran) \`touch ran\` = 1.iso"; touch "$f"; printf '%s\0\0' "$f" > "$T/media/fat/config/E.s0"
+out=$( export PINEDRA_OSD_BASE=$T; osd_lines "$T/pick.txt" > /dev/null 2>&1; printf %s "$PND_OSD_GAME" )
+ok "a picked file's path arrives as it is, and nothing in it is run" '[ "$out" = "$f" ] && [ ! -e ran ]'
 printf 'a = One; two\n' > "$T/bad.txt"
 out=$( osd_lines "$T/bad.txt" 2>&1; env | grep -c "^PND_OSD_[A-LN-Z]" )
 ok "a file with a mistake: said with its line, the program starts without" 'echo "$out" | grep -q "bad.txt line 1" && echo "$out" | grep -q "no OSD lines" && [ "$(echo "$out" | tail -1)" = 0 ]'

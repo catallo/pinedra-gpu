@@ -107,6 +107,41 @@ wait
 $P wait "$T/pages.txt" 0.3 > "$T/w"; st=$?
 ok "wait ends with status 1 when nothing happens" '[ $st = 1 ] && [ ! -s "$T/w" ]'
 
+# a file: main's image slot, the path it keeps in config/<name>.s0
+export PINEDRA_OSD_BASE=$T
+mkdir -p "$T/tmp" "$T/media/fat/config" "$T/media/fat/games/My Engine/sub" "$T/media/usb0/games/My Engine"
+printf 'My Engine' > "$T/tmp/CORENAME"
+G="$T/media/fat/games/My Engine" S="$T/media/fat/config/My Engine.s0"
+touch "$G/A game's \$(x) & more.iso" "$G/sub/two.zip" "$T/media/usb0/games/My Engine/usb.iso"
+keep() { python3 -c "import sys; open(sys.argv[1],'wb').write(sys.argv[2].encode().ljust(1024,b'\\0'))" "${2:-$S}" "$1"; }
+printf 'game = Load game: *.iso, *.zip\nmode = Mode: A, B\n[More]\ndisk = Second disk: *.d, *.img\n' > "$T/pick.txt"
+ok "a file's line, the extensions in threes, a second one on a page" \
+   '[ "$($P text "$T/pick.txt" 2> /dev/null)" = "SC0,ISOZIP,Load game;O[25],Mode,A,B;P2,More;P2SC1,D  IMG,Second disk;" ]'
+gone() { $P env "$T/pick.txt" | grep "^PND_OSD_GAME="; }
+ok "nothing picked yet: an empty value" '[ "$(gone)" = PND_OSD_GAME= ]'
+keep "games/My Engine/A game's \$(x) & more.iso"
+ok "the picked file's full path, its characters as they are" '[ "$(gone)" = "PND_OSD_GAME=$G/A game'"'"'s \$(x) & more.iso" ]'
+ok "a file has no place in the driver's table" '$P env "$T/pick.txt" | grep -qx "PND_OSD_MAP=mode:25:1:2"'
+keep "../usb0/games/My Engine/usb.iso"
+ok "a file on a USB drive" '[ "$(gone)" = "PND_OSD_GAME=$T/media/usb0/games/My Engine/usb.iso" ]'
+keep "$G/sub/two.zip/inside.iso"
+ok "a file inside a .zip" '[ "$(gone)" = "PND_OSD_GAME=$G/sub/two.zip/inside.iso" ]'
+keep "games/My Engine/deleted.iso"
+ok "a file that is gone: an empty value" '[ "$(gone)" = PND_OSD_GAME= ]'
+keep "$(printf 'games/My Engine/sub/two.zip\nPND_OSD_MODE=1')"
+ok "a line break in the path: an empty value" '[ "$(gone)" = PND_OSD_GAME= ]'
+( sleep 0.4; keep "games/My Engine/sub/two.zip" ) &
+ok "wait prints a pick" '[ "$($P wait "$T/pick.txt" 5)" = "game=$G/sub/two.zip" ]'
+wait
+( sleep 0.4; keep "games/My Engine/sub/two.zip" ) &
+ok "... also when it is the same file again" '[ "$($P wait "$T/pick.txt" 5)" = "game=$G/sub/two.zip" ]'
+wait
+( sleep 0.3; : > "$S"; sleep 0.3; keep "" ) &
+ok "... and that the player took it out, not main's file half written" '[ "$($P wait "$T/pick.txt" 5)" = "game=" ]'
+wait
+rm "$T/tmp/CORENAME"
+ok "no core's name: an empty value" '[ "$(gone)" = PND_OSD_GAME= ]'
+
 # the level: the word at +0xC0 counts only while it repeats the tag and the level, else the tag decides
 lev() { mem; w64 0x10 "$1"; w64 0xC0 "$2"; $P put "$T/short.txt" > /dev/null 2>&1; [ "$(r32 0x60)" = "$3" ]; }
 ok "the GL core of level 22 without the word" 'lev 0x0000001652444E50 0 00010000'
@@ -125,6 +160,10 @@ ok "a semicolon" 'bad_file "a = One; two\n" "no ;"'
 ok "one choice alone" 'bad_file "a = Label: Only\n" "two choices"'
 ok "a line too long for the OSD" 'bad_file "a = ABCDEFGHIJKLMNOPQRST: No, Seven77\n" "longer than"' 
 ok "a label and a choice of 26 characters together fit" 'printf "a = ABCDEFGHIJKLMNOPQRST: No, Six666\n" > "$T/fit.txt"; $P text "$T/fit.txt" > /dev/null 2>&1'
+ok "an extension of four letters" 'bad_file "a = Game: *.iso, *.jpeg\n" "up to three"'
+ok "extensions and choices mixed" 'bad_file "a = Game: *.iso, Off\n" "up to three"'
+ok "a file's line too long for the OSD" 'bad_file "a = Choose the game: *.iso, *.img, *.zip\n" "longer than"'
+ok "a fifth file" 'bad_file "a = A: *.x\nb = B: *.x\nc = C: *.x\nd = D: *.x\ne = E: *.x\n" "at most 4"'
 ok "a line that is none of the four kinds" 'bad_file "just words\n" "not \"name"'
 ok "more bits than a game has" 'bad_file "$(for i in $(seq 1 39); do printf "a$i = Line $i\\\\n"; done)" "no bits left"'
 ok "38 actions fit" 'printf "%b" "$(for i in $(seq 1 38); do printf "a$i = L$i\\\\n"; done)" > "$T/38.txt"; $P text "$T/38.txt" 2> /dev/null | grep -q "R\[62\],L38;$"'

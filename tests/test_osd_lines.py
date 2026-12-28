@@ -34,12 +34,18 @@ GAME = """detail = Detail: Low, Medium, High
 refresh = Refresh rate: 60 Hz, 50 Hz
 -
 coin = Insert coin
+game = Load game: *.iso, *.zip
 [Sound]
 music = Music: On, Off
 test = Sound test
 [Extras]
 cheat = Big heads: Off, On
 """
+
+
+def title(item):
+    """What the OSD shows of an item: a file's (SC0,ISO,Label) stands behind its extensions."""
+    return item.split(",")[2 if item.startswith("SC") else 1]
 
 
 def test_the_strings_two_parts():
@@ -76,8 +82,8 @@ def test_main_takes_the_line_it_draws():
             whole = head + out
             assert main_menu.in_step(whole) is None, "%s: %s" % (name, main_menu.in_step(whole))
             lines = [i for i, can in main_menu.drawn(whole, 0, 3) if can]
-            assert [i.split(",")[1] for i in lines[-5:]] == ["Detail", "Refresh rate", "Insert coin", "Sound", "Extras"] or \
-                [i.split(",")[1] for i in lines[:6]][-6:] == ["Detail", "Refresh rate", "Insert coin", "Sound", "Extras", "Video"], \
+            assert [title(i) for i in lines[-6:]] == ["Detail", "Refresh rate", "Insert coin", "Load game", "Sound", "Extras"] or \
+                [title(i) for i in lines[:7]][-7:] == ["Detail", "Refresh rate", "Insert coin", "Load game", "Sound", "Extras", "Video"], \
                 "%s: %s" % (name, lines)
             assert [i.split(",")[1] for i, can in main_menu.drawn(whole, 2) if can] == ["Music", "Sound test"], name
     # the layout a first test core had, with the buttons' names, the version and a filling item before the game's

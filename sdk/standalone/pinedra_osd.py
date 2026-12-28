@@ -3,7 +3,8 @@
 
     pinedra_osd.py put  osd.txt [--rest FILE]   put the game's lines into the core's menu, print the values
     pinedra_osd.py env  osd.txt                 print the values alone, as NAME=number lines
-    pinedra_osd.py wait osd.txt [SECONDS]       wait for a change: prints "name=number", or "name" for an action
+    pinedra_osd.py wait osd.txt [SECONDS]       wait for a change: prints "name=number", "name" for an action,
+                                                "name=/path" for a file
     pinedra_osd.py text osd.txt [--rest FILE]   print the menu text the file makes, and its length (runs anywhere)
     pinedra_osd.py clear [--rest FILE]          take the game's lines out again
 
@@ -12,6 +13,7 @@ The file, one line each:
     detail   = Detail: Low, Medium, High     an option: its name, what the OSD shows, its choices (the first
                                              is the one a new player has)
     coin     = Insert coin                   an action: the OSD closes and the game is told once
+    game     = Load game: *.iso, *.zip       a file: the player picks one in MiSTer's file browser
     [Sound]                                  the lines after this one on a page of their own, called Sound
     -                                        a separating line
     # ...                                    a comment
@@ -20,6 +22,12 @@ A name is letters, digits and _ . "put" and "env" print PND_OSD_<NAME>=<number o
 option, which a start script takes with export, and PND_OSD_MAP and PND_OSD_PULSED, by which the driver's
 pnd_gl_osd_value and pnd_gl_osd_pressed find the lines while the program runs. MiSTer keeps the choices when the player picks
 "Save settings" in the OSD (its own settings file for the game's name), and they are there at the game's next start before any line is.
+
+A file: MiSTer's browser starts in games/<the game's name>, on the card or a USB drive, and shows the files with these
+extensions (up to three characters each). MiSTer keeps the path of the file picked in config/<the game's name>.s0
+(.s1 for the file's second such line, up to .s3). "put" and "env" print it as PND_OSD_<NAME>=/path, with nothing
+behind the = when none was picked or the file is gone. The file itself is not read, by MiSTer or by the core. MiSTer
+keeps the last pick without "Save settings".
 
 Options and actions take the option word's bits from 25 up in the file's order (38 in all): add new lines at
 the end of the file and the choices players saved keep their meaning.
@@ -49,6 +57,9 @@ DRAWN = 'PFSTRtrOo'       # the kinds of item main's menu draws as a line one ca
 HIDE = 0x45444948         # +0x60 [63:32]: the tag that makes the word count
 FIRST_BIT, LAST_BIT = 25, 62
 WIDTH = 28                # the OSD's line: a blank, the label, a colon, blanks, the choice (main's menu.cpp)
+FILES = 4                 # lines that pick a file: main's image slots 0 to 3
+BASE = os.environ.get('PINEDRA_OSD_BASE', '')      # a test's folder in place of /
+CARD = BASE + '/media/fat'                         # what a path main keeps is relative to
 NEED = 22                 # the interface level that takes a program's lines
 RESERVED = ('map', 'pulsed', 'file', 'mem', 'force')
 
@@ -59,8 +70,8 @@ class Bad(Exception):
 
 def parse(path):
     """-> list of entries: ('opt', name, label, [choices], lo, hi, page) | ('act', name, label, bit, page) |
-    ('sep', page) | ('page', number, title)"""
-    out, names, bit, page, pages = [], set(), FIRST_BIT, 0, 1
+    ('file', name, label, [extensions], slot, page) | ('sep', page) | ('page', number, title)"""
+    out, names, bit, page, pages, slot = [], set(), FIRST_BIT, 0, 1, 0
     for n, raw in enumerate(open(path, encoding='ascii', errors='strict'), 1):
         line = raw.strip()
         where = '%s line %d' % (os.path.basename(path), n)
@@ -94,6 +105,17 @@ def parse(path):
         if ':' in text:
             label, rest = (s.strip() for s in text.split(':', 1))
             choices = [c.strip() for c in rest.split(',')]
+            if label and ',' not in label and any(c.startswith('*.') for c in choices):
+                if not all(re.fullmatch(r'\*\.[A-Za-z0-9]{1,3}', c) for c in choices):
+                    raise Bad('%s: a file is "Label: *.iso, *.zip", extensions of up to three letters or digits' % where)
+                exts = [c[2:].upper() for c in choices]
+                if len(' %s *.%s' % (label, ','.join(exts))) > WIDTH:
+                    raise Bad('%s: "%s" and its extensions are longer than the OSD\'s line' % (where, label))
+                if slot >= FILES:
+                    raise Bad('%s: at most %d lines that pick a file' % (where, FILES))
+                out.append(('file', name, label, exts, slot, page))
+                slot += 1
+                continue
             if not label or ',' in label or len(choices) < 2 or not all(choices):
                 raise Bad('%s: an option is "Label: Choice, Choice" with two choices or more' % where)
             if max(len(label) + len(c) for c in choices) > WIDTH - 2:
@@ -151,6 +173,8 @@ def compose(entries, rest=''):
         elif e[0] == 'opt':
             rng = '%d' % e[4] if e[4] == e[5] else '%d:%d' % (e[5], e[4])
             t += '%sO[%s],%s,%s;' % (p, rng, e[2], ','.join(e[3]))
+        elif e[0] == 'file':                      # main reads the extensions in threes
+            t += '%sSC%d,%s,%s;' % (p, e[4], ''.join(x.ljust(3) for x in e[3]).rstrip(), e[2])
         else:
             t += '%sR[%d],%s;' % (p, e[3], e[2])
     t += rest
@@ -182,6 +206,48 @@ def values(entries, word):
             v = word >> e[4] & ((1 << (e[5] - e[4] + 1)) - 1)
             out.append((e[1], v if v < len(e[3]) else 0))
     return out
+
+
+def config_file(slot):
+    """Where main keeps the path picked on image slot `slot`: by the name the core runs under."""
+    try:
+        name = open(BASE + '/tmp/CORENAME', encoding='utf-8', errors='surrogateescape').read()
+    except OSError:
+        return None
+    name = name.strip('\0\r\n')
+    return '%s/config/%s.s%d' % (CARD, name, slot) if name and '/' not in name else None
+
+
+def picked(slot):
+    """-> (the file's time, the path): what main keeps for the slot. '' : nothing picked, or the file is gone.
+    None in place of both while main is writing."""
+    path = config_file(slot)
+    try:
+        with open(path or '', 'rb') as f:
+            raw, when = f.read(), os.fstat(f.fileno()).st_mtime_ns
+    except OSError:
+        return 0, ''
+    if not raw:
+        return None
+    p = raw.split(b'\0')[0].decode('utf-8', 'surrogateescape')
+    if not p or '\n' in p or '\r' in p:
+        return when, ''
+    p = os.path.normpath(os.path.join(CARD, p))
+    return when, p if there(p) else ''
+
+
+def there(p):
+    """The file, or the .zip that main's browser went into (its path then goes on behind the .zip)."""
+    if os.path.isfile(p):
+        return True
+    i = p.lower().find('.zip/')
+    return i > 0 and os.path.isfile(p[:i + 4])
+
+
+def say(line):
+    """A line to stdout, its bytes as the card has them (a file's name may be in any encoding)."""
+    sys.stdout.buffer.write(line.encode('utf-8', 'surrogateescape') + b'\n')
+    sys.stdout.buffer.flush()
 
 
 class Core:
@@ -269,11 +335,18 @@ def main():
                 print('this core shows no lines of a game: every option at its first choice', file=sys.stderr)
                 for name, _ in values(entries, 0):
                     print('PND_OSD_%s=0' % name.upper())
+                for e in entries:
+                    if e[0] == 'file':
+                        print('PND_OSD_%s=' % e[1].upper())
                 return 0
         if cmd in ('put', 'env'):
             able = core.able()
             for name, v in values(entries, core.r64(0x2010) if able else 0):
                 print('PND_OSD_%s=%d' % (name.upper(), v))
+            sys.stdout.flush()
+            for e in entries:
+                if e[0] == 'file':
+                    say('PND_OSD_%s=%s' % (e[1].upper(), (picked(e[4]) or (0, ''))[1] if able else ''))
             if able:
                 print('PND_OSD_MAP=%s' % table(entries))
                 print('PND_OSD_PULSED=0x%016x' % core.r64(0x2018))
@@ -282,6 +355,8 @@ def main():
         end = time.time() + float(args[2]) if len(args) > 2 else None
         w0, p0 = core.r64(0x2010), core.r64(0x2018)
         v0 = dict(values(entries, w0))
+        files = {e[1]: e[4] for e in entries if e[0] == 'file'}
+        f0 = {name: picked(slot) or (0, '') for name, slot in files.items()}
         while end is None or time.time() < end:
             w, p = core.r64(0x2010), core.r64(0x2018)
             for e in entries:
@@ -291,6 +366,11 @@ def main():
             for name, v in values(entries, w):
                 if v != v0[name]:
                     print('%s=%d' % (name, v))
+                    return 0
+            for name, slot in files.items():
+                f = picked(slot)
+                if f and f != f0[name]:           # a new pick, also of the same file
+                    say('%s=%s' % (name, f[1]))
                     return 0
             time.sleep(0.05)
         return 1
