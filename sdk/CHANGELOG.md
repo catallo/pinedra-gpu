@@ -30,6 +30,9 @@ still at 0.5: version 1.0.0 is the one that freezes `pinedra.h`.
 - **SDL2 on Pinedra GPU SPEC VR2:** a program that draws with that core by itself gets its window, keyboard, mouse,
   controllers and sound from SDL. Before, SDL knew the GL core and the ES2 core alone. There is no OpenGL on that core,
   and SDL says so when it is asked for one.
+- **Controllers and keyboard at the first start after power-on:** SDL could take what happened to lie in memory for the
+  core's count of input events, and then passed nothing on for the first 256 events (128 presses). Such a program looked
+  dead to its buttons, and worked at the next start. The mend is in `libSDL2-2.0.so.0`, no program needs a change.
 
 ## 0.5.86 (2026-12-26)
 
