@@ -2,7 +2,7 @@
 
 For programs that open the GPU themselves, without SDL: emulators with a video layer of their
 own, decompilations, tools. A program on SDL2 needs none of these. They are the GL core's driver's:
-on the ES2 core a program without SDL uses EGL (`12-opengl-es2.md`).
+on the ES2 core a program without SDL uses EGL ([`12-opengl-es2.md`](12-opengl-es2.md)).
 
 ```c
 #include "pinedra.h"
@@ -67,7 +67,7 @@ nothing can disturb the next core), and asks the program to end with SIGTERM.
 
 A program that ends by itself with status 0 gets MiSTer's menu back (your daemon loads it). What
 happens on any other status is up to the daemon: the SDK's launcher writes it into its log and
-loads the menu too (`08-shipping.md`, "Starting your program").
+loads the menu too ([`08-shipping.md`](08-shipping.md), "Starting your program").
 
 ## Threads
 
@@ -75,4 +75,4 @@ The driver runs a thread of its own on the ARM's second core and records your GL
 queue for it. Make all GL calls from one thread (the one that opened the context). Your program
 may use the second core too, but the driver thread competes with it: on a two-core ARM a program
 with two busy threads of its own and the driver is short of a core (`PND_THREAD=0` runs the driver
-in your thread instead, `06-environment.md`).
+in your thread instead, [`06-environment.md`](06-environment.md)).

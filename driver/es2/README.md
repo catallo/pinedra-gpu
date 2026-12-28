@@ -1,6 +1,6 @@
 # The ES2 profile's driver
 
-OpenGL ES 2.0, ES 1.1 and desktop OpenGL 2.1 for the ES2 profile's core (`doc/SPEC_ES2.md`): a Gallium driver,
+OpenGL ES 2.0, ES 1.1 and desktop OpenGL 2.1 for the ES2 profile's core ([`doc/SPEC_ES2.md`](../../doc/SPEC_ES2.md)): a Gallium driver,
 pinedra, inside Mesa 21.3.9. Programs get a context through EGL; a pbuffer of the surfaceless platform is the screen,
 and `eglSwapBuffers` shows it. The core's session claim, lost-core watch, command ring, fences and display go through
 the device layer that the GL driver uses too (`driver/src/dev.c`, `dev_open_es2`). The GL driver (`libGL.so.1`) stays
@@ -39,7 +39,7 @@ export LD_LIBRARY_PATH=$DIR LIBGL_DRIVERS_PATH=$DIR EGL_PLATFORM=surfaceless LIB
 
 On a core that is not of the ES2 profile the driver is not there, and Mesa draws with softpipe on the CPU. Programs
 written for SDL2 need nothing of this: the runtime's SDL2 (`ports/runtime`) makes the context through EGL when the ES2
-core is loaded, and sets `GALLIUM_DRIVER` itself (`doc/SDL2.md`, "On the ES2 profile's core").
+core is loaded, and sets `GALLIUM_DRIVER` itself ([`doc/SDL2.md`](../../doc/SDL2.md), "On the ES2 profile's core").
 
 ## The checks
 
@@ -86,7 +86,7 @@ if an earlier draw compacted its output.
 | `PND_ES2_THREAD=1` | The driver in a thread of its own on the second CPU, for games with many vertices. `PND_ES2_THREAD_CPU`, `PND_ES2_THREAD_NICE`: its CPU and priority (1, -10) |
 | `PND_ES2_VSYNC=n` | The screen's refreshes a picture waits for, 0 to 4; 1 without it, `0`: none. A number: a word such as `no` or `false` counts as not set. With `0` every frame is drawn into the framebuffer on the screen, which shows parts of two frames (tearing, in whole tiles); a program's interval of 0 and `PND_VSYNC=0` do the same. For programs that use EGL themselves: SDL sets the program's own interval with the context (`pnd_es2_swap_interval`; 0 unless the program asks for one) |
 | `PND_VSYNC=n` | The same, over `PND_ES2_VSYNC` and the program's interval, as with the GL driver (Pinedra Collection's Vertical sync: Off 0, On 1) |
-| `PND_HZ=n` | A fixed frame rate, 25 to 100, decimals too: the screen's mode at that rate, at twice it under 45, and every picture waits for one refresh of it, two under 45, unless `PND_VSYNC=0`. Which TVs take which rate, and the 1080p mode it needs, are as with the GL driver (`sdk/docs/06-environment.md`; `mf_rate.c`) |
+| `PND_HZ=n` | A fixed frame rate, 25 to 100, decimals too: the screen's mode at that rate, at twice it under 45, and every picture waits for one refresh of it, two under 45, unless `PND_VSYNC=0`. Which TVs take which rate, and the 1080p mode it needs, are as with the GL driver ([`sdk/docs/06-environment.md`](../../sdk/docs/06-environment.md); `mf_rate.c`) |
 | `PND_VRR=1` | Pictures are shown when they are finished (variable refresh), on a TV that names a FreeSync range; `PND_VRR_MIN` (49): the lowest rate. Not beside `PND_HZ` |
 | `PND_ES2_SCALER=1` | Leave enlarging to the core's scaler: a window's picture that is one whole texture, drawn before by the program, enlarged by a whole number with the nearest pixel, is not drawn; the screen shows the texture. From the second such picture on that takes no frame of its own: the end of the texture's frame waits for the swap, so the GPU can prepare the next picture while it draws this one. Saves 3.4 ms at 640 x 360. The picture is the same while MiSTer's video filter is off (nearest pixels) and the window has the screen's ratio as before; with a filter, or on the analog output, the size changes between such pictures and drawn ones. `2` also says why a picture does not qualify. Off by default |
 | `PND_SAFE=n` | The CRT's visible area, percent (without it the core's OSD's, as for the OpenGL driver): a window of 640 x 480 or 320 x 240 reduced by it (the start script passes it, `pinedra_area.h`) gets that size's framebuffer, itself unscaled in the middle, black around it. Unlike the OpenGL driver a 640 x 480 window is not drawn reduced |

@@ -5,9 +5,9 @@ Draft 5, 2026-12-16 ([issue #10](https://github.com/catallo/pinedra-gpu/issues/1
 **Pinedra GPU SPEC ES2** ("the profile" below) is an optional second build of Pinedra GPU for OpenGL ES 2.0. A
 program runs for every pixel, in place of the texture environment, fog and alpha test. The GL core stays the default, and nothing here changes it.
 
-This document says what differs from `doc/SPEC.md`. `SPEC §n` is a section there, and `§n` one here. **What is
-not mentioned is as in `SPEC.md`.** The model `model/pinedra/es2/` is the executable form of this text, as
-`model/pinedra/` is of `SPEC.md`.
+This document says what differs from [`doc/SPEC.md`](SPEC.md). `SPEC §n` is a section there, and `§n` one here. **What is
+not mentioned is as in [`SPEC.md`](SPEC.md).** The model `model/pinedra/es2/` is the executable form of this text, as
+`model/pinedra/` is of [`SPEC.md`](SPEC.md).
 
 Status of each part:
 
@@ -20,7 +20,7 @@ Status of each part:
 
 ## 1. What stays and what goes
 
-| `SPEC.md` | In the profile |
+| [`SPEC.md`](SPEC.md) | In the profile |
 |---|---|
 | §2 conventions, §4.1 to 4.5 host and frame model, §5.1 screen space, §5.3 pixel data | kept |
 | §7.1 ring, §7.2 packets, §7.3 registers | kept, with additions (§3.3, §4 to §7) |
@@ -38,7 +38,7 @@ Status of each part:
 Registers 0x08, 0x0B, 0x0D to 0x17 and 0x1B (`ALPHA_TEST`, `LOGIC_OP`, `FOG`, `FOG_COLOR`, `MULTISAMPLE`,
 `TEXENV*`, `FB_CONFIG`) are **reserved**: a write has no effect.
 
-Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the GL core.
+Section 3.4 of [`SPEC.md`](SPEC.md) excludes programs for pixels. That stays true for the GL core.
 
 ## 2. Numbers (built)
 
@@ -199,13 +199,13 @@ Section 3.4 of `SPEC.md` excludes programs for pixels. That stays true for the G
 - What an output holds that the program does not write for a vertex is not defined.
 - The packet is done when the last vertex is in memory.
 
-**The record** of a triangle in the bin heap (`CORE.md` §3.2) has 12 + 2n words for n components of varyings in all,
+**The record** of a triangle in the bin heap ([`CORE.md`](CORE.md) §3.2) has 12 + 2n words for n components of varyings in all,
 0 to 32, filled up with zeros to lines of eight words. That is 2 to 10 lines. Its entry in a tile's list has the lines in
 `[3:0]` and in `[5:4]` the padding at the end, in pairs of words, which the renderer does not read.
 
 | Word | Content |
 |---|---|
-| 0 | as `CORE.md` §3.1, but bits 8 and 9 are 0, `[56]` is 1 for a front face, and `[62:57]` is n |
+| 0 | as [`CORE.md`](CORE.md) §3.1, but bits 8 and 9 are 0, `[56]` is 1 for a front face, and `[62:57]` is n |
 | 1 | `[11:0]` and `[23:12]` as in the GL core, the rest 0 |
 | 2 to 7 | the edges, as in words 3 to 8 of the GL core |
 | 8, 9 | Z |
@@ -319,7 +319,7 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
   core. `[63:32]`, the level, starts at 1 for the profile. Level 2 added the derivatives of §3.2; on level 1 they give
   1 / x and 1 / sqrt(abs(x)). Level 3 added the dot product of §3.2; on level 2 it gives a derivative. Level 4 added MIN and MAX blending (§6); before it, equation 3 gives `D·fd − S·fs`. Level 5 added the clear map of §7; before it, `SET_CLEAR_MAP` is a bad packet. Level 6 added its signatures; before it, `SIGS` is not looked at. Level 7 added the texels of §3.4. Level 8 added the fraction of §3.2 and the narrow instructions of §3.3; before it, `SCL` 7 gives a dot product, and `nn` and `SHADER_SIZE` `[25]` are not looked at. Level 9 let the varying of such a texel stay (§3.4). Level 10 added the narrow `END` of §3.3; before it, an `END` that is marked as narrow gives wrong colours. Level 11 added the vertex programs of §4.1; before it, `VERTS` is a bad packet. The version at 0x58 is written as in the GL core, but the number is the profile's own, from 1.0.0 (level 10; 1.1.0 is level 11): `ES2_VER_*` in `fpga/own/pinedra_top.sv`, the same as its OSD's V line. A core of the profile built before says the GL core's, 1.6.3.
   The level is the profile's driver's alone. What the core shares with the GL core has the GL core's level of the
-  shared files it was built with, its interface level, and that is what every other program asks for (`CORE.md` §6,
+  shared files it was built with, its interface level, and that is what every other program asks for ([`CORE.md`](CORE.md) §6,
   "Levels"): 21 at levels 1 to 10, which do not write it, and 22 at level 11, the first with the word at 0xC0. A build
   with newer shared files raises the profile's level too.
 - **Macro:** **`PND_ES2`**, in the way of `PND_CLK125`. The project's file list chooses the modules, and the
@@ -347,8 +347,8 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 - **Shared modules** that differ for the profile have a parameter for what differs. With its default they are the GL
   core's. No shared file of the GL core's model has changed.
   - `rtl/core/cmd_proc.sv`, `ES2` = 1: it writes the tag above, and the address of `SET_DEPTH`, the clear map and the
-    bits of §7 into the frame descriptor (`CORE.md` §1). It keeps registers 0x40 to 0x47 and writes them into words 24 to 27 of the state snapshot
-    (`CORE.md` §4), which are 0 in the GL core. Words 0 to 23 are the same in both. A write to any other register
+    bits of §7 into the frame descriptor ([`CORE.md`](CORE.md) §1). It keeps registers 0x40 to 0x47 and writes them into words 24 to 27 of the state snapshot
+    ([`CORE.md`](CORE.md) §4), which are 0 in the GL core. Words 0 to 23 are the same in both. A write to any other register
     number from 0x20 has no effect. A snapshot has 64 words here: texture units 2 to 7 are words 32 to 55, the rest
     is 0. The space for snapshots is the same, so a frame has at most 2,048. For a `DRAW` it adds up the components
     (`x_comps`).
@@ -361,7 +361,7 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
   early depth rejection, resolve and write engine have the text of the GL core's as far as possible, so that the two can
   be compared. `pixel_lane` stands where the GL core has `tile_pixel_lane`.
 - `rtl/es2/tile_fetch.sv` in place of `rtl/core/rec_fetch.sv`: it gives the sequencer the same commands and words, but
-  reads the tile table in bursts and up to four tiles' lists ahead of the records (`TIMING.md`). A snapshot here is 19
+  reads the tile table in bursts and up to four tiles' lists ahead of the records ([`TIMING.md`](TIMING.md)). A snapshot here is 19
   groups of three words, one every 512 bytes.
 - `sh_scalar` reads its table from `sh_scalar.hex`, which the model writes, and `setup_prog` its program from
   `setup_prog.hex`, which `rtl/es2/setup_prog.py` writes. Neither is in Git.
@@ -391,7 +391,7 @@ warning. The model used there is the C version in `model/es2_c/`.
   miss setup by 0.037, 0.123 and 0.587 ns.
 - Level 11 (2026-12-24), at 125 MHz: 38,830 to 38,939 ALMs (93 %), 100 DSP blocks, about 547 memory blocks (99 %), for the three of six
   seeds that meet all corners: 6 (0.080 ns), 4 (0.079 ns) and 11 (0.038 ns). Seeds 3 and 2 miss a hold by 0.064 and 0.095 ns, 1 misses
-  setup by 1.015 ns. `ES2_VERTEX.md` has what was made smaller for it, and the times.
+  setup by 1.015 ns. [`ES2_VERTEX.md`](ES2_VERTEX.md) has what was made smaller for it, and the times.
   With the interface level at 0xC0 (core 1.1.0): two of five seeds meet every corner, 6 by 0.030 ns at 39,029 ALMs and 4 by
   0.013 ns at 38,984; 9, 11 and 2 miss by 0.001, 0.075 and 0.126 ns.
   With early rejection for EQUAL three of the five meet every corner: 2 by 0.047 ns at 39,002 ALMs, 11 by 0.025 ns at 38,962 and

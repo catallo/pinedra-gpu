@@ -5,7 +5,7 @@ the stubs listed below), set
 against OpenGL 1.0 to 1.5 as Mesa's `GL/gl.h` and `GL/glext.h` declare them. A function the
 driver does not export is not there: a program that calls it fails to link (or gets NULL from
 `pnd_gl_get_proc`, `SDL_GL_GetProcAddress`). Some exported functions accept only part of what
-OpenGL allows; `docs/03-opengl.md` says where.
+OpenGL allows; [`docs/03-opengl.md`](03-opengl.md) says where.
 
 **392 of OpenGL 1.0 to 1.5's 486 functions.**
 
@@ -80,7 +80,7 @@ driver has for the programs that call them:
 
 ## The driver's own calls
 
-`include/pinedra.h` declares the ones that are part of the SDK (`docs/05-driver-calls.md`);
+`include/pinedra.h` declares the ones that are part of the SDK ([`docs/05-driver-calls.md`](05-driver-calls.md));
 the library exports more, which Pinedra's own programs use: they may change.
 
 `pnd_gl_close`, `pnd_gl_core_gone`, `pnd_gl_core_version`, `pnd_gl_cpu_mhz`, `pnd_gl_cpu_set`, `pnd_gl_create`, `pnd_gl_crt_mix`, `pnd_gl_destroy`, `pnd_gl_extent`, `pnd_gl_gen_textures_given`, `pnd_gl_get_proc`, `pnd_gl_get_stats`, `pnd_gl_hdr`, `pnd_gl_hud`, `pnd_gl_hud_keys`, `pnd_gl_open`, `pnd_gl_osd_pressed`, `pnd_gl_osd_value`, `pnd_gl_position`, `pnd_gl_preserve`, `pnd_gl_resize`, `pnd_gl_safe`, `pnd_gl_set_refresh`, `pnd_gl_swap`, `pnd_gl_swap_interval`, `pnd_gl_swap_now`, `pnd_gl_tv_range`, `pnd_gl_unsupported`

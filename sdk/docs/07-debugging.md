@@ -82,7 +82,7 @@ ssh while your program runs):
   stays until the next restart). Your program's own clock comes from `PND_CPU_MHZ`.
 - `sdl_input_test [SECONDS]`: prints the keyboard, text, mouse and controller events SDL gets.
 - `sdl_audio_test [RATE [SECONDS]]`: plays a 440 Hz tone through SDL's audio.
-- `sdl_2d_bench`, `sdl_2d_test MODE`: 2D speed (`10-2d.md`).
+- `sdl_2d_bench`, `sdl_2d_test MODE`: 2D speed ([`10-2d.md`](10-2d.md)).
 
 The SDL ones need `LD_LIBRARY_PATH` set to a copy of the SDK's `lib/`.
 
