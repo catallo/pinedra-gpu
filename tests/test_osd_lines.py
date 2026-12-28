@@ -146,3 +146,17 @@ def test_the_drivers_calls():
                         os.path.join(ROOT, "driver", "src", "osd.c")], check=True)
         r = subprocess.run([exe], capture_output=True, text=True)
         assert r.returncode == 0 and r.stdout.strip().endswith("PASS"), r.stdout
+
+
+def test_the_drivers_calls_without_the_core():
+    cc = shutil.which("cc") or shutil.which("gcc")
+    if not cc:
+        print("  (no C compiler: skipped)")
+        return
+    with tempfile.TemporaryDirectory() as d:
+        exe = os.path.join(d, "osdlosttest")
+        subprocess.run([cc, "-std=gnu11", "-O1", "-pthread", "-o", exe,
+                        os.path.join(ROOT, "driver", "tools", "osdlosttest.c"),
+                        os.path.join(ROOT, "driver", "src", "osd.c")], check=True)
+        r = subprocess.run([exe], capture_output=True, text=True)
+        assert r.returncode == 0 and r.stdout.count("PASS") == 2, r.stdout + r.stderr

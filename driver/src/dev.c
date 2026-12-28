@@ -76,6 +76,8 @@ struct pnd_dev {
     unsigned clk_mhz;           /* the core's clock (0x58 [63:48], 0 there: 100 MHz; dev_core_mhz) */
     uint32_t owner;             /* this program's claim at PND_OWNER */
     volatile int lost;          /* the core is gone or another program's: nothing reaches it any more (core_lost) */
+    uint64_t osd_word[2];       /* the OSD's two words as read last (dev_osd_word), and which were */
+    unsigned char osd_read[2];
     uint32_t lost_fence;        /* ... and the fence reads as the latest one waited for */
     /* the core's count of its screen's refreshes as last read (beat_check) */
     int beat_have;
@@ -461,9 +463,13 @@ int dev_osd_area(pnd_dev *d)
 /* the OSD's option word (WHICH 0: the control block's 0x2010, hps_io's status[63:0]) or the word of
  * its pulsed lines (1: 0x2018, a bit flips each time its line is chosen), for a game's own lines
  * (osd.c). The core writes a word's halves together and a program reads them one after the other:
- * read until two looks agree (three at most). 0 in emulation */
-uint64_t dev_osd_word(pnd_dev *d, int which)
+ * read until two looks agree (three at most). Once the core is gone its memory reads as zeros
+ * (core_gone_now), which are no choice of the player's: the word stays as it was read last. Asked
+ * after the read, as core_gone is set before the memory is taken away. 0 without a word: in
+ * emulation, and when the core went before the first read */
+int dev_osd_word(pnd_dev *d, int which, uint64_t *w)
 {
+    which = !!which;
     if (d->emulate)
         return 0;
     volatile uint32_t *p = reg32(d, PND_CTRL + (which ? 0x2018 : 0x2010));
@@ -473,7 +479,12 @@ uint64_t dev_osd_word(pnd_dev *d, int which)
         if (a == b)
             break;
     }
-    return a;
+    if (!atomic_load(&core_gone)) {
+        d->osd_word[which] = a;
+        d->osd_read[which] = 1;
+    }
+    *w = d->osd_word[which];
+    return d->osd_read[which];
 }
 
 /* the core's own version (doc/CORE.md §6, 0x58: written after its reset with the identity, from

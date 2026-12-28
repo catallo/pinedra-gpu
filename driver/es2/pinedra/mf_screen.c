@@ -1000,8 +1000,7 @@ pnd_osd_word(int which, uint64_t *w)
 {
    if (!the_screen || !the_screen->hw)
       return 0;
-   *w = mf_hw_osd(the_screen->hw, which);
-   return 1;
+   return mf_hw_osd(the_screen->hw, which, w);
 }
 PUBLIC int
 pnd_es2_osd_value(const char *name)
