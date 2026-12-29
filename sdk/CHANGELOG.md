@@ -25,10 +25,16 @@ documentation or examples too, so a number always names one SDK. The core has it
 listed in each release's `VERSIONS` (a new core comes with a new driver version). The driver is
 still at 0.5: version 1.0.0 is the one that freezes `pinedra.h`.
 
-## Not released yet
+## 0.5.88 (2026-12-29)
+
+For games with their own lines in MiSTer's OSD, and for programs that use SDL2. It has the changes of 0.5.87 too, which
+came with Pinedra Collection alone.
 
 - **A game's own OSD lines on the ES2 core:** its driver has `pnd_es2_osd_value` and `pnd_es2_osd_pressed`, found with
-  `dlsym` (`docs/12-opengl-es2.md`). The lines need ES2 core 1.1.0, which isn't released yet.
+  `dlsym` (`docs/12-opengl-es2.md`). They need ES2 core 1.1.0 and its driver, release `es2-20261229`.
+- **The OSD calls when the core goes away:** `pnd_gl_osd_value` and `pnd_gl_osd_pressed` keep their last answers while a
+  game saves and ends. Before, an option went back to its first choice, so a game could save the wrong one, and an action
+  could look pressed again. Found by gmcnaught.
 - **A file picked in MiSTer's OSD:** `game = Load game: *.iso, *.zip` in a game's OSD file opens MiSTer's file browser,
   and the program gets the path (`PND_OSD_GAME`, or `pinedra_osd.py wait` while it runs). For engines that play many games.
   It is in `standalone/pinedra_osd.py` alone and works on every core that shows a game's lines

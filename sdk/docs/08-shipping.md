@@ -218,6 +218,9 @@ game = Load game: *.iso, *.zip
   file but neither MiSTer nor the core reads it, however large it is.
 - A game has up to four such lines, and they take none of the 38 bits of options and actions. The
   player can pick a file, not a folder.
+- For an engine whose games are folders, let the player pick a file inside and take its folder
+  (`dirname "$PND_OSD_GAME"`). MiSTer's browser filters by the last extension alone, not by a file's name, so
+  the player may pick another file than the one you meant: look at what is in the folder, not at the name.
 
 An engine that has to be started again for another game can leave that to its start script. This one runs in
 bash, and the engine has to end when it gets SIGTERM:
