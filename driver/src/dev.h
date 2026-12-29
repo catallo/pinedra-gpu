@@ -83,7 +83,8 @@ uint32_t dev_es2_level(const pnd_dev *d);       /* 0 on the GL core */
  * core is lost the mapping becomes plain memory in place, so the pointer stays valid. */
 uint8_t *dev_window_wc(pnd_dev *d);
 int dev_osd_area(pnd_dev *d);
-uint64_t dev_osd_word(pnd_dev *d, int which);  /* 0: the OSD's options, 1: its pulsed lines (osd.c) */
+/* *w: the OSD's options (which 0) or its pulsed lines (1), for osd.c; 0 without a word */
+int dev_osd_word(pnd_dev *d, int which, uint64_t *w);
 int dev_core_release(const pnd_dev *d, unsigned v[3]);
 unsigned dev_core_mhz(const pnd_dev *d);
 

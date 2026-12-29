@@ -786,8 +786,7 @@ int pnd_osd_word(int which, uint64_t *w)
 {
     if (!dev || dev_emulated(dev))
         return 0;
-    *w = dev_osd_word(dev, which);
-    return 1;
+    return dev_osd_word(dev, which, w);
 }
 
 /* a store into the control block, apart from the GL state: from the caller's thread at once */

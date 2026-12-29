@@ -15,6 +15,9 @@ struct mf_hw *mf_hw_open(
    struct mf_hw_info *,
    const char **why); /* NULL: no such core, or another program has it */
 void mf_hw_close(struct mf_hw *);
+int mf_hw_osd(struct mf_hw *, int pulsed,
+              uint64_t *w); /* the OSD's option word, or the word whose
+                               bits flip as a line is chosen; 0: none */
 int mf_hw_area(struct mf_hw *); /* the CRT visible area the core's OSD chose:
                                    percent, 0 for the whole screen */
 void

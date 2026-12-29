@@ -320,6 +320,8 @@ for t in 0 1; do
     grep -q "direct texture tiles enabled" $O/1/order.log || { echo "thread $t: PND_ES2_TILES=1 was not taken"; bad=1; }
     echo "thread $t: $(cat $O/1/checks.csv $O/1/stress.csv | wc -l) lines of checks, $(tail -1 $O/1/order.log)"
 done
+echo "== A game'"'"'s own lines in the OSD: the two calls, found by name (osd.c)"
+GALLIUM_DRIVER=pinedra PND_ES2_GPU=model PND_OSD_MAP=detail:25:2:3,coin:27:0:0 PND_OSD_DETAIL=2 PND_OSD_PULSED=0x0 $H/osd || bad=1
 echo "== For information: the same scenes against softpipe, whose rules differ in places (lines, 16-bit targets)"
 python3 -B $T/compare.py /w/es2/scenes/pinedra /w/es2/scenes/softpipe 99 || true
 exit $bad

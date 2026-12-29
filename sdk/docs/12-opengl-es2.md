@@ -127,6 +127,25 @@ When the player loads another core, the program is asked to end just as on the G
 seconds, status 75 ([`05-driver-calls.md`](05-driver-calls.md), "When the player leaves"). A sound thread of your own asks
 `int pnd_es2_core_gone(void)`, found the same way, in place of `pnd_gl_core_gone`.
 
+## The game's own lines in the OSD
+
+Your game can have its own lines in MiSTer's OSD here too, options, actions and files to pick, from ES2 core
+1.1.0 on. The file, the script and the variables are the same as on the GL core
+([`08-shipping.md`](08-shipping.md), "The game's own lines in the OSD"). Only the two calls that read them while
+the game runs have other names, and you find them with `dlsym` once `eglInitialize` has loaded the driver:
+
+```c
+int (*osd_value)(const char *) = (int (*)(const char *))dlsym(RTLD_DEFAULT, "pnd_es2_osd_value");
+int (*osd_pressed)(const char *) = (int (*)(const char *))dlsym(RTLD_DEFAULT, "pnd_es2_osd_pressed");
+
+int detail = osd_value ? osd_value("detail") : -1;      /* as pnd_gl_osd_value */
+if (osd_pressed && osd_pressed("coin") == 1)            /* as pnd_gl_osd_pressed */
+    insert_coin();
+```
+
+With an older driver `dlsym` gives NULL. On ES2 core 1.0.0 the lines don't show, your program gets every
+option's first choice in its environment, and `pnd_es2_osd_value` returns -1.
+
 ## The start animation
 
 On the GL core the driver plays Pinedra's start animation before a program's first picture. The ES2 core's
