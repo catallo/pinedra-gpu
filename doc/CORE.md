@@ -402,6 +402,20 @@ program of a port's own is needed for a page of options.
   at each press of an `R` line. Main keeps the option word for the core's
   name (a game's set name) when the player picks "Save settings", and
   loads it with the core.
+- **The bits above 63.** The option word has 128 bits, and 0x2010 shows
+  its [63:0]: a program does not see bits 127:64, only the core does. They
+  are the loaded core's, for options of its own, but for the ones this
+  list gives one meaning on every core:
+
+  | Bit | Meaning |
+  |---|---|
+  | 77 | a white border round the picture, by which the camera of a Sinden light gun finds the screen: 0 off, 1 on. How wide it is, is the core's |
+
+  A core without the option ignores the bit and has no line for it. A core
+  with it can leave the line out of its own menu and to the light gun
+  games: `O[77],Sinden border,Off,On;` in the text behind the program's
+  lines (`--rest`), as `pinedra_osd.py` gives a game's own lines bits 25
+  to 62 only. A bit gets into this list by a pull request here. SPEC D60.
 - **Leaving.** The lines leave with the core: a core load makes the memory
   the compiled string again, and the core writes 0 to 0x60 after reset, so
   the text and the number an earlier program left in memory start no copy.
