@@ -1,7 +1,8 @@
 # The driver's own calls (`include/pinedra.h`)
 
 For programs that open the GPU themselves, without SDL: emulators with a video layer of their
-own, decompilations, tools. A program on SDL2 needs none of these. They are the GL core's driver's:
+own, decompilations, tools. A program on SDL2 needs none of these, and can use a few of them
+("Less input delay" below). They are the GL core's driver's:
 on the ES2 core a program without SDL uses EGL ([`12-opengl-es2.md`](12-opengl-es2.md)).
 
 ```c
@@ -47,10 +48,57 @@ void *color_table = proc("glColorTableEXT");                  /* extensions: pnd
 | `int pnd_gl_hud(int mode)` | The driver's overlay: 0 to 3 as `PND_HUD`, -1 turns its statistics on or off. The runtime's SDL2 does that on Alt + Print Screen |
 | `int pnd_gl_hdr(int mode)` | HDR on HDMI (HLG): 1 HLG, 2 stronger colours, 3 HLG with BT.709 colours, 0 SDR. 0 when no TV that takes HLG is on |
 | `int pnd_gl_preserve(int on)` | Keeps the back buffer across a swap: each frame starts as the one before ended, for a program that draws only what changed. 1 when kept, 0 when not although asked (1920 x 1080, or `PND_PRESERVE=0`) |
+| `int pnd_gl_refresh_info(uint64_t *last_ns, uint32_t *period_ns, uint64_t *count)` | When the screen refreshed last, the time between refreshes, the count. 0: not known (yet). "Less input delay" below |
+| `int pnd_gl_wait_before_refresh(uint32_t usec)` | Waits until that long before a refresh, once a refresh. 0 at once when the refreshes aren't known |
+| `int pnd_gl_frame_info(uint32_t frame, pnd_gl_frame_times *out)` | When one of the last 16 frames was swapped, finished and shown. For development |
 
 `pinedra.h` has each one's details. These names, arguments and meanings are the SDK's interface
 and stay. The library exports more `pnd_gl_*` names: those are Pinedra's own programs' and may
 change.
+
+## Less input delay
+
+A frame shows what the player pressed before the program read the controller. So the best moment to
+read it is as late as the frame can still make the next refresh. Three calls help with that (driver
+0.5.89, the GL core's driver):
+
+```c
+pnd_gl_swap_interval(0);                     /* the wait below paces the frames */
+while (running) {
+    if (!pnd_gl_wait_before_refresh(13000))  /* 13 ms before the refresh, once a refresh */
+        my_own_pacing();                     /* the refreshes aren't known yet */
+    read_input();
+    draw_with_opengl();
+    pnd_gl_swap();
+}
+```
+
+The time to ask for is what your slowest usual frame needs from reading the input to the end of the
+GPU's work, plus one or two milliseconds. Too short, and a frame misses its refresh and shows a
+whole refresh later. To find it, look at your frames while you develop:
+
+```c
+pnd_gl_frame_times t;
+if (pnd_gl_frame_info(0, &t) == 2)           /* the last frame shown */
+    printf("%.1f ms to spare\n", (t.shown_ns - t.done_ns) / 1e6);
+```
+
+- The GPU draws a frame's pixels after the swap, never before it, so its time counts in full.
+- A program with a clock of its own (60.00 Hz) drifts against a screen at 59.97 Hz, and its delay
+  drifts with it. The wait has no drift.
+- A program that wants to place its frames by itself takes the times from `pnd_gl_refresh_info`.
+- `pnd_gl_wait_before_refresh` is what makes the delay shorter: it belongs into the game you release.
+  `pnd_gl_frame_info` only measures. Leave it out of a release unless the game adjusts its wait while it
+  runs: while it is in use the driver looks at the GPU every
+  half millisecond, 3 to 5 % of one of the ARM's cores. The other two cost 0.1 %.
+
+Measured on a MiSTer with a small program (4 ms of work and 7 ms of drawing a frame, 640 x 480 at
+60 Hz), from reading the input to the refresh that shows it: 37 ms on average with the swap
+interval, 19 ms with a clock of its own at 60.00 Hz, 13 ms with the wait at 13 ms, the same in
+every frame.
+
+An SDL2 program finds the calls with `dlsym(RTLD_DEFAULT, "pnd_gl_wait_before_refresh")` once its
+GL context exists, NULL with an older driver.
 
 ## When the player leaves
 

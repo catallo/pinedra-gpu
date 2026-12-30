@@ -127,6 +127,9 @@ void dev_in_order(pnd_dev *d, int on);
 /* the framebuffer the screen the vertical sync follows took at its last refresh (CTRL + 0x2008
  * [63:32], doc/CORE.md §6); 0 when emulated or the core has no such word (version 5 and before) */
 uint32_t dev_display_base(pnd_dev *d);
+/* the whole display word at once: the refresh count (mod 65536), whether it is HDMI's, the framebuffer taken
+ * at that refresh (refresh.c); 0 as above. Any thread */
+int dev_screen(pnd_dev *d, uint32_t *refresh, uint32_t *hdmi, uint32_t *base);
 /* waiting for frames (variable refresh; doc/CORE.md §6, "Waiting for a frame"; core version 11): whether the core's
  * output stage can lengthen a frame until the next one is finished and the vertical sync follows
  * HDMI (the display word's bits 17 and 16; 0 before the screen's first refresh, when emulated,

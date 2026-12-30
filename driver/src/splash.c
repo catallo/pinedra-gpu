@@ -25,6 +25,7 @@
 #endif
 #else
 #include <sys/stat.h>
+#include "refresh.h"
 #include "gl_int.h"
 #endif
 #include <math.h>
@@ -1068,6 +1069,7 @@ void splash_play(int w, int h)
     if (!vb)
         return;
     splash_on = 1;
+    refresh_not_ours = 1;
     hud_hold = 1;                       /* nothing of the overlay over the animation (hud.c) */
     uint32_t inpos = UINT32_MAX;
     dev_input_pressed(g->dev, &inpos);
@@ -1096,6 +1098,7 @@ void splash_play(int w, int h)
             break;
     }
     splash_on = 0;
+    refresh_not_ours = 0;
     splash_restore(w, h);
     hud_hold = 0;
     free(vb);

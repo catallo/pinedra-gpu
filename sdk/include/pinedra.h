@@ -128,6 +128,39 @@ int pnd_gl_hud(int mode);
  * asks the same without code. */
 int pnd_gl_hdr(int mode);
 
+/* When the screen refreshes, for a program that places its own frames (driver 0.5.89): one that reads its
+ * controllers as late as it can, so that a press is on the screen sooner. docs/05-driver-calls.md, "Less input
+ * delay", has the way to use them. The times are CLOCK_MONOTONIC's, in nanoseconds, of the screen the vertical
+ * sync follows (MiSTer's OSD). The first of these calls starts a small thread of the driver's that watches the
+ * screen. Until it knows the refreshes (about a tenth of a second), and again for a moment after the refresh rate
+ * changed, they return 0. Any thread. An SDL2 program takes them by dlsym, as pnd_gl_preserve above.
+ *
+ * pnd_gl_refresh_info: the last refresh's time, the time from one to the next and the refreshes counted (only
+ * differences of the count mean something), each where the pointer is not NULL. Refresh n from now is at
+ * *last_ns + n * *period_ns. A frame the GPU has finished by a refresh's time is shown at it, a later one at the
+ * next. 1, or 0: not known (yet), no Pinedra core, or the screen waits for the frames (PND_VRR). */
+int pnd_gl_refresh_info(uint64_t *last_ns, uint32_t *period_ns, uint64_t *count);
+
+/* What became of a frame: FRAME is the program's swap since pnd_gl_open, the first is 1. 0 takes the last frame
+ * shown. Returns 2 when all is known, 1 while the frame is on its way (what is not known yet is 0), 0 for a frame
+ * not known: only the last 16 are kept, from the first call on. With 2 and shown_ns 0 the frame was never on the
+ * screen: a later one took its place before a refresh. done_ns can be up to half a millisecond late. While a
+ * program uses this call the driver looks at the GPU every half millisecond, so leave it out of a release. */
+typedef struct {
+    uint32_t frame;                     /* its number */
+    uint64_t swap_ns;                   /* pnd_gl_swap was called */
+    uint64_t done_ns;                   /* the GPU had finished it */
+    uint64_t shown_ns;                  /* the refresh that showed it first */
+    uint64_t shown_refresh;             /* that refresh in pnd_gl_refresh_info's count */
+} pnd_gl_frame_times;
+int pnd_gl_frame_info(uint32_t frame, pnd_gl_frame_times *out);
+
+/* Waits until USEC microseconds (at most 100000) before a refresh, one return a refresh: call it once a frame,
+ * just before reading the input. A call that comes too late for its moment returns at once, so one slow frame does
+ * not cost a second. 1, or 0 at once without a wait when the refreshes are not known: keep the program's own
+ * pacing for that case. */
+int pnd_gl_wait_before_refresh(uint32_t usec);
+
 /* The game's own lines in MiSTer's OSD (driver 0.5.86, a core of interface level 22;
  * docs/08-shipping.md, "The game's own lines in the OSD"). NAME is a line's name in the game's file
  * of them, in any case.
