@@ -1197,6 +1197,23 @@ uint32_t dev_display_base(pnd_dev *d)
     return reg32(d, PND_CTRL + 0x2008)[1];
 }
 
+int dev_screen(pnd_dev *d, uint32_t *refresh, uint32_t *hdmi, uint32_t *base)
+{
+    if (d->emulate || d->version < 6)
+        return 0;
+    volatile uint32_t *w = reg32(d, PND_CTRL + 0x2008);
+    uint32_t c = w[0], b;
+    for (int i = 0;; i++) {             /* both halves of one write */
+        b = w[1];
+        uint32_t c1 = w[0];
+        if (c1 == c || i == 3)
+            break;
+        c = c1;
+    }
+    *refresh = c & 0xFFFF, *hdmi = c >> 16 & 1, *base = b;
+    return 1;
+}
+
 void dev_in_order(pnd_dev *d, int on)
 {
     if (d->emulate || d->version < 6)
