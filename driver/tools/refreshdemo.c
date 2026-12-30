@@ -8,11 +8,13 @@
  * input read USEC before each refresh (pnd_gl_wait_before_refresh). CPU_MS: the program's own work a frame,
  * LAYERS: full-screen blended layers (the core's work). REFRESHDEMO_CHECK=1: the times of pnd_gl_refresh_info
  * against a thread that reads the core's count every 20 us itself. REFRESHDEMO_NOFRAMES=1: no pnd_gl_frame_info,
- * for the watching thread's cost without it.
+ * for the watching thread's cost without it. REFRESHDEMO_ES=1: on the ES2 core, OpenGL ES 1.1 and the pnd_es2_
+ * names of the calls. No OpenGL library is linked: SDL loads the core's.
  */
 #define _GNU_SOURCE
 #include <SDL.h>
 #include <SDL_opengl.h>
+#undef GLAPIENTRY
 #include <dirent.h>
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -32,6 +34,30 @@
 static int (*info)(uint64_t *, uint32_t *, uint64_t *);
 static int (*finfo)(uint32_t, pnd_gl_frame_times *);
 static int (*waitfor)(uint32_t);
+
+/* what both libraries have: fixed functions with arrays */
+#define GLF(X) \
+    X(void, ClearColor, (float, float, float, float)) X(void, Clear, (unsigned)) X(void, Enable, (unsigned)) \
+    X(void, Disable, (unsigned)) X(void, BlendFunc, (unsigned, unsigned)) X(void, MatrixMode, (unsigned)) \
+    X(void, LoadMatrixf, (const float *)) X(void, EnableClientState, (unsigned)) \
+    X(void, VertexPointer, (int, unsigned, int, const void *)) X(void, ColorPointer, (int, unsigned, int, const void *)) \
+    X(void, DrawArrays, (unsigned, int, int))
+#define X(R, N, A) static R (*p##N) A;
+GLF(X)
+#undef X
+
+static float vx[12000][2];
+static unsigned char vc[12000][4];
+static int nv;
+
+static void quad(float x, float y, float w, float h, int r, int g, int b, int a)
+{
+    const float q[6][2] = { { x, y }, { x + w, y }, { x + w, y + h }, { x, y }, { x + w, y + h }, { x, y + h } };
+    for (int i = 0; i < 6; i++, nv++) {
+        vx[nv][0] = q[i][0], vx[nv][1] = q[i][1];
+        vc[nv][0] = (unsigned char)r, vc[nv][1] = (unsigned char)g, vc[nv][2] = (unsigned char)b, vc[nv][3] = (unsigned char)a;
+    }
+}
 
 static int64_t now(void)
 {
@@ -145,17 +171,31 @@ int main(int argc, char **argv)
     const char *mode = argc > 1 ? argv[1] : "timer";
     double secs = argc > 2 ? atof(argv[2]) : 10, work = argc > 3 ? atof(argv[3]) : 4;
     int layers = argc > 4 ? atoi(argv[4]) : 6, usec = atoi(mode);
+    int es = getenv("REFRESHDEMO_ES") != NULL;
     SDL_Init(SDL_INIT_VIDEO);
+    if (es) {
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 1);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 1);
+    }
     SDL_Window *win = SDL_CreateWindow("refreshdemo", 0, 0, 640, 480, SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN);
     if (!win || !SDL_GL_CreateContext(win)) {
         printf("no window: %s\n", SDL_GetError());
         return 1;
     }
-    SDL_GL_SetSwapInterval(!strcmp(mode, "vsync"));
+    /* the ES2 driver without the vertical sync draws into the picture on the screen: there it stays on with the wait */
+    SDL_GL_SetSwapInterval(!strcmp(mode, "vsync") || (es && usec));
+#define X(R, N, A) \
+    if (!(p##N = (R (*) A)SDL_GL_GetProcAddress("gl" #N))) { \
+        puts("no gl" #N); \
+        return 1; \
+    }
+    GLF(X)
+#undef X
     SDL_SetRelativeMouseMode(SDL_TRUE);
-    info = (int (*)(uint64_t *, uint32_t *, uint64_t *))dlsym(RTLD_DEFAULT, "pnd_gl_refresh_info");
-    finfo = (int (*)(uint32_t, pnd_gl_frame_times *))dlsym(RTLD_DEFAULT, "pnd_gl_frame_info");
-    waitfor = (int (*)(uint32_t))dlsym(RTLD_DEFAULT, "pnd_gl_wait_before_refresh");
+    info = (int (*)(uint64_t *, uint32_t *, uint64_t *))dlsym(RTLD_DEFAULT, es ? "pnd_es2_refresh_info" : "pnd_gl_refresh_info");
+    finfo = (int (*)(uint32_t, pnd_gl_frame_times *))dlsym(RTLD_DEFAULT, es ? "pnd_es2_frame_info" : "pnd_gl_frame_info");
+    waitfor = (int (*)(uint32_t))dlsym(RTLD_DEFAULT, es ? "pnd_es2_wait_before_refresh" : "pnd_gl_wait_before_refresh");
     if (!info || !finfo || !waitfor) {
         puts("the driver has no refresh calls");
         return 1;
@@ -169,9 +209,13 @@ int main(int argc, char **argv)
     printf("known after %.0f ms\n", (now() - t0) / 1e6);
     pthread_t th;
     int chk = getenv("REFRESHDEMO_CHECK") != NULL;
-    glMatrixMode(GL_PROJECTION);
-    glOrtho(0, 640, 480, 0, -1, 1);
-    glMatrixMode(GL_MODELVIEW);
+    static const float m[16] = { 2.0f / 640, 0, 0, 0, 0, -2.0f / 480, 0, 0, 0, 0, -1, 0, -1, 1, 0, 1 };
+    pMatrixMode(GL_PROJECTION);
+    pLoadMatrixf(m);
+    pEnableClientState(GL_VERTEX_ARRAY);
+    pEnableClientState(GL_COLOR_ARRAY);
+    pVertexPointer(2, GL_FLOAT, 0, vx);
+    pColorPointer(4, GL_UNSIGNED_BYTE, 0, vc);
     /* two seconds first: the start's own frames, the driver's thread placement */
     int64_t start = now() + 2000000000, end = start + (int64_t)(secs * 1e9), tick = now(), prev = 0;
     int turned = 0, n = 0, nl = 0, ns = 0, nd = 0, np = 0, skipped = 0;
@@ -199,25 +243,22 @@ int main(int argc, char **argv)
         }
         while (now() < t + (int64_t)(work * 1e6))
             ;
-        glClearColor(0.1f, 0.1f, 0.3f, 1);
-        glClear(GL_COLOR_BUFFER_BIT);
-        glDisable(GL_BLEND);
-        glBegin(GL_QUADS);
+        pClearColor(0.1f, 0.1f, 0.3f, 1);
+        pClear(GL_COLOR_BUFFER_BIT);
+        nv = 0;
         for (int y = 0; y < 480; y += 40)
             for (int x = 0; x < 640; x += 40) {
-                float c = ((x + y) / 40 + turned) & 1 ? 1.0f : 0.0f;
-                glColor3f(c, c, 0);
-                glVertex2i(x, y), glVertex2i(x + 40, y), glVertex2i(x + 40, y + 40), glVertex2i(x, y + 40);
+                int c = ((x + y) / 40 + turned) & 1 ? 255 : 0;
+                quad((float)x, (float)y, 40, 40, c, c, 0, 255);
             }
-        glEnd();
-        glEnable(GL_BLEND);
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-        glBegin(GL_QUADS);
-        for (int i = 0; i < layers; i++) {
-            glColor4f(0, 0, 1, 0.01f);
-            glVertex2i(0, 0), glVertex2i(640, 0), glVertex2i(640, 480), glVertex2i(0, 480);
-        }
-        glEnd();
+        int solid = nv;
+        for (int i = 0; i < layers && i < 100; i++)
+            quad(0, 0, 640, 480, 0, 0, 255, 3);
+        pDisable(GL_BLEND);
+        pDrawArrays(GL_TRIANGLES, 0, solid);
+        pEnable(GL_BLEND);
+        pBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        pDrawArrays(GL_TRIANGLES, solid, nv - solid);
         f++;
         rd[f % MAXF] = t;
         SDL_GL_SwapWindow(win);

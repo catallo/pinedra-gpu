@@ -127,6 +127,27 @@ When the player loads another core, the program is asked to end just as on the G
 seconds, status 75 ([`05-driver-calls.md`](05-driver-calls.md), "When the player leaves"). A sound thread of your own asks
 `int pnd_es2_core_gone(void)`, found the same way, in place of `pnd_gl_core_gone`.
 
+## Less input delay
+
+The three calls of the GL core's driver that let a game read its controller as late as possible are here too, with the
+same arguments and meanings ([`05-driver-calls.md`](05-driver-calls.md), "Less input delay"). You find them with
+`dlsym` once `eglInitialize` has loaded the driver. An older driver gives NULL.
+
+```c
+int (*wait_before)(uint32_t) = (int (*)(uint32_t))dlsym(RTLD_DEFAULT, "pnd_es2_wait_before_refresh");
+
+while (running) {
+    if (wait_before)
+        wait_before(13000);                             /* 13 ms before the refresh, once a refresh */
+    read_input();
+    draw();
+    eglSwapBuffers(display, surface);
+}
+```
+
+`pnd_es2_refresh_info` and `pnd_es2_frame_info` are the other two. One thing differs: leave the vertical sync on here,
+which is the default. Without it this driver draws into the picture that is on the screen.
+
 ## The game's own lines in the OSD
 
 Your game can have its own lines in MiSTer's OSD here too, options, actions and files to pick, from ES2 core

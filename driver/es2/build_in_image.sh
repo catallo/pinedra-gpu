@@ -13,7 +13,7 @@ python3 -B /repo/model/es2_c/gen_tables.py $E/tables.h.new
 mkdir -p $D
 for f in /repo/driver/es2/pinedra/* /repo/driver/src/dev.c /repo/driver/src/dev.h /repo/driver/src/hud_core.c \
          /repo/driver/src/hud_core.h /repo/driver/src/hud_font.h /repo/driver/src/swap_rule.h /repo/driver/src/osd.c \
-         /repo/driver/src/osd.h /repo/driver/src/tv.c \
+         /repo/driver/src/osd.h /repo/driver/src/refresh.c /repo/driver/src/refresh.h /repo/driver/src/tv.c \
          /repo/driver/src/tv.h /repo/driver/src/cpu.c /repo/driver/src/cpu.h /repo/driver/src/cpu_clock.h \
          /repo/driver/include/pinedra_area.h /repo/model/es2_c/pnd_es2.c \
          /repo/model/es2_c/pnd_es2.h $E/tables.h.new; do
@@ -112,6 +112,8 @@ if [ $WHAT != arm ]; then
     gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/calls.c -o $O/calls \
         -L$O/lib -lEGL -lGLESv2 -lm
     gcc -O2 -std=gnu11 -Wall -Wextra -Werror -I$E/inst-host/include /repo/driver/es2/tests/osd.c -o $O/osd \
+        -L$O/lib -lEGL -ldl
+    gcc -O2 -std=gnu11 -Wall -Wextra -Werror -I$E/inst-host/include /repo/driver/es2/tests/refresh.c -o $O/refresh \
         -L$O/lib -lEGL -ldl
     gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/pages.c -o $O/pages \
         -L$O/lib -lEGL -lGLESv2 -lm

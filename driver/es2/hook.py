@@ -34,6 +34,8 @@ put("src/gallium/targets/dri/meson.build", "    driver_swrast, driver_r300,", " 
 put("src/gallium/targets/dri/dri.sym", "\t\t__driDriverGetExtensions*;\n", "\t\tpnd_es2_swap_interval;\n\t\tpnd_es2_core_gone;\n")
 # a game's own lines in MiSTer's OSD, for the game itself (mf_screen.c)
 put("src/gallium/targets/dri/dri.sym", "\t\tpnd_es2_core_gone;\n", "\t\tpnd_es2_osd_value;\n\t\tpnd_es2_osd_pressed;\n")
+# and the screen's refreshes (pnd_es2_refresh_info and the two beside it)
+put("src/gallium/targets/dri/dri.sym", "\t\tpnd_es2_osd_pressed;\n", "\t\tpnd_es2_refresh_info;\n\t\tpnd_es2_frame_info;\n\t\tpnd_es2_wait_before_refresh;\n")
 H = "src/gallium/auxiliary/target-helpers/sw_helper.h"
 put(
     H,

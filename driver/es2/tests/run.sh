@@ -322,6 +322,8 @@ for t in 0 1; do
 done
 echo "== A game'"'"'s own lines in the OSD: the two calls, found by name (osd.c)"
 GALLIUM_DRIVER=pinedra PND_ES2_GPU=model PND_OSD_MAP=detail:25:2:3,coin:27:0:0 PND_OSD_DETAIL=2 PND_OSD_PULSED=0x0 $H/osd || bad=1
+echo "== The screen'"'"'s refreshes: the three calls, found by name (refresh.c)"
+GALLIUM_DRIVER=pinedra PND_ES2_GPU=model $H/refresh || bad=1
 echo "== For information: the same scenes against softpipe, whose rules differ in places (lines, 16-bit targets)"
 python3 -B $T/compare.py /w/es2/scenes/pinedra /w/es2/scenes/softpipe 99 || true
 exit $bad

@@ -18,7 +18,9 @@
  * A frame's times need readings between its swap and its end as well: every 500 us while a frame is on its
  * way, from the first pnd_gl_frame_info on.
  */
+#ifndef _GNU_SOURCE                     /* (the ES2 driver's build gives it) */
 #define _GNU_SOURCE
+#endif
 #include <pthread.h>
 #include <stdatomic.h>
 #include <string.h>
@@ -63,6 +65,7 @@ static struct frame {
 } fr[FRAMES];
 static uint32_t n_called, n_sent;       /* the program's swaps called, and handed to the core */
 static uint64_t waited_for;             /* the refresh pnd_gl_wait_before_refresh last returned for */
+static int64_t waited_at;               /* and when it was called, 0 never */
 
 static int64_t now_ns(void)
 {
@@ -279,7 +282,7 @@ void refresh_open(pnd_dev *d)
     pthread_mutex_lock(&mu);
     memset(fr, 0, sizeof fr);
     n_called = n_sent = 0;
-    waited_for = 0;
+    waited_for = 0, waited_at = 0;
     dv = d;
     pthread_mutex_unlock(&mu);
     pthread_mutex_unlock(&life);
@@ -333,6 +336,16 @@ void refresh_frame_sent(uint32_t base, uint32_t fence)
             pthread_cond_signal(&wake);
     }
     pthread_mutex_unlock(&mu);
+}
+
+int refresh_paced(void)
+{
+    if (!atomic_load(&running))
+        return 0;
+    pthread_mutex_lock(&mu);
+    int64_t t = waited_at;
+    pthread_mutex_unlock(&mu);
+    return t && now_ns() - t < 500000000;
 }
 
 /* ------------------------------------------------------------- the calls */
@@ -410,7 +423,7 @@ int pnd_gl_wait_before_refresh(uint32_t usec)
         k = m;
     if (waited_for && (int64_t)(waited_for + 1 - k) > 0 && waited_for + 1 - k < 16)
         k = waited_for + 1;
-    waited_for = k;
+    waited_for = k, waited_at = now;
     int64_t until = due(k) - before;
     pthread_mutex_unlock(&mu);
     if (until > now)
