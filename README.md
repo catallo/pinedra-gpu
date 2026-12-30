@@ -18,7 +18,7 @@ This repository builds two cores from one design, each with a driver of its own.
 | Driver | `libGL.so.1`, written for this GPU ([`driver/src/`](driver/src/)) | Mesa 21.3.9 with a Pinedra driver in it ([`driver/es2/`](driver/es2/README.md)) |
 | Specification | [`doc/SPEC.md`](doc/SPEC.md) | [`doc/SPEC_ES2.md`](doc/SPEC_ES2.md), what differs from it |
 | Guide for porters | [`sdk/docs/`](sdk/docs/) | [Chapter 12](sdk/docs/12-opengl-es2.md) |
-| [Releases](https://github.com/catallo/pinedra-gpu/releases) | `v...` the core, `driver-v...` the driver with the SDK | `es2-...` the core and its driver in one zip |
+| Download, complete with the core and its driver | [Pinedra SDK](https://github.com/catallo/pinedra-gpu/releases/latest) (tags `driver-v...`) | [Pinedra ES2](https://github.com/catallo/pinedra-gpu/releases?q=es2&expanded=true) (tags `es2-...`) |
 
 The GL core is the default, and the one the SDK is made for. If a program can draw with fixed functions, use
 that one.
@@ -68,8 +68,9 @@ core, on the ES2 core or on SPEC VR2, and it loads the right one for each.
 functions and extensions the driver has, SDL2, the driver's own calls, environment variables, debugging
 and shipping a port. It is written for the Pinedra SDK, the package of the built driver and runtime, the
 GL core, the examples and the toolchain. The ES2 core has a [chapter of its own](sdk/docs/12-opengl-es2.md)
-there and comes in a release of its own. The SDK comes with each driver release on the
-[Releases page](https://github.com/catallo/pinedra-gpu/releases). The releases up to 0.5.81 are on
+there and comes in a release of its own. Both are on the
+[Releases page](https://github.com/catallo/pinedra-gpu/releases). A new GL core comes with the SDK. The pages
+`v1.6.2` to `v1.7.0` are from before that and hold the core alone. The releases up to 0.5.81 are on
 [pinedra-driver's](https://github.com/catallo/pinedra-driver/releases).
 
 ## What is here
