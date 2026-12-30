@@ -1,6 +1,6 @@
 # The lines of the Pinedra SDK core's own OSD that a game's lines stand before (the Video page, the
 # buttons' names and the version), for pinedra_osd.py --rest and the launcher (docs/08-shipping.md,
-# "The game's own lines in the OSD"). They belong to the core file of this SDK (1.7.0): take both
+# "The game's own lines in the OSD"). They belong to the core file of this SDK (1.7.1): take both
 # from the same SDK. 738 of the 927 characters a core's menu has for a game.
 P1,Video;
 P1O[7],Aspect ratio,Original,Full screen;
@@ -17,4 +17,4 @@ P1O[19:18],CRT flicker filter,Off,Light,Full;
 -;
 J,A,B,X,Y,L,R,Select,Start,L2,R2,L3,R3;
 jn,A,B,X,Y,L,R,Select,Start;
-V,v1.7.0;
+V,v1.7.1;

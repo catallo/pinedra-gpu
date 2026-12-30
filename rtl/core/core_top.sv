@@ -25,7 +25,8 @@ module core_top #(
                                                   // framework's string) and the interface level's word at 0xC0; three points within
                                                   // a texture level on request (descriptor word 1 bit 27, tex_filter.sv); the 1.6.5
                                                   // work, which was never released by itself, and one W18 for both fields (vid_meter.sv)
-    parameter logic [15:0] VER_PATCH = 16'd0,     // 1.6.5: the interlaced modes' field sync begins with a line sync's beginning, or half
+    parameter logic [15:0] VER_PATCH = 16'd1,     // 1.7.1: the colour carrier on the vertical sync pin (vga_mode=subcarrier,
+                                                  // fpga/own). 1.6.5: the interlaced modes' field sync begins with a line sync's beginning, or half
                                                   // a line before one (scanout.sv). 1.6.4 was a test core only (equalizing pulses in the
                                                   // interlaced composite sync: no effect where it was tried, not kept). 1.6.3: the
                                                   // analog path takes the scanout's pixels where they start (vid_pe)
