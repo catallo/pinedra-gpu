@@ -13,6 +13,8 @@
 # SOURCE.txt, which says what they were built from: the commit checked out here, so fpga/, rtl/ and driver/ must have
 # no change that is not in it (PACK_DIRTY=1: a trial, and SOURCE.txt says so). The zip's files have the commit's
 # time, so the same files give the same zip.
+# The release on GitHub: tag es2-DATE, title "Pinedra ES2 VERSION (OpenGL ES 2: core and driver)", --latest=false (the
+# GL core's SDK is "Latest"), its text led by which download is for whom, as sdk/release.sh writes it.
 set -e
 [ $# -eq 4 ] || { sed -n '4,5p' "$0" | cut -c3-; exit 2; }
 HERE=$(cd "$(dirname "$0")" && pwd)
