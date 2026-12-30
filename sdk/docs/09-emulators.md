@@ -122,4 +122,5 @@ ARM until the first draw). `PND_STATS=1` counts the uploads that went the short 
 
 Don't read or write the core's registers through `/dev/mem`: they're internal and change between
 cores. If you need something the driver doesn't offer (the vblank count, which frame is on screen,
-timing), ask for it and it goes into the driver.
+timing), ask for it and it goes into the driver. The refreshes' times and what became of each frame
+are there: [`05-driver-calls.md`](05-driver-calls.md), "Less input delay".

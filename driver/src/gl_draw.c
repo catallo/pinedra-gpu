@@ -10,6 +10,7 @@
 
 #include "prof.h"
 #include "gl_int.h"
+#include "refresh.h"
 
 #define GUARD_PX 8000.0         /* screen coordinates stay inside the ±8192 px guard band */
 #define SUBMIT_WORDS 512        /* hand packets to the core once this many are waiting */
@@ -1462,6 +1463,7 @@ static void pv_copy(uint32_t base)
 void pnd_gl_swap(void)
 {
     prof_swap();
+    refresh_swap_called();
     if (pnd_threaded) {
         thread_swap();
         return;
@@ -1513,6 +1515,7 @@ void pnd_gl_swap_now(void)
     submit();
     if (dev_emulated(g->dev))
         dev_fence_emulate(g->dev, g->fence_value);
+    refresh_frame_sent(g->fb_base, g->fence_value);
     g->frame++;
     g->st.frame = g->frame;
     /* a frame's load (PND_STATS, pndreplay): its triangles to the core and its vertex data */

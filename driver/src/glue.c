@@ -53,6 +53,7 @@
  *                                               or the transmitter could not be written. Any thread.
  *                                               PND_HDR=N asks the same at the start; the context's
  *                                               end puts it back
+ *     pnd_gl_refresh_info, pnd_gl_frame_info, pnd_gl_wait_before_refresh: the screen's refreshes (refresh.c)
  *     int pnd_gl_osd_value(const char *name);   a game's own lines in MiSTer's OSD (osd.c): an option's
  *     int pnd_gl_osd_pressed(const char *name); choice now, and whether an action was chosen since the
  *                                               call before
@@ -130,6 +131,7 @@
 
 #include "prof.h"
 #include "gl_int.h"
+#include "refresh.h"
 #include "cpu.h"
 #include "tv.h"
 #include "say.h"
@@ -225,6 +227,7 @@ static void vrr_tick(void)
     } else if (vrr == 2 && t - vrr_t >= 2e6) {
         dev_frame_wait(dev, (uint32_t)(1000000 / vrr_low));
         vrr = 3;
+        refresh_varies = 1;             /* its refreshes have no time of their own now */
         pnd_say("pinedra: frames are shown when they are finished, %d to %d a second (the TV's FreeSync)\n", vrr_low, vrr_top);
     }
     if (vrr_then)
@@ -620,6 +623,7 @@ int pnd_gl_open(int width, int height)
                           0xFFFFFFFFu, !env_off("PND_FAST"), sa ? atoi(sa) : dev_osd_area(dev), ca ? atoi(ca) : 0, hl && atoi(hl) > 0,
                           pv ? pv[0] == '1' : preserve_req, ab && !strcmp(ab, "0") };
     pnd_gl_create(dev, &cfg);
+    refresh_open(dev);
     hud_hold = 0;
     /* the overlay's notices of what this start runs with (hud.c; PND_HUD 2 or 3) */
     if (cfg.half_lines)
@@ -864,6 +868,7 @@ void pnd_gl_close(void)
     if (vrr) {                          /* the mode's own refreshes again */
         dev_frame_wait(dev, 0);
         vrr = 0;
+        refresh_varies = 0;
     }
     hz_step = 0, own_step = 0;
     if (scan_now > 0) {                 /* the modes' own timing again: a program's rate leaves with it */
@@ -920,6 +925,7 @@ void pnd_gl_close(void)
     /* until the core has finished the last frame: a program that opens a context again at once
      * (ioquake3's vid_restart) starts its session only on an idle core */
     dev_fence_wait(dev, last);
+    refresh_close();
     dev_close(dev);
     dev = NULL;
     if (canon)

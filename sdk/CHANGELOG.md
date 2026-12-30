@@ -25,6 +25,20 @@ documentation or examples too, so a number always names one SDK. The core has it
 listed in each release's `VERSIONS` (a new core comes with a new driver version). The driver is
 still at 0.5: version 1.0.0 is the one that freezes `pinedra.h`.
 
+## 0.5.89 (2026-12-30)
+
+- **Less input delay, for any program that paces its own frames.** `pnd_gl_wait_before_refresh` waits until a chosen time
+  before the screen refreshes, so a game reads its controller as late as it can and a press is on the screen sooner. In
+  our test program the time from reading the input to the screen fell from 37 ms with the swap interval, or 19 ms with a
+  timer of its own, to 13 ms, the same in every frame. It costs about 0.1 % of one of the ARM's cores.
+- **The refreshes' times** by themselves, for a program that does its own waiting: `pnd_gl_refresh_info`.
+- **A frame's times**, to find the right wait for a game: `pnd_gl_frame_info` tells when a frame was swapped, finished and
+  shown. It costs 3 to 5 % of a core while it is in use, so it is mostly for development.
+
+The guide has a section on them, "Less input delay" in [`docs/05-driver-calls.md`](docs/05-driver-calls.md). They are the
+GL core's driver's, work with the cores already out, and a program that doesn't call them runs as before. Asked for by
+kuzearcade.
+
 ## 0.5.88 (2026-12-29)
 
 For games with their own lines in MiSTer's OSD, and for programs that use SDL2. It has the changes of 0.5.87 too, which
