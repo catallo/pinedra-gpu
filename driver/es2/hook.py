@@ -428,7 +428,8 @@ change(
 # Each change of a texture made Mesa convert, look up and bind the sampler states of all units of the program, though most
 # textures of a unit are filtered alike. mf_raw is what the sampler bound to each unit of the fragment shader was made from;
 # the units whose texture has that need nothing. Not for the cases in which st_convert_sampler() uses more than that:
-# integer and rectangle textures, a border colour, shadow comparison, a LOD bias of the unit, external textures.
+# integer and rectangle textures, a border colour, shadow comparison, a LOD bias of the unit, external textures, and
+# OpenGL's seamless cube maps.
 F = "src/mesa/state_tracker/st_context.h"
 put(
     F,
@@ -451,7 +452,7 @@ mf_samplers_changed(struct st_context *st, const struct gl_program *prog)
    const struct gl_context *ctx = st->ctx;
    GLbitfield mask = prog->SamplersUsed, changed = 0;
 
-   if (ctx->API != API_OPENGLES2 || prog->ExternalSamplersUsed) {
+   if (ctx->Texture.CubeMapSeamless || prog->ExternalSamplersUsed) {
       st->mf_raw_valid = 0;
       return mask;
    }
@@ -501,9 +502,17 @@ change(
             *out_num_samplers = num_samplers;
          return;
       }
+      all_samplers = num_samplers;
       num_samplers = util_last_bit(samplers_used);
    }
 """,
+)
+# the count of all units, which glBitmap and glDrawPixels use, not that of the changed ones
+change(F, "   unsigned unit, num_samplers;\n   struct pipe_sampler_state local_samplers", "   unsigned unit, num_samplers, all_samplers = 0;\n   struct pipe_sampler_state local_samplers")
+change(
+    F,
+    "num_samplers, states);\n\n   if (out_num_samplers)\n      *out_num_samplers = num_samplers;\n",
+    "num_samplers, states);\n\n   if (out_num_samplers)\n      *out_num_samplers = MAX2(num_samplers, all_samplers);\n",
 )
 
 # The same comparison by words, without a call, where a glVertexAttribPointer, a glUniform or a change of program asks
@@ -571,4 +580,125 @@ change(
     "static bool\nmf_use_program(struct gl_context *ctx, gl_shader_stage stage, struct gl_shader_program *shProg,\n"
     "               struct gl_program *prog, struct gl_pipeline_object *shTarget);\n\n"
     "void\n_mesa_use_shader_program(struct gl_context *ctx,",
+)
+
+# OpenGL's fixed functions. Each change of a texture made Mesa derive the texture environment again, build the keys of the
+# fragment and the vertex program and look both up, for the program it had in three draws of four (Quake 3). The fragment
+# program depends on a texture by its target and format only (and by shadow comparison: never left out); what else it and
+# the vertex program depend on Mesa marks in NewState (_NEW_FF_FRAG_PROGRAM, _NEW_FF_VERT_PROGRAM). mf_env_changed stays
+# until a fragment program was looked up.
+F = "src/mesa/main/mtypes.h"
+change(
+    F,
+    "   struct gl_tex_env_combine_state *_CurrentCombine;\n};\n",
+    "   struct gl_tex_env_combine_state *_CurrentCombine;\n\n"
+    "   GLenum16 mf_mode, mf_format; /* pinedra (hook.py): what _EnvMode was derived from; mode 0: another combiner */\n"
+    "   GLushort mf_target;\n};\n",
+)
+change(
+    F,
+    "   GLboolean CubeMapSeamless;\n\n   struct gl_texture_unit Unit[",
+    "   GLboolean CubeMapSeamless;\n\n"
+    "   GLboolean mf_env_changed; /* pinedra (hook.py): for the fixed functions' fragment program */\n\n"
+    "   struct gl_texture_unit Unit[",
+)
+F = "src/mesa/main/texstate.c"
+change(
+    F,
+    "   if (texUnit->_Current->Target == GL_TEXTURE_BUFFER)\n      return;\n",
+    """   if (texUnit->_Current->Target == GL_TEXTURE_BUFFER)
+      return;
+
+   /* pinedra (hook.py): nothing to do for a texture of the last one's target and format */
+   const struct gl_texture_object *tex = texUnit->_Current;
+   const struct gl_sampler_object *samp = texUnit->Sampler ? texUnit->Sampler : &tex->Sampler;
+   const GLenum mode = fftexUnit->EnvMode;
+   if (mode != GL_COMBINE && mode != GL_COMBINE4_NV && samp->Attrib.CompareMode != GL_COMPARE_R_TO_TEXTURE) {
+      GLenum base = tex->Image[0][tex->Attrib.BaseLevel]->_BaseFormat;
+      if (base == GL_DEPTH_COMPONENT || base == GL_DEPTH_STENCIL_EXT)
+         base = tex->Attrib.DepthMode;
+      if (fftexUnit->mf_mode == mode && fftexUnit->mf_format == base && fftexUnit->mf_target == tex->TargetIndex &&
+          fftexUnit->_CurrentCombine == &fftexUnit->_EnvMode)
+         return;
+      fftexUnit->mf_mode = mode;
+      fftexUnit->mf_format = base;
+      fftexUnit->mf_target = tex->TargetIndex;
+   } else
+      fftexUnit->mf_mode = 0;
+   ctx->Texture.mf_env_changed = GL_TRUE;
+""",
+)
+F = "src/mesa/main/state.c"
+change(F, "static GLbitfield\nupdate_program(struct gl_context *ctx)\n{\n", "static GLbitfield\nupdate_program(struct gl_context *ctx, GLbitfield new_state)\n{\n")
+change(F, "         new_prog_state |= update_program(ctx);\n", "         new_prog_state |= update_program(ctx, new_state);\n")
+change(F, "      if (new_state & _NEW_PROGRAM)\n         update_program(ctx);\n", "      if (new_state & _NEW_PROGRAM)\n         update_program(ctx, new_state);\n")
+change(
+    F,
+    "   const struct gl_program *prevCP = ctx->ComputeProgram._Current;\n",
+    """   const struct gl_program *prevCP = ctx->ComputeProgram._Current;
+   /* pinedra (hook.py): the fixed functions' programs that stay */
+   const bool keepFP = prevFP && prevFP == ctx->FragmentProgram._TexEnvProgram && !ctx->Texture.mf_env_changed &&
+                       !(new_state & (_NEW_PROGRAM | _NEW_BUFFERS | _NEW_FF_FRAG_PROGRAM));
+   const bool keepVP = prevVP && prevVP == ctx->VertexProgram._TnlProgram &&
+                       !(new_state & (_NEW_PROGRAM | _NEW_FF_VERT_PROGRAM));
+   const uint64_t prevInputs = prevFP ? prevFP->info.inputs_read : 0;
+""",
+)
+change(
+    F,
+    "   else if (ctx->FragmentProgram._MaintainTexEnvProgram) {\n",
+    "   else if (ctx->FragmentProgram._MaintainTexEnvProgram && keepFP) {\n      /* pinedra: as it is */\n   }\n"
+    "   else if (ctx->FragmentProgram._MaintainTexEnvProgram) {\n      ctx->Texture.mf_env_changed = GL_FALSE;\n",
+)
+change(
+    F,
+    "   else if (ctx->VertexProgram._MaintainTnlProgram) {\n",
+    "   else if (ctx->VertexProgram._MaintainTnlProgram && keepVP && ctx->FragmentProgram._Current &&\n"
+    "            ctx->FragmentProgram._Current->info.inputs_read == prevInputs) {\n      /* pinedra: as it is */\n   }\n"
+    "   else if (ctx->VertexProgram._MaintainTnlProgram) {\n",
+)
+
+# The last state given to the cache of state objects: the same again is bound already, without a search (the rasterizer and
+# the vertex layout, here and where a program's own vertex arrays are handled, u_vbuf).
+F = "src/gallium/auxiliary/cso_cache/cso_context.c"
+put(
+    F,
+    "   struct pipe_stencil_ref stencil_ref, stencil_ref_saved;\n",
+    "\n   void *mf_raster, *mf_layout; /* pinedra (hook.py): made from the two below, the last ones asked for */\n"
+    "   struct pipe_rasterizer_state mf_raster_of;\n   struct cso_velems_state mf_layout_of;\n",
+)
+change(
+    F,
+    "                                   const struct pipe_rasterizer_state *templ)\n{\n"
+    "   unsigned key_size = sizeof(struct pipe_rasterizer_state);\n",
+    "                                   const struct pipe_rasterizer_state *templ)\n{\n"
+    "   if (ctx->rasterizer && ctx->rasterizer == ctx->mf_raster &&\n"
+    "       mf_same_state(templ, &ctx->mf_raster_of, sizeof(*templ)))\n      return PIPE_OK;\n\n"
+    "   unsigned key_size = sizeof(struct pipe_rasterizer_state);\n",
+)
+change(F, "   if (ctx->rasterizer != handle) {\n", "   ctx->mf_raster = handle;\n   ctx->mf_raster_of = *templ;\n   if (ctx->rasterizer != handle) {\n")
+change(
+    F,
+    "   key_size = sizeof(struct pipe_vertex_element) * velems->count +\n              sizeof(unsigned);\n",
+    "   key_size = sizeof(struct pipe_vertex_element) * velems->count +\n              sizeof(unsigned);\n"
+    "   if (ctx->velements && ctx->velements == ctx->mf_layout && mf_same_state(velems, &ctx->mf_layout_of, key_size))\n"
+    "      return;\n",
+)
+change(F, "   if (ctx->velements != handle) {\n", "   ctx->mf_layout = handle;\n   memcpy(&ctx->mf_layout_of, velems, key_size);\n   if (ctx->velements != handle) {\n")
+F = "src/gallium/auxiliary/util/u_vbuf.c"
+put(F, "   struct u_vbuf_elements *ve, *ve_saved;\n", "   struct u_vbuf_elements *mf_ve; /* pinedra (hook.py): made from mf_of, the last one asked for */\n   struct cso_velems_state mf_of;\n")
+change(
+    F,
+    "              sizeof(unsigned);\n   hash_key = cso_construct_key((void*)velems, key_size);\n",
+    "              sizeof(unsigned);\n   if (mgr->ve && mgr->ve == mgr->mf_ve && mf_same_state(velems, &mgr->mf_of, key_size))\n"
+    "      return mgr->ve;\n   hash_key = cso_construct_key((void*)velems, key_size);\n",
+)
+change(F, "   assert(ve);\n\n   if (ve != mgr->ve)\n", "   assert(ve);\n   mgr->mf_ve = ve;\n   memcpy(&mgr->mf_of, velems, key_size);\n\n   if (ve != mgr->ve)\n")
+
+# A glBitmap is drawn later, before the next draw, perhaps with other programs than it was called with. Textures that only
+# the earlier fragment program has were left unset in the list for the driver, which ended the program.
+change(
+    "src/mesa/state_tracker/st_cb_bitmap.c",
+    "      struct pipe_sampler_view *sampler_views[PIPE_MAX_SAMPLERS];\n",
+    "      struct pipe_sampler_view *sampler_views[PIPE_MAX_SAMPLERS] = {NULL}; /* pinedra: hook.py */\n",
 )

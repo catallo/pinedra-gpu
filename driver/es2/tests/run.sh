@@ -260,6 +260,11 @@ for t in 0 1; do
     n=$(grep -c "^case .* ok$" /tmp/states.log || true)
     [ "$n" = 52 ] || { grep -v " ok$" /tmp/states.log; echo "the state cases, thread $t: $n of 52 ok"; bad=1; }
 done
+echo "== The same for the fixed functions of OpenGL, random sequences against a new context (fixed.c)"
+for t in 0 1; do
+    GALLIUM_DRIVER=pinedra PND_ES2_GPU=model PND_ES2_THREAD=$t $H/fixed > /tmp/fixed.log 2>&1 || { head /tmp/fixed.log; echo "the fixed functions, thread $t: failed"; bad=1; }
+    echo "thread $t: $(tail -1 /tmp/fixed.log)"
+done
 echo "== Clear maps: tiles that hold the colour of the clear are not written again (PND_ES2_STATS=1)"
 GALLIUM_DRIVER=pinedra PND_ES2_GPU=model PND_ES2_STATS=1 $H/cmap > /tmp/cmap.log 2>&1 || bad=1
 n=$(grep -c "^case .* ok$" /tmp/cmap.log || true)

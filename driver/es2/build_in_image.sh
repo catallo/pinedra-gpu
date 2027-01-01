@@ -109,6 +109,7 @@ if [ $WHAT != arm ]; then
         -L$O/lib -lEGL -lGLESv2 -lm
     gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/states.c -o $O/states \
         -L$O/lib -lEGL -lGLESv2
+    gcc -O2 -std=gnu11 -Wall -Wextra -Werror -I$E/inst-host/include /repo/driver/es2/tests/fixed.c -o $O/fixed -L$O/lib -lEGL
     gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/calls.c -o $O/calls \
         -L$O/lib -lEGL -lGLESv2 -lm
     gcc -O2 -std=gnu11 -Wall -Wextra -Werror -I$E/inst-host/include /repo/driver/es2/tests/osd.c -o $O/osd \
