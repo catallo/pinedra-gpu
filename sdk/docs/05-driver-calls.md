@@ -100,6 +100,45 @@ every frame.
 An SDL2 program finds the calls with `dlsym(RTLD_DEFAULT, "pnd_gl_wait_before_refresh")` once its
 GL context exists, NULL with an older driver.
 
+### What it costs: no frame in reserve
+
+With the swap interval, finished frames wait for their refresh. That is where the delay comes from, and
+it is also what covers a slow frame: the screen shows the frames that wait, and the player notices
+nothing.
+
+With the wait there is no such frame. Each frame is made for one refresh. A frame that isn't finished
+in time is shown a refresh later, and the frame before it stays on the screen for two refreshes. The
+player sees a small stutter. The next call returns at once, so the game is in step again a frame later.
+
+Nothing uses the wait unless your program calls it, so this is your choice, game by game:
+
+- **It fits** a game whose frames take about the same time and leave room to spare, and where the delay
+  matters: fighting games, shooters, rhythm and arcade games.
+- **It fits less** where frame times jump, for example in a game that loads while it runs. The swap
+  interval is smoother there.
+- **More margin is safer and slower.** Each millisecond you add to the wait is a millisecond of delay,
+  and a millisecond more for a slow frame.
+- **Measure on a MiSTer, in the busiest scenes,** and at the ARM clock your game runs with
+  (`PND_CPU_MHZ`). A margin found at 1000 MHz can be too short at 800.
+- **If you aren't sure, let the player choose:** a setting of your game or a line in the OSD
+  ([`08-shipping.md`](08-shipping.md), "The game's own lines in the OSD") that switches between the
+  wait and the swap interval.
+
+To count the late frames while you develop, call this once a frame:
+
+```c
+static uint64_t before;                      /* the refresh that showed the frame before */
+static unsigned late;
+pnd_gl_frame_times t;
+if (pnd_gl_frame_info(0, &t) == 2 && t.shown_refresh != before) {
+    if (before && t.shown_refresh > before + 1)
+        late++;                              /* the frame before stayed for two refreshes or more */
+    before = t.shown_refresh;
+}
+```
+
+A few late frames in a minute of the busiest scene mean the wait is too short for it.
+
 ## When the player leaves
 
 MiSTer has no "quit" for a core: the player opens the OSD and loads another core. Pinedra's driver
