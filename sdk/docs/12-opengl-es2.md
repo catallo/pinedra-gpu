@@ -148,6 +148,22 @@ while (running) {
 `pnd_es2_refresh_info` and `pnd_es2_frame_info` are the other two. One thing differs: leave the vertical sync on here,
 which is the default. Without it this driver draws into the picture that is on the screen.
 
+**What changes while a program uses the wait.** With the vertical sync this driver shows every picture in turn, and a
+picture that is finished early waits for its refresh behind the one before. That costs a refresh of delay, and it is
+also what covers one slow frame. While your program calls `pnd_es2_wait_before_refresh`, the driver shows the newest
+finished picture at each refresh instead. A picture is still shown whole, so nothing tears. But no picture waits in
+reserve any more: a frame that misses its refresh is shown a refresh later, and the one before it stays on the screen
+for two. Half a second after the program's last call, the driver shows the pictures in turn again. A program that
+never calls it runs as before.
+
+So the wait is the porter's choice, game by game. [`05-driver-calls.md`](05-driver-calls.md), "What it costs: no
+frame in reserve", says where it fits, how to choose the time and how to count the late frames.
+
+Measured on a MiSTer with ES2 core 1.1.0 at 125 MHz and a small program (4 ms of work, about 6 ms from the swap to
+the finished picture, 60 frames a second), from reading the input to the refresh that shows it: 32 to 33 ms with the
+vertical sync alone, 12.9 ms with the wait at 13 ms. With `PND_ES2_THREAD=1`: 49.7 ms, and 14.9 ms with the wait at
+15 ms.
+
 ## The game's own lines in the OSD
 
 Your game can have its own lines in MiSTer's OSD here too, options, actions and files to pick, from ES2 core

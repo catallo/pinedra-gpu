@@ -158,7 +158,9 @@ int pnd_gl_frame_info(uint32_t frame, pnd_gl_frame_times *out);
 /* Waits until USEC microseconds (at most 100000) before a refresh, one return a refresh: call it once a frame,
  * just before reading the input. A call that comes too late for its moment returns at once, so one slow frame does
  * not cost a second. 1, or 0 at once without a wait when the refreshes are not known: keep the program's own
- * pacing for that case. */
+ * pacing for that case. A frame paced like this has none in reserve behind it as with the swap interval: one not
+ * finished by its refresh is shown at the next, and the frame before stays on the screen for two
+ * (docs/05-driver-calls.md, "What it costs: no frame in reserve"). */
 int pnd_gl_wait_before_refresh(uint32_t usec);
 
 /* The game's own lines in MiSTer's OSD (driver 0.5.86, a core of interface level 22;
