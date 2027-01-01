@@ -301,7 +301,7 @@ module texel_unit #(
     always_ff @(posedge clk) begin last <= {last[1:0], fp[9][17]}; end
     generate for (n = 0; n < 2; n = n + 1) begin : g_f
         for (k = 0; k < 4; k = k + 1) begin : g_d
-            tex_decode u (.clk, .fmt(o_pay[51:48]), .word(o_word[4*n + k]), .byte_ofs(o_byte[4*n + k]), .pal_we(1'b0), .pal_waddr(8'd0),
+            tex_decode #(.PAL(0)) u (.clk, .fmt(o_pay[51:48]), .word(o_word[4*n + k]), .byte_ofs(o_byte[4*n + k]), .pal_we(1'b0), .pal_waddr(8'd0),
                 .pal_wdata(32'd0), .rgba(de[n][k]));
         end
         bilinear #(.MULTSTYLE("dsp")) u_b (.clk, .t00(de[n][0]), .t10(de[n][1]), .t01(de[n][2]), .t11(de[n][3]), .fu(d3[16*n +: 8]),

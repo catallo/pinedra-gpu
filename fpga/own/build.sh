@@ -54,6 +54,14 @@ run_quartus() {
         bash -c "export PATH=${QUARTUS_BIN}:\$PATH && $1"
 }
 
+# after synthesis, the ES 2.0 profile: back to the mode for speed, which the fitter then reads from Pinedra.qsf
+FIT_SETTINGS=off
+fit_mode() {
+    [ -n "$ES2" ] || return 0
+    sed -i 's/^\(set_global_assignment -name OPTIMIZATION_MODE\) .*/\1 "HIGH PERFORMANCE EFFORT"/' ${PROJECT}.qsf
+    FIT_SETTINGS=on
+}
+
 check_confstr() {
     grep -q "cfgstr.mif" "output_files/${PROJECT}.map.rpt" && return 0
     echo "=== the configuration string's ROM is not read from cfgstr.mif (conf_rom.sv) ==="
@@ -166,6 +174,11 @@ case "${1:-asm}" in
             sed -i 's/QIP_FILE files.qip/QIP_FILE files_es2.qip/' ${PROJECT}.qsf
             python3 ../../rtl/es2/setup_prog.py . > /dev/null
             PYTHONPATH=../../model python3 -c "from pinedra.es2.scalar import write_table; write_table('sh_scalar.hex')"
+            # the profile's core fills the chip: synthesis for area, which the mode for speed would overrule, then the
+            # fitter in that mode (fit_mode below) and with more placement effort
+            sed -i -e 's/^\(set_global_assignment -name OPTIMIZATION_MODE\) .*/\1 BALANCED/' \
+                -e 's/^\(set_global_assignment -name OPTIMIZATION_TECHNIQUE\) .*/\1 AREA/' \
+                -e 's/^\(set_global_assignment -name PLACEMENT_EFFORT_MULTIPLIER\) .*/\1 4.0/' ${PROJECT}.qsf
         fi ;;
 esac
 
@@ -176,16 +189,18 @@ case "${1:-asm}" in
         check_sine || exit 1
         ;;
     fit)
-        run_quartus "quartus_map --read_settings_files=on --write_settings_files=off ${PROJECT} -c ${PROJECT} && \
-                     quartus_fit --read_settings_files=off --write_settings_files=off ${PROJECT} -c ${PROJECT} && \
+        run_quartus "quartus_map --read_settings_files=on --write_settings_files=off ${PROJECT} -c ${PROJECT}"
+        fit_mode
+        run_quartus "quartus_fit --read_settings_files=${FIT_SETTINGS} --write_settings_files=off ${PROJECT} -c ${PROJECT} && \
                      quartus_sta ${PROJECT} -c ${PROJECT}"
         check_confstr || exit 1
         check_sine || exit 1
         check_timing
         ;;
     asm)
-        run_quartus "quartus_map --read_settings_files=on --write_settings_files=off ${PROJECT} -c ${PROJECT} && \
-                     quartus_fit --read_settings_files=off --write_settings_files=off ${PROJECT} -c ${PROJECT} && \
+        run_quartus "quartus_map --read_settings_files=on --write_settings_files=off ${PROJECT} -c ${PROJECT}"
+        fit_mode
+        run_quartus "quartus_fit --read_settings_files=${FIT_SETTINGS} --write_settings_files=off ${PROJECT} -c ${PROJECT} && \
                      quartus_asm --read_settings_files=off --write_settings_files=off ${PROJECT} -c ${PROJECT} && \
                      quartus_sta ${PROJECT} -c ${PROJECT}"
         [ -f output_files/${PROJECT}.rbf ] || { echo "=== Build failed: no RBF ==="; exit 1; }

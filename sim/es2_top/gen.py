@@ -140,6 +140,20 @@ for n in range(0 if mesh else count):
     s.cw.frame_end(sum(bit * r.randrange(2) for bit in (DISCARD, OFFSCREEN, KEEP_DEPTH, LOAD_DEPTH)))
 words = list(s.cw.words)
 assert s.next.get("late", 0) < len(s.mem.data)
+# the core's vertex fetch takes draws with indices only (SPEC_ES2 §4). Those without get some: a count up, or vertices in any
+# order, about half of them used shortly before (the fetch keeps 16 and compares with 8)
+TABLE, LENGTH = len(s.mem.data) - 0x20000, {1: 2, 2: 4, 5: 3, 6: 9, 7: 4, 8: 2, 9: 3, 10: 7}
+at, index, x = 0, [], random.Random("index" + sys.argv[1])
+while at < len(words):
+    if words[at] >> 24 == 2 and not words[at + 3]:
+        n, words[at + 3], first = words[at + 2], TABLE + 2 * len(index), len(index)
+        anyhow = mesh is None and x.random() < 0.75
+        for k in range(n):
+            last = index[max(first, len(index) - 20) :]
+            index.append(k if not anyhow else x.choice(last) if last and x.random() < 0.5 else x.randrange(n))
+    at += LENGTH.get(words[at] >> 24, 1)
+assert len(index) <= 65536 and not any(s.mem.data[TABLE:])
+struct.pack_into("<%dH" % len(index), s.mem.data, TABLE, *index)
 before = bytes(s.mem.data)
 s.gpu.execute(words)
 after = s.mem.data

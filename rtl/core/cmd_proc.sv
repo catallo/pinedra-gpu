@@ -518,7 +518,7 @@ module cmd_proc #(
                 last_epoch <= {20'd0, pw[6][31:20]};
                 tail <= pw[6][19:0]; head <= pw[6][19:0]; rptr <= pw[6][19:0]; rd_settle <= 2'd3;
                 st <= S_WAIT;
-            end else if (pw[0][63:32] != last_frame && !r_out && !fin && !v_busy) begin
+            end else if (!ES2 && pw[0][63:32] != last_frame && !r_out && !fin && !v_busy) begin
                 // host-binned frame (never while a frame of the ring renders)
                 alive <= 1'b1;
                 last_frame <= pw[0][63:32];
@@ -553,7 +553,7 @@ module cmd_proc #(
             end else
                 st <= S_WAIT;
         end
-        S_HB_RUN: if (r_done) begin
+        S_HB_RUN: if (!ES2 && r_done) begin
             frames <= frames + 32'd1;
             st <= S_HB_STAT;
         end

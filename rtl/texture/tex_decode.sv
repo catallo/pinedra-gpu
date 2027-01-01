@@ -14,7 +14,9 @@
 //   3 RGBA4444 v * 17           7 P8     palette[index]
 //   8 ARGB8888 a framebuffer's word 0xAARRGGBB (stored in rows, SPEC §8.2)
 
-module tex_decode (
+module tex_decode #(
+    parameter bit PAL = 1                       // 0: without the palette (the ES 2 profile has none), P8 gives 0
+) (
     input  logic        clk,
     input  logic [3:0]  fmt,
     input  logic [31:0] word,
@@ -53,6 +55,6 @@ module tex_decode (
             default: e1 <= 32'd0;
         endcase
         pq2 <= pq; e2 <= e1; is_p8_2 <= is_p8;
-        rgba <= is_p8_2 ? pq2 : e2;
+        rgba <= PAL && is_p8_2 ? pq2 : e2;
     end
 endmodule

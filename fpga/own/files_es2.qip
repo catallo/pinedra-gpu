@@ -77,5 +77,6 @@ set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/texel_addr.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/texel_unit.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/pixel_lane.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/setup_prog.sv
+set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/tri_cache.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/setup_unit.sv
 set_global_assignment -name SYSTEMVERILOG_FILE ../../rtl/es2/tile_renderer.sv

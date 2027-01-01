@@ -14,7 +14,7 @@ module plane_eval (
     input  logic signed [64:0] p00,
     output logic signed [64:0] p [2]
 );
-    logic [5:0] phs;                            // phs[n]: ph of n + 1 clocks ago
+    (* dont_merge *) logic [5:0] phs;           // phs[n]: ph of n + 1 clocks ago; a copy in each instance
     logic signed [49:0] lo, hi;
     logic signed [51:0] m;
     logic signed [64:0] acc, r;

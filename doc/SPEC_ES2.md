@@ -156,7 +156,7 @@ Section 3.4 of [`SPEC.md`](SPEC.md) excludes programs for pixels. That stays tru
   the varyings as binary32 without gaps, padded to a multiple of 8 bytes. There are at most 8 varyings, so a
   vertex is at most 144 bytes.
 - `DRAW` field A is **0x10 + the number of varyings**. The GL core's formats 0 and 1 are not used in the
-  profile. Field B is 0.
+  profile. Field B is 0. Word 3, the address of the indices, is never 0: the core draws with 16-bit indices only.
 
 | Index | Register | Fields | Reset |
 |---|---|---|---|
@@ -337,7 +337,7 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 | `model/pinedra/es2/` | the model; what is the same as in the GL core is imported from `model/pinedra/` |
 | `tests/test_es2_*.py`, `tests/es2_helpers.py` | the model's tests; `test_es2_gl_core.py` compares it with the GL core's model |
 | `model/es2_c/` | the model in C, for the driver's PC build and its checks; host only. `test_es2_c.py` compares it with the Python model, and `MODEL=c` runs the other ES2 tests on it |
-| `rtl/es2/` | the shader core: `sh_core` (scheduler), `sh_alu` (registers and arithmetic), `f24_lane`, `sh_scalar`, `sh_conv`; `varying_div`, the quotient of §4; `tex_request`, from a `TEX` to coordinates, with the faces of cube maps; `texel_coord`, `texel_lod`, `texel_level`, `texel_addr`, the coordinates, levels and addresses of §5; `texel_unit`, all of §5 with these, two pixels a clock; `setup_unit`, `setup_prog`, the planes of §4; `quad_inputs` with `plane_prep` and `plane_eval`, from planes to the shader core's input registers; `quad_walk`, the quads of a triangle in a tile; `early_tex`, the texels of §3.4; `sh_banks`, what the banks of §3.3 hold; `pixel_lane`, §6; `tile_fetch`, the record reader; `tile_renderer`, one frame from the bin heap to the framebuffer |
+| `rtl/es2/` | `tri_cache`, the vertex fetch; the shader core: `sh_core` (scheduler), `sh_alu` (registers and arithmetic), `f24_lane`, `sh_scalar`, `sh_conv`; `varying_div`, the quotient of §4; `tex_request`, from a `TEX` to coordinates, with the faces of cube maps; `texel_coord`, `texel_lod`, `texel_level`, `texel_addr`, the coordinates, levels and addresses of §5; `texel_unit`, all of §5 with these, two pixels a clock; `setup_unit`, `setup_prog`, the planes of §4; `quad_inputs` with `plane_prep` and `plane_eval`, from planes to the shader core's input registers; `quad_walk`, the quads of a triangle in a tile; `early_tex`, the texels of §3.4; `sh_banks`, what the banks of §3.3 hold; `pixel_lane`, §6; `tile_fetch`, the record reader; `tile_renderer`, one frame from the bin heap to the framebuffer |
 | `sim/es2_*` | benches of the above, and `sim/es2_cmd` and `sim/es2_setup` for shared modules as the profile sets them; `sim/es2_top`, the whole core from the command ring to the framebuffer |
 
 - The profile's modules use these shared files so far: `sync_fifo`, `delay_ram` (`rtl/core/`), `recip27`,
@@ -352,9 +352,14 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
     number from 0x20 has no effect. A snapshot has 64 words here: texture units 2 to 7 are words 32 to 55, the rest
     is 0. The space for snapshots is the same, so a frame has at most 2,048. For a `DRAW` it adds up the components
     (`x_comps`).
-  - `COMPS`, the most components a vertex has, is 0 in the GL core and 32 here. With it `rtl/core/vtx_fetch.sv` fetches
-    the vertices of §4, `rtl/setup/setup_int.sv` takes them, and `rtl/core/binner.sv` takes a
-    record's length from its header.
+    Host-binned frames (the doorbell, [`CORE.md`](CORE.md) §6) are the GL core's alone.
+  - `COMPS`, the most components a vertex has, is 0 in the GL core and 32 here. With it `rtl/setup/setup_int.sv` takes
+    the vertices of §4, and `rtl/core/binner.sv` takes a record's length from its header.
+  - `rtl/texture/tex_decode.sv`, `PAL` = 0: no palette.
+- **The vertex fetch**, `rtl/es2/tri_cache.sv` in place of `rtl/core/vtx_fetch.sv`: it keeps the last 16 vertices it has
+  read and compares an index with those of the last 8, so a corner that a triangle shares with one shortly before it is
+  not read again. A triangle that setup would drop (no area, facing away, no pixel in the box) ends there, before its
+  varyings go to setup. Setup gets the same words for the triangles that stay.
 - **Chosen by the file list:** `rtl/es2/setup_unit.sv` in place of `rtl/setup/setup_unit.sv`; the module has the same
   name. Its planes come from `setup_prog`, with a program for any number of components, in place of `setup_fp`.
   `rtl/es2/tile_renderer.sv` in place of `rtl/core/tile_renderer.sv`, likewise. Its sequencer, tile buffers, clears,
@@ -363,6 +368,8 @@ The tag and the macro are agreed with Pinedra's author (2026-12-15).
 - `rtl/es2/tile_fetch.sv` in place of `rtl/core/rec_fetch.sv`: it gives the sequencer the same commands and words, but
   reads the tile table in bursts and up to four tiles' lists ahead of the records ([`TIMING.md`](TIMING.md)). A snapshot here is 19
   groups of three words, one every 512 bytes.
+- **The build:** the profile's core fills the chip, so `fpga/own/build.sh` has it synthesized for area and placed with more
+  effort; the GL core keeps the settings of `Pinedra.qsf`.
 - `sh_scalar` reads its table from `sh_scalar.hex`, which the model writes, and `setup_prog` its program from
   `setup_prog.hex`, which `rtl/es2/setup_prog.py` writes. Neither is in Git.
 
