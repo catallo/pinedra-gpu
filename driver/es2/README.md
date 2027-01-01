@@ -41,6 +41,35 @@ On a core that is not of the ES2 profile the driver is not there, and Mesa draws
 written for SDL2 need nothing of this: the runtime's SDL2 (`ports/runtime`) makes the context through EGL when the ES2
 core is loaded, and sets `GALLIUM_DRIVER` itself ([`doc/SDL2.md`](../../doc/SDL2.md), "On the ES2 profile's core").
 
+## Making a release
+
+A release is the core and the driver that belong together, in one zip, on this repository's Releases page. Make one
+when either of them changed.
+
+1. Everything is merged and CI is green on `main`. Work on a clean checkout of it.
+2. **The core.** If it changed: raise its version (`ES2_VER_MAJOR`, `MINOR` and `PATCH` in `fpga/own/pinedra_top.sv`)
+   and compile it at 125 and at 100 MHz, both with their timing met. If only the driver changed, take the two core
+   files of the release before.
+3. **The driver.** CI's artifact `es2-armhf` of that `main`, or `driver/es2/build.sh work`.
+4. **On a MiSTer:** a few games with the files that will be released, at 125 and at 100 MHz where the core is new.
+5. **The zip:** `driver/es2/pack.sh CORE125 CORE100 DRIVER Pinedra_ES2_DATE.zip`. It refuses a compile that missed its
+   timing. For a driver change alone, exchange `lib/`, `splash` and `licenses/` in the zip of the release before, and
+   say in `SOURCE.txt` which commit they are from.
+6. **The release:** the tag is `es2-` and the date, the title `Pinedra ES2 1.1.0 (OpenGL ES 2: core and driver)` with the
+   core's version, and what is new behind it when that version stayed the same (`Pinedra ES2 1.1.0 with ...`).
+
+   ```sh
+   { cat sdk/which_release.md; echo; cat notes.md; } > text.md
+   gh release create es2-DATE Pinedra_ES2_DATE.zip --target main --latest=false \
+       --title "Pinedra ES2 VERSION (OpenGL ES 2: core and driver)" --notes-file text.md
+   ```
+
+   `notes.md` says what is new, what a program has to do for it, the zip's SHA-256 and what was tested.
+   `--latest=false` matters: GitHub's "Latest" stays with the SDK, which links to it. A published release is not
+   changed any more. A fix is a new one, with a new tag.
+7. **Pinedra Collection** takes a release in with a pull request there: the tag, the zip's name and its SHA-256 in
+   `ports/es2core/build.sh`.
+
 ## The checks
 
 In CI on `main` and on pull requests that change the driver, `dev.c`, the ES2 profile's model or the build image:

@@ -18,6 +18,7 @@
 #include "mf_driver.h"
 #include "mf_public.h"
 #include "osd.h"
+#include "refresh.h"
 #include "swap_rule.h"
 #include "mf_rate.h"
 
@@ -614,6 +615,7 @@ screen(struct mf_screen *s, struct mf_resource *t, uint32_t sent)
    const uint32_t w[5] = {7u << 24, a, width | height << 16, stride, 4u << 24};
    const uint32_t before = s->picture;
    s->picture = sent ? sent : mf_run(s, w, 5);
+   refresh_frame_sent(a, s->picture);
    const int n = s->interval;
    /* The GPU is one picture behind the program, and without vertical sync two:
       it sets up a picture's triangles while it draws the one before, so with
@@ -621,7 +623,11 @@ screen(struct mf_screen *s, struct mf_resource *t, uint32_t sent)
       next (PND_ES2_AHEAD) */
    mf_wait(s, n == 0 && s->ahead > 1 ? s->earlier : before);
    s->earlier = before;
-   mf_hw_in_order(s->hw, n > 0);
+   /* not in order for a program that places its pictures itself with
+      pnd_es2_wait_before_refresh: one picture finished ahead of its refresh
+      would keep each one after it back by a refresh. The newest finished is
+      shown then, whole as before: the pictures still take turns */
+   mf_hw_in_order(s->hw, n > 0 && !refresh_paced());
    if (n > 0) {
       const uint64_t t = os_time_get_nano();
       mf_hw_vsync(s->hw, n);
@@ -845,6 +851,8 @@ show(struct pipe_screen *ps, struct pipe_context *pipe, struct pipe_resource *r,
    unsigned stride;
    if (!t->dt)
       return;
+   if (s->hw && box) /* the program's swap, in its own thread */
+      refresh_swap_called();
    if (s->hw && box && mf_thread_later(pipe, r, on_screen))
       return;
    if (s->hw && !box && pipe && s->threaded) {
@@ -1011,6 +1019,26 @@ PUBLIC int
 pnd_es2_osd_pressed(const char *name)
 {
    return pnd_gl_osd_pressed(name);
+}
+/* When the screen refreshes, and when a picture was swapped, finished and
+   shown (its number: the program's swaps, from 1): the GL core's driver's code
+   (driver/src/refresh.c, pinedra.h says what the calls give), which knows the
+   core's counts from the device layer the two drivers share. Its thread runs
+   only once one of them was called. Without a core (the C model) they give 0 */
+PUBLIC int
+pnd_es2_refresh_info(uint64_t *last_ns, uint32_t *period_ns, uint64_t *count)
+{
+   return pnd_gl_refresh_info(last_ns, period_ns, count);
+}
+PUBLIC int
+pnd_es2_frame_info(uint32_t frame, void *times)
+{
+   return pnd_gl_frame_info(frame, times);
+}
+PUBLIC int
+pnd_es2_wait_before_refresh(uint32_t usec)
+{
+   return pnd_gl_wait_before_refresh(usec);
 }
 
 struct pipe_screen *

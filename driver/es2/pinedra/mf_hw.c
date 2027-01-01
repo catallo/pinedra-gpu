@@ -12,6 +12,7 @@
 #include "cpu.h"
 #include "dev.h"
 #include "mf_rate.h"
+#include "refresh.h"
 
 enum {
    HEAP = PND_RING + 4 * PND_RING_WORDS,
@@ -179,6 +180,7 @@ mf_hw_open(struct mf_hw_info *i, const char **why)
    cpu_clock_start();
    dev_on_leave = cpu_clock_end;
    mf_rate_open(h->d); /* PND_HZ, PND_VRR, the TV's game mode */
+   refresh_open(h->d);
    return h;
 bad:
    mf_hw_close(h);
@@ -199,6 +201,7 @@ mf_hw_close(struct mf_hw *h)
 {
    if (!h)
       return;
+   refresh_close(); /* its thread reads the device */
    if (h->d && !dev_core_gone())
       mf_rate_close();
    if (h->d && h->in_order == 2 && !dev_core_gone())

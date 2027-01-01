@@ -23,6 +23,10 @@ void refresh_close(void);
  * framebuffer at BASE and writes FENCE when it is finished (the driver's thread, in the same order) */
 void refresh_swap_called(void);
 void refresh_frame_sent(uint32_t base, uint32_t fence);
+/* 1 while the program places its frames with pnd_gl_wait_before_refresh (its last call half a second ago at most).
+ * Frames shown in order (dev_in_order) then only cost it a refresh: one finished while the one before still waits is
+ * shown a refresh later, and with a frame at every refresh that one stays ahead for good */
+int refresh_paced(void);
 
 /* set by glue.c: the screen waits for the frames (PND_VRR), so no refresh can be told in advance; and by
  * splash.c, in the driver's thread: the frames sent are the start animation's, not the program's */

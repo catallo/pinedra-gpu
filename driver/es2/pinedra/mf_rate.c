@@ -26,6 +26,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include "dev.h"
+#include "refresh.h"
 #include "tv.h"
 
 static pnd_dev *dev;
@@ -208,6 +209,7 @@ vrr_tick(double t)
    } else if (vrr == 2 && t - vrr_t >= 2e6) {
       dev_frame_wait(dev, (uint32_t)(1000000 / vrr_low));
       vrr = 3;
+      refresh_varies = 1; /* its refreshes have no time of their own now */
       fprintf(stderr,
               "pinedra: frames are shown when they are finished, %d to %d a "
               "second (the TV's FreeSync)\n",
@@ -261,6 +263,7 @@ mf_rate_close(void)
    if (vrr) /* the mode's own refreshes again */
       dev_frame_wait(dev, 0);
    vrr = hz_step = own_step = 0;
+   refresh_varies = 0;
    tv_restore(); /* the TV's packets as they were; the mode is main's */
    dev = NULL;
 }
