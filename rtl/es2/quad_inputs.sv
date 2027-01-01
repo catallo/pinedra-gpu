@@ -178,21 +178,25 @@ module quad_inputs #(parameter int NB = 2, BW = $clog2(NB)) (    // tile buffers
         ph1 <= ph; ph2 <= ph1; ph3 <= ph2; i1 <= wk.i; j1 <= wk.j; i2 <= i1; j2 <= j1; d3 <= ph2 ? j2 : i2;
     end
     assign ra0 = {wk.q.ctx, wr[2:0]};
+    // the value at the quad's first pixel is added three clocks after the slopes are multiplied, so its part of the memory is
+    // read three clocks later. A context is written again at the earliest nine clocks after its last quad was issued
+    logic [4:0] rp1, rp2, rp3; always_ff @(posedge clk) begin rp1 <= ra0; rp2 <= rp1; rp3 <= rp2; end
     logic signed [64:0] val [6][2];
     genvar g, l;
     generate for (g = 0; g < 6; g = g + 1) begin : pl          // 0 to 3 the components, 4 1/w, 5 depth
-        logic [160:0] a1, a2;
+        logic [95:0] a1, a2; logic [64:0] q1;
         if (g < 4) begin : m
-            (* ramstyle = "M10K, no_rw_check" *) logic [160:0] mem [32];
-            always_ff @(posedge clk) begin if (wc_v[g]) mem[wc_a] <= wc_d; a1 <= mem[ra0]; end
+            (* ramstyle = "M10K, no_rw_check" *) logic [95:0] mem [32];
+            (* ramstyle = "M10K, no_rw_check" *) logic [64:0] mep [32];
+            always_ff @(posedge clk) begin if (wc_v[g]) begin mem[wc_a] <= wc_d[95:0]; mep[wc_a] <= wc_d[160:96]; end a1 <= mem[ra0]; q1 <= mep[rp3]; end
         end else begin : m
-            (* ramstyle = "MLAB, no_rw_check" *) logic [160:0] mem [4];
-            always_ff @(posedge clk) begin if (g == 4 ? ww_v : wz_v) mem[wx_a] <= wc_d; a1 <= mem[ra0[4:3]]; end
+            (* ramstyle = "MLAB, no_rw_check" *) logic [95:0] mem [4];
+            (* ramstyle = "MLAB, no_rw_check" *) logic [64:0] mep [4];
+            always_ff @(posedge clk) begin if (g == 4 ? ww_v : wz_v) begin mem[wx_a] <= wc_d[95:0]; mep[wx_a] <= wc_d[160:96]; end a1 <= mem[ra0[4:3]]; q1 <= mep[rp3[4:3]]; end
         end
-        logic signed [64:0] p3, p4;
         always_ff @(posedge clk) begin
             a2 <= a1; c3[g] <= ph2 ? a2[47:0] : a2[95:48];
-            p3 <= a2[160:96]; p4 <= p3; p5[g] <= p4;
+            p5[g] <= q1;
         end
         plane_eval u (.clk, .ph(ph3), .d(d3), .c(c3[g]), .p00(p5[g]), .p(val[g]));
     end endgenerate

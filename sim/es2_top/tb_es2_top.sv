@@ -62,14 +62,17 @@ module tb_es2_top;
     end
     // ... what the vertex fetch waits for: words taken, refused by setup; none there and an index read is wanted or under way, a
     // vertex read is refused, another reason; index reads
-    int fv [6] = '{default: 0};
-    `define VF dut.u_fetch
+    int fv [9] = '{default: 0};
+    `define VF dut.g_fe.u_fetch
     always @(posedge clk) if (!rst && `VF.busy) begin
         if (`VF.vw_valid) begin if (`VF.vw_ready) fv[0] <= fv[0] + 1; else fv[1] <= fv[1] + 1; end
-        else if (`VF.ib_pending || (`VF.settled && `VF.need_idx)) fv[2] <= fv[2] + 1;
+        else if (`VF.indexed && `VF.f == 3'd0 && `VF.vi != `VF.nvert && !`VF.iv[`VF.iaddr[6]]) fv[2] <= fv[2] + 1;
         else if (`VF.m_rd && `VF.m_busy) fv[3] <= fv[3] + 1; else fv[4] <= fv[4] + 1;
-        fv[5] <= fv[5] + int'(`VF.m_rd && !`VF.m_busy && `VF.ib_pending && `VF.m_bcnt == 8'd8 && `VF.ib_beat == `VF.m_addr);
+        if (`VF.take) begin if (`VF.hit) fv[5] <= fv[5] + 1; else fv[6] <= fv[6] + 1; end
+        if (`VF.tr != `VF.tk && !`VF.keep[`VF.tr[2:0]]) fv[8] <= fv[8] + 1;
+        fv[7] <= fv[7] + int'(`VF.a[5]);
     end
+    final $display("fetch: corners found %0d, read %0d; triangles %0d, dropped %0d", fv[5], fv[6], fv[7], fv[8]);
     // ... and what the renderer does in the last frame
     int rn [64] = '{default: 0}, rq [16] = '{default: 0}, last = 0;
     `define RN dut.u_render
@@ -136,7 +139,7 @@ module tb_es2_top;
         if ($test$plusargs("prof")) begin
             for (int i = 0; i < 64; i++) if (cs[i] > n / 100) $display("command processor state %0d: %0d", i, cs[i]);
             for (int i = 0; i < 32; i++) if (bs[i] > n / 100) $display("binner state %0d: %0d", i, bs[i]);
-            $display("vertex words: taken %0d, refused %0d; none: index read %0d, vertex read refused %0d, else %0d; index reads %0d", fv[0], fv[1], fv[2], fv[3], fv[4], fv[5]);
+            $display("vertex words: taken %0d, refused %0d; none: index read %0d, vertex read refused %0d, else %0d", fv[0], fv[1], fv[2], fv[3], fv[4]);
             $display("busy: renderer %0d, setup's planes %0d, setup %0d, both %0d", pf[0], pf[1], pf[2], pf[3]);
         end
         if (frame) begin

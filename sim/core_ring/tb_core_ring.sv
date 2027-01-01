@@ -1200,9 +1200,9 @@ module tb_core_ring;
                              `TXC.ft_head, `TXC.ft_issue, `TXC.ft_tail,
                              `TXC.rx_k, `TXC.wr_act, `TXC.rel);
                     $display("STUCK fetch vi %0d of %0d, inflight %0d tags %0d/%0d beats %0d/%0d ib_pending %0d need_idx %0d settled %0d room %0d, vw %0d/%0d, d %0d/%0d",
-                             dut.u_fetch.vi, dut.u_fetch.nvert, dut.u_fetch.inflight, dut.u_fetch.tg_count, dut.u_fetch.tg_v,
-                             dut.u_fetch.bf_count, dut.u_fetch.bf_v, dut.u_fetch.ib_pending, dut.u_fetch.need_idx,
-                             dut.u_fetch.settled, dut.u_fetch.room, dut.vw_valid, dut.vw_ready, dut.d_valid, dut.d_ready);
+                             dut.g_vf.u_fetch.vi, dut.g_vf.u_fetch.nvert, dut.g_vf.u_fetch.inflight, dut.g_vf.u_fetch.tg_count, dut.g_vf.u_fetch.tg_v,
+                             dut.g_vf.u_fetch.bf_count, dut.g_vf.u_fetch.bf_v, dut.g_vf.u_fetch.ib_pending, dut.g_vf.u_fetch.need_idx,
+                             dut.g_vf.u_fetch.settled, dut.g_vf.u_fetch.room, dut.vw_valid, dut.vw_ready, dut.d_valid, dut.d_ready);
                     break;
                 end
             end

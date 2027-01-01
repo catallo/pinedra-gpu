@@ -418,10 +418,18 @@ module core_top #(
     logic [31:0] vw_data;
     assign m_we[2] = 1'b0; assign m_din[2] = 64'd0; assign m_be[2] = 8'd0;
     // ---- vertex fetch ----
-    vtx_fetch #(.COMPS(COMPS)) u_fetch (
-        .clk, .rst, .d_valid, .d_ready, .d_vbase, .d_count, .d_ibase, .d_fmt(ES2 ? FW'(x_comps) : FW'(d_fmt)),
-        .m_rd(m_rd[2]), .m_addr(m_addr[2]), .m_bcnt(m_bcnt[2]), .m_busy(m_busy[2]), .m_dout(dq_vtx),
-        .m_dout_ready(m_rdy[2]), .vw_valid, .vw_ready, .vw_data, .idle(f_idle));
+    generate if (ES2) begin : g_fe
+        tri_cache #(.COMPS(COMPS)) u_fetch (
+            .clk, .rst, .d_valid, .d_ready, .d_vbase, .d_count, .d_ibase, .d_fmt(FW'(x_comps)),
+            .ctx_sx0(x_sx0), .ctx_sy0(x_sy0), .ctx_sx1(x_sx1), .ctx_sy1(x_sy1), .ctx_cull(x_cull), .ctx_fbw(x_fbw), .ctx_fbh(x_fbh),
+            .m_rd(m_rd[2]), .m_addr(m_addr[2]), .m_bcnt(m_bcnt[2]), .m_busy(m_busy[2]), .m_dout(dq_vtx),
+            .m_dout_ready(m_rdy[2]), .vw_valid, .vw_ready, .vw_data, .idle(f_idle));
+    end else begin : g_vf
+        vtx_fetch #(.COMPS(COMPS)) u_fetch (
+            .clk, .rst, .d_valid, .d_ready, .d_vbase, .d_count, .d_ibase, .d_fmt(FW'(d_fmt)),
+            .m_rd(m_rd[2]), .m_addr(m_addr[2]), .m_bcnt(m_bcnt[2]), .m_busy(m_busy[2]), .m_dout(dq_vtx),
+            .m_dout_ready(m_rdy[2]), .vw_valid, .vw_ready, .vw_data, .idle(f_idle));
+    end endgenerate
 
     // ---- triangle setup ----
     logic        rec_valid, rec_release, st_tri, st_disc;

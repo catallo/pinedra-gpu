@@ -237,11 +237,12 @@ module osd_layer #(
                 if (hsub == hl) begin
                     hsub_n = 3'd0;
                     ox_n   = ox + 9'd1;
-                    ra     = ra_s;
                     if (ox + 9'd1 == ow) win_n = 1'b0;
                 end else
                     hsub_n = hsub + 3'd1;
             end
+            // the address without the window's start in front of it: a window starts once a line, so never while it is open
+            if (i_de && win && hsub == hl) ra = ra_s;
         end
     end
 
@@ -253,10 +254,16 @@ module osd_layer #(
     /* verilator lint_off UNUSEDSIGNAL */
     logic [12:0] cx, cy;                             // twice the menu's left edge and top (a clock behind)
     /* verilator lint_on UNUSEDSIGNAL */
-    wire [8:0]  iw = (v_w > 6'd32) ? 9'd256 : {v_w, 3'd0};
-    wire [8:0]  ih = (v_h > 6'd16) ? 9'd128 : {v_h, 3'd0};
-    wire [8:0]  oh = v_info ? ih : (v_tall ? 9'd128 : 9'd64);      // the overlay's lines shown
-    wire [8:0]  oc = v_info ? iw : 9'd256;                         // and its columns
+    // registers: the settings change at a frame's start (step 0), and these are used from step 9 on
+    logic [8:0] iw, ih;
+    logic [8:0] oh;                                  // the overlay's lines shown
+    logic [8:0] oc;                                  // and its columns
+    always_ff @(posedge vclk) if (ce) begin
+        iw <= (v_w > 6'd32) ? 9'd256 : {v_w, 3'd0};
+        ih <= (v_h > 6'd16) ? 9'd128 : {v_h, 3'd0};
+        oh <= v_info ? ih : (v_tall ? 9'd128 : 9'd64);
+        oc <= v_info ? iw : 9'd256;
+    end
     // x and y times their step: which step each takes, and whether it is taken from the far edge
     // (x takes the step down the frame when turned, y the one along a line.) The two steps as the
     // frame's size gives them, and how many times x and y are still to be added: counted down, so
