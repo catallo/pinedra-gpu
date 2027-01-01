@@ -120,9 +120,6 @@ Nothing uses the wait unless your program calls it, so this is your choice, game
   and a millisecond more for a slow frame.
 - **Measure on a MiSTer, in the busiest scenes,** and at the ARM clock your game runs with
   (`PND_CPU_MHZ`). A margin found at 1000 MHz can be too short at 800.
-- **If you aren't sure, let the player choose:** a setting of your game or a line in the OSD
-  ([`08-shipping.md`](08-shipping.md), "The game's own lines in the OSD") that switches between the
-  wait and the swap interval.
 
 To count the late frames while you develop, call this once a frame:
 
