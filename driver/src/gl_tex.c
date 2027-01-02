@@ -2189,6 +2189,15 @@ static int droppable(int fmt)
     return fmt == FMT_RGBA8888 || fmt == FMT_L8 || fmt == FMT_A8 || fmt == FMT_LA88;
 }
 
+/* A mipmapped image in a 16-bit format with every one of its N levels from the application: its levels
+   read back from it encode to the same 16 bits again, and no level is ever made from another one, which
+   would show the bits the format left out. (One level alone is not enough: a filter set later can ask for
+   levels made from it.) */
+static int droppable16(int fmt, int n, uint32_t from_app)
+{
+    return (fmt == FMT_RGB565 || fmt == FMT_RGBA5551 || fmt == FMT_RGBA4444) && n > 1 && from_app == (1u << n) - 1;
+}
+
 /* A released texture's application levels again, decoded from its image in the core's memory, which
    holds them exactly: a level that is released stood in the image as the application gave it (the
    formats keep the channels their encoding uses; the generated levels in between are box-filtered
@@ -3008,8 +3017,9 @@ static int upload(gltex *t)
        upload: Jedi Academy's 720 textures held 188 MB of the ARM's memory beside their images in
        the core's (2026-11-01); restore brings them back when they are needed. An image in 16 bits
        for 32 holds its levels as the texture is from now on: brought back from it they give the
-       same image again, whatever format is chosen then */
-    if (!keep_all_textures() && !t->keep && pot && (droppable(fmt) || t16) && !(t->has & ~from_app)) {
+       same image again, whatever format is chosen then. A texture the application itself has in 16
+       bits: where it gave every level (droppable16) */
+    if (!keep_all_textures() && !t->keep && pot && (droppable(fmt) || t16 || droppable16(fmt, n, from_app)) && !(t->has & ~from_app)) {
         for (int l = 0; l < MAX_LEVELS; l++) {
             free(t->lv[l].rgba);
             t->lv[l].rgba = NULL;

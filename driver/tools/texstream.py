@@ -11,8 +11,8 @@ alignment, a row length, 16-bit packings, luminance, alpha, intensity), sizes fr
 256 x 128, data shorter than the picture; then what may follow such an upload: parameters that
 leave the image (wrap modes, filters) and one that needs mipmaps, a sub-image, a mipmap level, the
 level defined again before a draw, a copy from the framebuffer, a texture deleted and its name used
-again; and textures the other way (a 16-bit internal format, the default mipmap filter set after the
-level). Both drivers must give the same packets.
+again; textures the other way (a 16-bit internal format, the default mipmap filter set after the
+level); and mipmapped 16-bit textures, whose levels are released where all came from the program. Both drivers must give the same packets.
 """
 import os
 import pickle
@@ -209,6 +209,50 @@ def main():
             draw(name)
             draw(names[(f * 6 + k) % len(names)])
         S.swap()
+
+    # ---- frames 6 to 9: 16-bit textures with mipmaps, every level the application's (released after the
+    # upload since their image gives them back) or only the first (kept: the others are made from it), and
+    # what may follow: a sub-image, a level defined again, the mipmaps off and on, then made by the driver
+    kinds = [(GL_RGB565, GL_RGB, GL_UNSIGNED_SHORT_5_6_5), (GL_RGB565, GL_RGBA, GL_UNSIGNED_BYTE),
+             (GL_RGB5_A1, GL_RGBA, GL_UNSIGNED_BYTE), (GL_RGBA4, GL_RGBA, GL_UNSIGNED_BYTE)]
+    for i, (internal, fmt, type_) in enumerate(kinds):
+        for every in (1, 0):
+            name = 300 + 2 * i + every
+            params(name, GL_LINEAR_MIPMAP_NEAREST, GL_LINEAR, GL_CLAMP_TO_EDGE)
+            for l in range(6 if every else 1):
+                image(name, internal, 32 >> l, 32 >> l, fmt, type_, data_for(32 >> l, 32 >> l, fmt, type_, 120 + 8 * i + l), level=l)
+            if not every:
+                c("glTexParameteri", GL_TEXTURE_2D, GL_GENERATE_MIPMAP, 1)
+            draw(name, 2.0)
+    S.swap()
+    for step in range(3):
+        for i, (internal, fmt, type_) in enumerate(kinds):
+            for every in (1, 0):
+                name = 300 + 2 * i + every
+                c("glBindTexture", GL_TEXTURE_2D, name)
+                if step == 0:
+                    c("glTexSubImage2D", GL_TEXTURE_2D, 0, 3, 5, 9, 6, GL_RGBA, GL_UNSIGNED_BYTE, pixels(9 * 6 * 4, 170 + i))
+                elif step == 1:
+                    c("glTexParameteri", GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
+                    draw(name)
+                    c("glTexParameteri", GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_NEAREST)
+                else:
+                    image(name, internal, 16, 16, fmt, type_, data_for(16, 16, fmt, type_, 180 + i), level=1)
+                draw(name, 2.0)
+        S.swap()
+    # a level defined again, and mipmaps made by the driver, of textures whose levels were just released
+    for i, (internal, fmt, type_) in enumerate(kinds):
+        for k in range(2):
+            name = 320 + 2 * i + k
+            params(name, GL_LINEAR_MIPMAP_NEAREST, GL_LINEAR, GL_CLAMP_TO_EDGE)
+            for l in range(6):
+                image(name, internal, 32 >> l, 32 >> l, fmt, type_, data_for(32 >> l, 32 >> l, fmt, type_, 190 + 8 * i + l), level=l)
+            draw(name, 2.0)
+            if k:
+                c("glTexParameteri", GL_TEXTURE_2D, GL_GENERATE_MIPMAP, 1)
+            image(name, internal, 32, 32, fmt, type_, data_for(32, 32, fmt, type_, 230 + i))
+            draw(name, 2.0)
+    S.swap()
 
 
 if __name__ == "__main__":

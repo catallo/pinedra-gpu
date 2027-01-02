@@ -742,7 +742,7 @@ static pnd_dev *open_dev(int emulate, int copy_thread, int es2)
         dev_close(d);
         return NULL;
     }
-    pin_to_core(pthread_self(), 0);
+    pin_to_core(pthread_self(), dev_game_core());
     d->open_tid = (int)syscall(SYS_gettid);
     if (copy_thread == 1 || (copy_thread == 2 && d->wc == d->mem))
         start_thread(d);
@@ -1068,6 +1068,17 @@ int dev_copy_core(pnd_dev *d, int core)
 void dev_thread_ids(pnd_dev *d, int *game, int *copy)
 {
     *game = d->open_tid, *copy = d->threaded ? d->copy_tid : 0;
+}
+
+/* PND_GAME_CORE: the core of the thread that opens the device, 0 without it; -1: where the program puts it */
+int dev_game_core(void)
+{
+    static int core = -2;
+    if (core == -2) {
+        const char *e = getenv("PND_GAME_CORE");
+        core = e && !strcmp(e, "-1") ? -1 : e && !strcmp(e, "1") ? 1 : 0;
+    }
+    return core;
 }
 
 /* core -1: not pinned, the kernel puts the thread where there is room */

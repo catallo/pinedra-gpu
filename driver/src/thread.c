@@ -379,7 +379,8 @@ void pnd_thread_stop(void)
  * is full (under a twentieth idle) and core 1 has the room by the rule above. Core 1's own room
  * cannot be measured (main's loop takes what is left), and a racing game's race (Pinedra SDK issue
  * 10, 2026-11-24) missed frames for 20 to 30 seconds with them there: 51.9 to 58.6 frames a
- * second, 60 with them on core 0. The thread that draws is core 0's (dev.c pins it there):
+ * second, 60 with them on core 0. The thread that draws is core 0's (dev.c pins it there;
+ * PND_GAME_CORE=1 core 1's, -1 the program's own choice, for one whose drawing thread is not its busiest):
  * a game that sets its process's cores after the start (OpenJK: com_affinity, all cores) has it
  * pinned again; counted for neither core, it let Jedi Outcast's audio thread onto its core (39 fps
  * with its game thread at 88 % of core 0, 2026-11-10). Measured on the MiSTer at 640 x 480 (the
@@ -615,6 +616,7 @@ static void place_threads(void)
         const char *e = getenv("PND_AUDIO_CORE");
         audio_core = e && (e[0] == '0' || e[0] == '1') && !e[1] ? e[0] - '0' : -1;
     }
+    const int game_core = dev_game_core();
     int game, copy;
     dev_thread_ids(g->dev, &game, &copy);
     int copy_moves = dev_copy_core(g->dev, -1) >= 0;
@@ -639,8 +641,8 @@ static void place_threads(void)
             kind = task_kind(tid, copy);
         now[n].tid = tid, now[n].kind = kind, now[n].ns = ns, n++;
         int core = task_core(tid);
-        if (tid == game && core != 0)
-            task_to_core(tid, core = 0);
+        if (tid == game && game_core >= 0 && core != game_core)
+            task_to_core(tid, core = game_core);
         if ((kind == T_AUDIO || kind == T_TIMER) && audio_core >= 0 && core != audio_core)
             task_to_core(tid, core = audio_core);
         if (kind == T_AUDIO)
