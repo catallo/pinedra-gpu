@@ -291,6 +291,7 @@ Its own begin with `PND_ES2_`. The ones a port may want:
 | Variable | What |
 |---|---|
 | `PND_ES2_THREAD=1` | The driver on a thread of its own on the second CPU |
+| `PND_USB_IRQ=0` / `1` | With `PND_ES2_THREAD=1`: `0` leaves the USB controller's interrupt on the first CPU, `1` keeps it on the second. By default the driver moves it to the second CPU while the first is full |
 | `PND_ES2_VSYNC=N` | Refreshes a picture waits for, 0 to 4 (1 without it; 0: none, the picture tears). For programs without SDL: SDL sets the program's own interval |
 | `PND_ES2_SCALER=1` | A frame that only enlarges one finished texture by a whole number, with the nearest filter, isn't drawn: the core's scaler shows the texture. Saves 3.4 ms at 640 x 360. The picture's size can change between such frames and drawn ones when MiSTer's video filter is on, or on the analog output |
 | `PND_ES2_TILES=1` | Try direct writes of CPU texture data to tiled 2D textures. Off by default. |

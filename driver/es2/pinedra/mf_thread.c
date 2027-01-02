@@ -119,6 +119,7 @@ run(void *data)
    struct later *l = data;
    struct mf_frames *q = l->c->frames;
    l->show(l->c->screen, l->c, l->r);
+   mf_irq(l->c->screen);
    pipe_resource_reference(&l->r, NULL);
    mtx_lock(&q->lock);
    q->shown++;
