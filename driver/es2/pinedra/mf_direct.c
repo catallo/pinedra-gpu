@@ -1942,8 +1942,134 @@ mf_direct_within(const struct mf_batch *b, int output, unsigned comp, float lo,
    return true;
 }
 
-/* n triangles that cross clip planes, through Mesa's clipper; its results come
- * back by way of emit() */
+/* A corner of a polygon that is being clipped: its clip position, and what the
+ * draw module would write for it (window position, 1/w, the varyings) */
+struct corner {
+   float clip[4], v[4 + 4 * 8];
+   int at; /* among the vertices written, -1 not yet */
+};
+/* from `out` towards `in` by t, in the same order of operations as Mesa's */
+static inline void
+between(float *d, float t, const float *out, const float *in)
+{
+   const float32x4_t o = vld1q_f32(out);
+   vst1q_f32(d, vaddq_f32(o, vmulq_n_f32(vsubq_f32(vld1q_f32(in), o), t)));
+}
+static void
+cut(struct corner *d, float t, const struct corner *out, const struct corner *in,
+    unsigned inputs, const float *sc, const float *tr)
+{
+   between(d->clip, t, out->clip, in->clip);
+   const float w = 1.0f / d->clip[3];
+   for (int x = 0; x < 3; x++)
+      d->v[x] = d->clip[x] * w * sc[x] + tr[x];
+   d->v[3] = w;
+   for (unsigned k = 1; k <= inputs; k++)
+      between(d->v + 4 * k, t, out->v + 4 * k, in->v + 4 * k);
+   d->at = -1;
+}
+/* The same triangles as Mesa's do_clip_tri() makes, in the same order, without the
+ * stages around it, which cost more than the clipping. False: nothing is done */
+static bool
+clip(struct mf_context *c, const uint16_t *tri, unsigned n, const float plane[][4])
+{
+   enum {
+      CORNERS = 32, /* of a polygon: three, and one more for each of eight planes */
+      VERTS = 1024,
+      IDX = 3 * VERTS
+   };
+   const struct mf_batch *b = &c->batch;
+   const struct mf_variant *const v = c->var;
+   const float *sc = c->viewport.scale, *tr = c->viewport.translate;
+   const unsigned inputs = v->p.inputs, size = 4 * (1 + inputs);
+   float *o = NULL;
+   uint16_t idx[IDX];
+   unsigned verts = 0, ni = 0;
+   if (!c->screen->clip || !c->fs->smooth || inputs > 8 || v->src_vs != c->vs->id)
+      return false;
+   for (unsigned t = 0; t < n; t++) {
+      struct corner made[CORNERS + 3], *list[2][CORNERS + 1], **in = list[0], **to = list[1];
+      unsigned m = 0, used = 3, have = 3;
+      for (int k = 0; k < 3; k++) {
+         struct corner *const q = in[k] = &made[k];
+         const unsigned i = tri[3 * t + k];
+         const float *const s = b->soa + (i / 4) * b->step + i % 4;
+         q->at = -1;
+         m |= b->mask[i];
+         for (int x = 0; x < 4; x++)
+            q->clip[x] = b->written[b->pos] >> x & 1 ? s[16 * (b->pos + 1) + 4 * x] : 0;
+         for (int x = 0; x < 3; x++)
+            q->v[x] = q->clip[x] * s[12] * sc[x] + tr[x];
+         q->v[3] = s[12];
+         for (unsigned j = 0; j < inputs; j++) {
+            const int f = v->src[j];
+            for (int x = 0; x < 4; x++)
+               q->v[4 + 4 * j + x] = b->written[f] >> x & 1 ? s[16 * (f + 1) + 4 * x] : 0;
+         }
+      }
+      for (; m && have >= 3; m &= m - 1) {
+         const float *const p = plane[ffs(m) - 1];
+#define INSIDE(q) ((q)->clip[0] * p[0] + (q)->clip[1] * p[1] + (q)->clip[2] * p[2] + (q)->clip[3] * p[3])
+         struct corner *last = in[0];
+         float d0 = INSIDE(last);
+         unsigned k = 0;
+         in[have] = in[0];
+         bool bad = util_is_inf_or_nan(d0);
+         for (unsigned i = 1; i <= have && !bad; i++) {
+            struct corner *const q = in[i];
+            const float d = INSIDE(q);
+            bad = util_is_inf_or_nan(d) || k + 2 > CORNERS || used == ARRAY_SIZE(made);
+            if (bad)
+               break;
+            if (d0 >= 0)
+               to[k++] = last;
+            if (d0 >= 0 ? d < 0 : !(d < 0)) {
+               struct corner *const x = to[k++] = &made[used++];
+               const float all = d - d0;
+               /* from the end that is nearer to the plane */
+               if (d < 0 ? -d < d0 : !(-d0 < d))
+                  cut(x, d / all, q, last, inputs, sc, tr);
+               else
+                  cut(x, -d0 / all, last, q, inputs, sc, tr);
+            }
+            last = q;
+            d0 = d;
+         }
+#undef INSIDE
+         have = bad ? 0 : k;
+         struct corner **const s = in;
+         in = to;
+         to = s;
+      }
+      if (have < 3)
+         continue;
+      if (o && (verts + have > VERTS || ni + 3 * (have - 2) > IDX)) {
+         mf_clipped(c, idx, ni, verts);
+         o = NULL;
+      }
+      if (!o) {
+         if (!(o = mf_clipped_room(c, inputs, VERTS)))
+            return true;
+         verts = ni = 0;
+      }
+      for (unsigned k = 0; k < have; k++)
+         if (in[k]->at < 0) {
+            memcpy(o + verts * size, in[k]->v, size * 4);
+            in[k]->at = verts++;
+         }
+      for (unsigned k = 2; k < have; k++) {
+         idx[ni++] = in[k - 1]->at;
+         idx[ni++] = in[k]->at;
+         idx[ni++] = in[0]->at;
+      }
+   }
+   if (o)
+      mf_clipped(c, idx, ni, verts);
+   return true;
+}
+
+/* n triangles that cross clip planes, through the clipper above or Mesa's; the
+ * results come back by way of emit() */
 void
 mf_direct_clip(struct mf_context *c, const uint16_t *tri, unsigned n)
 {
@@ -1955,9 +2081,6 @@ mf_direct_clip(struct mf_context *c, const uint16_t *tri, unsigned n)
    const float plane[6][4] = {{-gx, 0, 0, 1}, {gx, 0, 0, 1},
                               {0, -gy, 0, 1}, {0, gy, 0, 1},
                               {0, 0, 1, 1},   {0, 0, -1, 1}};
-   float kept[6][4]; /* the draw module's own, for its draws */
-   memcpy(kept, draw->plane, sizeof kept);
-   memcpy(draw->plane, plane, sizeof plane);
    c->clip_tris += n;
    for (unsigned t = 0; t < n; t++) {
       const unsigned m = b->mask[tri[3 * t]] | b->mask[tri[3 * t + 1]] |
@@ -1966,8 +2089,15 @@ mf_direct_clip(struct mf_context *c, const uint16_t *tri, unsigned n)
          c->clip_plane[k] += m >> k & 1;
       c->clip_sides += !(m & ~0xFu);
    }
+   float all[8][4], kept[6][4]; /* the draw module's own, for its draws */
+   memcpy(all, plane, sizeof plane);
+   memcpy(all + 6, draw->plane + 6, 2 * sizeof *all); /* GL's user planes */
    if (half)
-      draw->plane[4][3] = 0;
+      all[4][3] = 0;
+   if (clip(c, tri, n, all))
+      return;
+   memcpy(kept, draw->plane, sizeof kept);
+   memcpy(draw->plane, all, sizeof kept);
    draw_prepare_shader_outputs(draw);
    const unsigned stride =
       sizeof(struct vertex_header) + 16 * draw_total_vs_outputs(draw);

@@ -118,6 +118,7 @@ struct mf_screen {
                              more leave it out; the last one shown was so */
    int parts, trace, less, direct, plain, dump, scaler, dedup, help;
    bool sprites;
+   bool clip; /* PND_ES2_CLIP=0: Mesa's clipper in place of mf_direct_clip()'s own */
    int ahead;      /* PND_ES2_AHEAD: pictures the program may be ahead of the GPU by
                       without vertical sync, 1 or 2: screen() */
    int grab;       /* PND_ES2_GRAB=n: every nth picture to PND_ES2_GRAB_DIR */
@@ -241,6 +242,7 @@ struct mf_fs {
    struct mf_variant *variants;
    unsigned samplers, flags;
    bool face; /* reads gl_FrontFacing */
+   bool smooth; /* all its varyings are divided by w, none is flat */
    uint16_t flag[MF_FLAGS];
    uint8_t factors, limits; /* as mf_flags() gives them */
    struct mf_coord coord[8];
@@ -831,6 +833,10 @@ bool mf_direct_ones(const struct mf_batch *, int output);
 bool mf_direct_within(const struct mf_batch *, int output, unsigned comp,
                       float lo, float hi);
 void mf_direct_clip(struct mf_context *, const uint16_t *tri, unsigned n);
+/* mf_context.c, for it: room for vertices as the draw module writes them, and the
+ * triangles among them, which are drawn */
+float *mf_clipped_room(struct mf_context *, unsigned inputs, unsigned n);
+void mf_clipped(struct mf_context *, const uint16_t *idx, unsigned n, unsigned verts);
 void mf_direct_free(struct mf_batch *);
 /* mf_help.c: fn for the parts of 0 to n, step long, some of them in a second
  * thread (who 1); back when all are done */

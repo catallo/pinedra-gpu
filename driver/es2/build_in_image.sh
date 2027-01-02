@@ -99,6 +99,8 @@ if [ $WHAT != arm ]; then
         -L$O/lib -lEGL -lGLESv2 -lm
     gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/cmap.c -o $O/cmap \
         -L$O/lib -lEGL -lGLESv2 -lm
+    gcc -O2 -std=gnu11 -Wall -Wextra -Werror -I$E/inst-host/include /repo/driver/es2/tests/clip.c -o $O/clip \
+        -L$O/lib -lEGL -lGLESv2
     gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/verts.c -o $O/verts \
         -L$O/lib -lEGL -lGLESv2 -lm
     gcc -O2 -std=gnu11 -Wall -I$E/inst-host/include /repo/driver/es2/tests/equal.c -o $O/equal \
