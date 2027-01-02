@@ -3,16 +3,18 @@
 """The ES2 driver's shader compiler (mf_compile.c, through mf_compile_test) against the model: each compiled fragment
 program runs on the ES2 profile's Python model and its TGSI on a floating-point interpreter, and the two must agree.
 
-    test_compiler.py RUN [FILE...] [--random=N] [--folds=N] [--dot] [--ones] [--early] [--narrow] [--grey] [--pack]
-        [--link]
+    test_compiler.py RUN [FILE...] [--random=N] [--folds=N] [--products=N] [--dot] [--ones] [--early] [--narrow]
+        [--grey] [--pack] [--link] [--alpha]
 
 RUN starts mf_compile_test, for example build/host/mf_compile_test. FILE holds TGSI dumps, each from a line "FRAG" to
 "END"; --random=N adds N generated programs, --folds=N others with a * (1 - b), a colour in two parts and pixels
-discarded by comparisons. --dot lets the compiler use the dot product (a core of level 3). --early lets it have texels
-fetched before the program (level 7). --narrow is for a core of level 8: the fraction, and the marks of instructions
+discarded by comparisons, --products=N others with texels times a colour and the alpha from somewhere else. --dot lets
+the compiler use the dot product (a core of level 3). --early lets it have texels fetched before the program (level 7).
+--narrow is for a core of level 8: the fraction, and the marks of instructions
 that take one clock a quad, which must be the model's (core.mark). --grey is for one of level 10: with that of an END
 whose r, g and b are one. --link gives varyings equal and constant components
-(mf_key.link). What mf_links() says of each program's colour must hold. --ones makes some of each
+(mf_key.link). --alpha: some programs have samplers whose texels all have alpha 1 (mf_key.full), and of some nothing uses
+the colour's alpha (mf_key.no_alpha). What mf_links() says of each program's colour must hold. --ones makes some of each
 program's varyings 1 and tells the compiler (mf_key.ones). Ends with status 1 when a program computes a wrong pixel."""
 
 import collections, os, random, re, shlex, subprocess, sys
@@ -60,10 +62,12 @@ def main():
     T = {}
     tot = collections.Counter()
     for a in sys.argv[2:]:
-        if a in ("--dot", "--ones", "--early", "--narrow", "--grey", "--pack", "--link"):
+        if a in ("--dot", "--ones", "--early", "--narrow", "--grey", "--pack", "--link", "--alpha"):
             continue
         if a.startswith("--random="):
             T.update({f"random {k}": K.rand_shader(R) for k in range(int(a[9:]))})
+        elif a.startswith("--products="):
+            T.update({f"products random {k}": K.product_shader(R) for k in range(int(a[11:]))})
         elif a.startswith("--folds="):
             T.update({f"folds random {k}": K.rand_shader(R, True) for k in range(int(a[8:]))})
         else:
@@ -71,6 +75,9 @@ def main():
     if "--early" in sys.argv:
         T = {n: own_inputs(t, R) if "random" in n and "DCL IN" in t else t for n, t in T.items()}
     ones = [random.Random(k).randrange(1, 8) if "--ones" in sys.argv else 0 for k in range(len(T))]
+    alpha = [(0, 0)] * len(T)  # mf_key.full, mf_key.no_alpha
+    if "--alpha" in sys.argv:
+        alpha = [random.Random(k).choice([(0, 0), (7, 0), (5, 0), (0, 1), (3, 1)]) for k in range(len(T))]
     links = [{}] * len(T)
     if "--link" in sys.argv:
         L = [random.Random(k) for k in range(len(T))]
@@ -83,21 +90,23 @@ def main():
         + ("NARROW 2\n" if "--grey" in sys.argv else "NARROW 1\n" * ("--narrow" in sys.argv))
         + "PACK 1\n" * ("--pack" in sys.argv)
         + "".join(
-            f"ONES {o}\nLINK {' '.join('%x' % l.get(k, 0) for k in range(8))}\nFRAG\n{declare(t).rstrip()}\n"
-            for o, l, t in zip(ones, links, T.values())
+            f"FULL {a[0]}\nNOALPHA {a[1]}\nONES {o}\nLINK {' '.join('%x' % l.get(k, 0) for k in range(8))}\n"
+            f"FRAG\n{declare(t).rstrip()}\n"
+            for a, o, l, t in zip(alpha, ones, links, T.values())
         ),
         capture_output=True,
         text=True,
     )
     L = o.stdout.splitlines()
     assert len(L) == len(T), (len(L), len(T), o.stderr[-500:])
-    for (name, t), l, one, link in zip(T.items(), L, ones, links):
+    for (name, t), l, one, link, (full, no_alpha) in zip(T.items(), L, ones, links, alpha):
         f = l.split()
         if f[0] != "ok":
             tot[l[:46]] += 1
             print(name[:60], l) if "random" in name else None
             continue
         p = P()
+        p.full, p.no_alpha = full, no_alpha
         n, ns, p.regs = map(int, f[1:4])
         p.sh = tgsi.Shader(t)
         p.ins = [core.decode(int(x, 16)) for x in f[8 : 8 + n]]

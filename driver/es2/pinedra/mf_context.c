@@ -665,6 +665,36 @@ begin(struct mf_context *c)
 }
 
 /* ---- programs ---- */
+/* Does nothing use the alpha that the program gives? */
+static bool
+no_alpha(const struct mf_context *c)
+{
+   const struct pipe_rt_blend_state *t = c->blend ? &c->blend->rt[0] : NULL;
+   if (!t || (t->colormask & 8 && !opaque_target(c)) ||
+       c->blend->alpha_to_coverage || c->blend->alpha_to_one)
+      return false;
+   if (!t->blend_enable)
+      return true;
+   for (int k = 0; k < 2; k++)
+      switch (k ? t->rgb_dst_factor : t->rgb_src_factor) {
+      case PIPE_BLENDFACTOR_ZERO:
+      case PIPE_BLENDFACTOR_ONE:
+      case PIPE_BLENDFACTOR_SRC_COLOR:
+      case PIPE_BLENDFACTOR_INV_SRC_COLOR:
+      case PIPE_BLENDFACTOR_DST_COLOR:
+      case PIPE_BLENDFACTOR_INV_DST_COLOR:
+      case PIPE_BLENDFACTOR_DST_ALPHA:
+      case PIPE_BLENDFACTOR_INV_DST_ALPHA:
+      case PIPE_BLENDFACTOR_CONST_COLOR:
+      case PIPE_BLENDFACTOR_INV_CONST_COLOR:
+      case PIPE_BLENDFACTOR_CONST_ALPHA:
+      case PIPE_BLENDFACTOR_INV_CONST_ALPHA:
+         break;
+      default:
+         return false;
+      }
+   return true;
+}
 static struct mf_variant *keyed(struct mf_context *c, const struct mf_key *key);
 static struct mf_variant *
 variant(struct mf_context *c)
@@ -676,6 +706,7 @@ variant(struct mf_context *c)
    key.grey = c->screen->grey;
    key.early = c->screen->early;
    key.pack = c->screen->pack;
+   key.no_alpha = no_alpha(c);
    /* triangles that one side of is culled are all of the other; points and
       lines are always front */
    if (c->fs->face && u_reduced_prim(c->mode) == PIPE_PRIM_TRIANGLES &&
@@ -703,6 +734,7 @@ variant(struct mf_context *c)
             : z[k] == 3 && mf_x8(v->format) && !ones ? 5
                                                       : MIN2(z[k], 5);
       key.depth[i] = mf_is_depth(v->texture->format);
+      key.full |= (ones && !key.depth[i]) << i;
       if (!s || v->texture->target == PIPE_TEXTURE_CUBE ||
           (util_is_power_of_two_nonzero(v->texture->width0) &&
            util_is_power_of_two_nonzero(v->texture->height0)))

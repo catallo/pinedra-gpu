@@ -29,14 +29,16 @@ def dumps(fn):
 LIM = 0x7FFFFFFF / 262144  # S14.18
 
 
-def tex(samp, s, t):
+def tex(samp, s, t, full=0):
+    """full: bit per sampler, its texels have alpha 1"""
     f = lambda k: int(255 * (0.5 + 0.5 * math.sin(1.3 * s + (0.7 + 0.4 * k) * t + k + samp)) + 0.5)
-    return [f(k) for k in range(4)]
+    return [f(k) for k in range(3)] + [255 if full >> samp & 1 else f(3)]
 
 
 def check(P, R, n=12, ones=(), links={}):
     """pixels compared, pixels wrong. ones: the inputs that are 1 in all pixels. links: mf_key.link of inputs, which their
-    components keep. The colour must keep P.claims, what mf_links() says of it"""
+    components keep. P.full: the samplers whose texels have alpha 1. P.no_alpha: the colour's is not compared. The colour
+    must keep P.claims, what mf_links() says of it"""
     cmpd = bad = 0
     for _ in range(n):
         cv = {}
@@ -54,7 +56,7 @@ def check(P, R, n=12, ones=(), links={}):
                     q[k][x] = q[k][x] if c == 0 else q[k][c - 1] if c < 4 else float(c - 4)
         ref = []
         for p in range(4):
-            T = lambda s, a, b: [x / 255 for x in tex(s, *(max(-1, min(1, v / LIM)) * LIM for v in (a, b)))]
+            T = lambda s, a, b: [x / 255 for x in tex(s, *(max(-1, min(1, v / LIM)) * LIM for v in (a, b)), P.full)]
             try:
                 ref.append(
                     [
@@ -82,13 +84,13 @@ def check(P, R, n=12, ones=(), links={}):
         for r, samp, to in P.early:  # a texel in the place of its varying, or behind the inputs (ES2 §3.4)
             for p in range(4):
                 s, t = (conv.f24_to_s18(x) / 262144 for x in regs[p][r][:2])
-                regs[p][to] = [conv.u8_to_f24(x) for x in tex(samp, s, t)]
+                regs[p][to] = [conv.u8_to_f24(x) for x in tex(samp, s, t, P.full)]
         al, col, st = core.quad(
-            P.ins, 0, uni, 0, regs, [True] * 4, lambda samp, st: [tex(samp, s / 262144, t / 262144) for s, t in st]
+            P.ins, 0, uni, 0, regs, [True] * 4, lambda samp, st: [tex(samp, s / 262144, t / 262144, P.full) for s, t in st]
         )
         for p in range(4):
             (k, c), *near = ref[p]
-            for x in range(4):
+            for x in range(3 if P.no_alpha else 4):
                 l = P.claims >> 3 * x & 7
                 if l and not k and c[x] != (c[l - 1] if l < 4 else l - 4):
                     return cmpd, bad + 1, "links"
@@ -102,9 +104,52 @@ def check(P, R, n=12, ones=(), links={}):
             cmpd += 1
             if k != (not al[p]):
                 bad += 1
-            elif not k and any(abs(col[p][j] - 255 * min(1, max(0, c[j]))) > 3 for j in range(4)):
+            elif not k and any(abs(col[p][j] - 255 * min(1, max(0, c[j]))) > 3 for j in range(3 if P.no_alpha else 4)):
                 bad += 1
     return cmpd, bad, ""
+
+
+def product_shader(R):
+    """texels times a colour or each other, and the alpha from somewhere else, as OpenGL's fixed functions have it"""
+    n, L = [0], []
+
+    def put(t):
+        L.append(f"  {n[0]}: {t}")
+        n[0] += 1
+
+    def reg(names, sw):
+        r = f"{R.choice(names)}.{sw}"
+        r = f"|{r}|" if R.random() < 0.08 else r
+        return "-" + r if R.random() < 0.08 else r
+
+    texels = [f"TEMP[{k}]" for k in range(R.choice([1, 1, 2]))]
+    for k, t in enumerate(texels):
+        put(f"TEX {t}, IN[{k}], SAMP[{k}], 2D")
+    other = ["IN[2]", "CONST[0][0]", "CONST[0][1]", "IMM[0]", "IMM[3]"]
+    rgb = lambda names: reg(names, R.choice(["xyzz", "xyzz", "xyzw", "xxxx", "zyxx"]))
+    last, m = R.choice(["xyz w", "xyz w", "xyz w", "yzw x", "xyw z", "xy zw"]).split()
+    out = R.choice(["OUT[0]", "OUT[0]", "TEMP[3]"])  # the output in two parts, or a register that is copied to it
+    if R.random() < 0.2:
+        put(f"MUL {texels[0]}.{R.choice(['xyz', 'xyz', 'w'])}, {rgb(texels)}, {rgb(other)}")
+    o = R.random()
+    if o < 0.6:
+        put(f"MUL{R.choice(['', '', '_SAT'])} {out}.{last}, {', '.join(R.sample([rgb(texels), rgb(texels + other * 2)], 2))}")
+    elif o < 0.8:
+        put(f"MOV {out}.{last}, {rgb(texels)}")
+    else:
+        put(f"MAD {out}.{last}, {rgb(texels)}, {rgb(other)}, {rgb(texels + other * 2)}")
+    if R.random() < 0.2:
+        put(f"KILL_IF {reg(texels + other + [out] * (out[0] == 'T'), R.choice([last[0], 'x']) * 4)}")
+    put(f"MOV{R.choice(['', '', '_SAT'])} {out}.{m}, {reg(texels + other * 2, R.choice(['wwww', 'wwww', 'xxxx', 'xyzw']))}")
+    if out[0] == "T":
+        put("MOV OUT[0], TEMP[3]")
+    put("END")
+    imm = [[0.5, -1.0, 2.0, R.uniform(0, 1)], [0] * 4, [0] * 4, [0, 1, 2, 3]]
+    return "\n".join(
+        [f"DCL IN[{k}], GENERIC[{k}], PERSPECTIVE" for k in range(3)]
+        + ["IMM[%d] FLT32 {%s}" % (k, ", ".join("%.4f" % x for x in v)) for k, v in enumerate(imm)]
+        + L
+    )
 
 
 def rand_shader(R, folds=False):
