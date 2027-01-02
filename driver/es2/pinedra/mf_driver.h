@@ -850,6 +850,8 @@ bool mf_thread_later(
 void mf_frames_free(struct mf_frames *);
 struct mf_context *mf_unwrap(struct pipe_context *); /* ours behind a context
                                                         from mf_thread() */
+/* mf_irq.c */
+void mf_irq(const struct mf_screen *); /* the USB interrupt's CPU by the load */
 /* mf_overlay.c */
 void mf_overlay_init(struct pipe_screen *);
 void mf_overlay_free(struct mf_context *);
