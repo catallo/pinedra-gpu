@@ -1063,6 +1063,7 @@ mf_create_screen(struct sw_winsys *w)
    s->less = debug_get_num_option("PND_ES2_LESS", 0);
    s->help = debug_get_num_option("PND_ES2_HELP", 1);
    s->sprites = debug_get_bool_option("PND_ES2_SPRITES", false);
+   s->clip = debug_get_bool_option("PND_ES2_CLIP", true);
    s->dedup = debug_get_num_option("PND_ES2_DEDUP", 2);
    s->winsys = w;
    /* PND_ES2_GPU: hw, the core in the FPGA or nothing; model, the C model. Else

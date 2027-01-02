@@ -134,6 +134,7 @@ if an earlier draw compacted its output.
 | `PND_ES2_PACK=0`, `PND_ES2_NARROW=0` | Each varying in a register of its own, also on a core of level 9; no instructions of one clock (level 8, for a grey colour level 10) |
 | `PND_ES2_DOT=0` | No dot product, also on a core of level 3 |
 | `PND_ES2_ASTC=0` | Do not offer ASTC textures, which Mesa decodes on the CPU (0.6 to 0.9 s for 1024 x 1024) |
+| `PND_ES2_CLIP=0` | Triangles across a clip plane go through Mesa's clipper, not the driver's own, which makes the same ones in less time |
 | `PND_ES2_SPRITES=1` | Read XYZ, UV and byte RGBA together for interleaved 24-byte vertices. Reuse two matching corners per triangle pair when deduplication is enabled. Off by default. |
 | `PND_ES2_DEDUP=0` | Shade each vertex of a non-indexed triangle list as often as it comes, not once for all its places that are the same in every byte (`mf_direct.c`, `dedup()`) |
 | `PND_ES2_DIRECT=0`, `2` | Triangles through Mesa's draw module instead of `mf_direct.c`; or say once why a draw takes that way |

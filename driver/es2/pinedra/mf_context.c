@@ -1640,6 +1640,22 @@ emits(struct mf_context *c, const ushort *idx, unsigned start, unsigned n)
    emit(c, idx, start, n);
    c->var = v;
 }
+/* Triangles from mf_direct_clip(): room for n vertices of `inputs` varyings, as
+   the draw module would write them (window position, 1/w, four of each), and the
+   triangles among them */
+float *
+mf_clipped_room(struct mf_context *c, unsigned inputs, unsigned n)
+{
+   return allocate(&c->render, 16 * (1 + inputs), n) ? (float *)c->verts : NULL;
+}
+void
+mf_clipped(struct mf_context *c, const uint16_t *idx, unsigned n, unsigned verts)
+{
+   c->prim = PIPE_PRIM_TRIANGLES;
+   c->nverts = verts;
+   c->vaddr = 0;
+   emits(c, idx, 0, n);
+}
 static void
 elements(struct vbuf_render *r, const ushort *i, uint n)
 {
@@ -2691,6 +2707,13 @@ create_fs(struct pipe_context *p, const struct pipe_shader_state *t)
    tgsi_scan_shader(f->tokens, &i);
    f->samplers = i.samplers_declared;
    f->face = i.uses_frontface;
+   f->smooth = true;
+   for (unsigned k = 0; k < i.num_inputs; k++)
+      if (i.input_semantic_name[k] != TGSI_SEMANTIC_POSITION &&
+          i.input_semantic_name[k] != TGSI_SEMANTIC_FACE &&
+          i.input_interpolate[k] != TGSI_INTERPOLATE_PERSPECTIVE &&
+          i.input_interpolate[k] != TGSI_INTERPOLATE_COLOR)
+         f->smooth = false;
    f->flags = mf_flags(f->tokens, f->flag, &f->factors, &f->limits);
    mf_coords(f->tokens, f->coord);
    for (unsigned k = 0; k < i.num_inputs && f->nin < 8; k++)

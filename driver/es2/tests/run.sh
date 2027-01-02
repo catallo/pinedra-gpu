@@ -19,6 +19,7 @@
 #    extension string must not have (extensions.c), and Pinedra's
 #    performance overlay at the swap (overlay.c, check_overlay.py): the program's next frame as without it, the panel
 #    at the top right and nothing else changed, its draws in the program's frame.
+#    Triangles across the clip planes (clip.c): the driver's own clipper and Mesa's give the same pictures.
 # 4. Clear maps (cmap.c): frames of a clear and a square, with what the CPU writes into the target between them, read
 #    back exactly; the window's frames must keep tiles, and find tiles by their signatures.
 # 5. The start animation as a program (splash.c --check): the picture of its second 5, drawn with OpenGL ES 1.1 by the
@@ -287,6 +288,9 @@ $H/splash --check > /tmp/splash.log 2>&1 || { echo "the start animation was not 
 grep -q "drawn by \"Pinedra" /tmp/splash.log || { echo "not drawn by the driver:"; cat /tmp/splash.log; bad=1; }
 cat /tmp/splash.log
 unset GALLIUM_DRIVER PND_ES2_GPU
+echo "== Triangles across the clip planes (clip.c): every byte as with the clipper of Mesa (PND_ES2_CLIP=0)"
+for m in 0 1; do GALLIUM_DRIVER=pinedra PND_ES2_GPU=model PND_ES2_CLIP=$m $H/clip 60 > /tmp/clip$m 2> /dev/null & done; wait
+[ $(wc -l < /tmp/clip1) = 60 ] && cmp /tmp/clip0 /tmp/clip1 || { echo "the clippers differ"; bad=1; }
 echo "== Changing lists of quads (PND_ES2_SPRITES=1, sprites.c): every byte as without it"
 # both orders of the inputs of the program, without and with the driver thread; and such a list between passes with GL_EQUAL
 # that take the positions of an earlier pass (again.c with "sprites")
