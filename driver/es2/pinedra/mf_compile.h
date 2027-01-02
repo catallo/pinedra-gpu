@@ -38,6 +38,10 @@ struct mf_key {
                                or two */
    bool pack; /* varyings share registers, one with a texel's coordinates too */
    bool grey; /* one clock too for the END of a colour whose r, g and b are one */
+   bool no_alpha; /* nothing uses the colour's alpha: the target has none and the
+                     blending does not read it */
+   uint8_t full;  /* bit per sampler: the alpha of each of its texels is 1, whatever
+                     swz makes of it */
    struct {
       uint16_t at, one;
    } flag[MF_FLAGS];

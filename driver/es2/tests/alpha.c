@@ -2,7 +2,7 @@
 /* alpha.c - The alpha of an RGB texture is 1 whichever way it was written, though the ES2 driver's programs no longer
  * set it: the driver keeps the fourth byte of B8G8R8X8, and of RGB565 drawn to, at 255 (mf_alpha_255()). Each case
  * writes an RGB texture one way, draws its alpha into an RGBA target and prints "case NAME A" with the alpha read
- * back; run.sh wants 255. */
+ * back; run.sh wants 255. The last cases are about alphas that the programs must still give. */
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
 #include <GLES2/gl2ext.h>
@@ -132,5 +132,38 @@ int main(void)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 0, 0, N, N, 0);
     show("copied", t);
+    /* the other way round: alphas that the programs must still give, though their last two instructions are often one.
+       Green over nothing, blended by its alpha of 1 into a target without alpha: the green */
+    const GLuint green = prog("precision highp float; uniform vec4 c; void main() { gl_FragColor = c; }");
+    glUseProgram(green);
+    glUniform4f(glGetUniformLocation(green, "c"), 0, 1, 0, 1);
+    for (int k = 0; k < 2; k++) {
+        target(GL_RGB, GL_UNSIGNED_BYTE, &t);
+        glViewport(0, 0, N, N);
+        glClearColor(0, k, 0, 0);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glEnable(GL_BLEND);
+        glBlendFunc(k ? GL_ZERO : GL_SRC_ALPHA, k ? GL_SRC_ALPHA : GL_ONE_MINUS_SRC_ALPHA);
+        glUseProgram(green);
+        full();
+        glDisable(GL_BLEND);
+        unsigned char px[4];
+        glReadPixels(N / 2, N / 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px);
+        printf("case %s %d\n", k ? "blend_destination" : "blend_source", px[1]);
+    }
+    /* a texel's r, g and b times a colour, and the colour's alpha of 1: not times the texel's, which is 0.25 */
+    const GLuint times = prog("precision highp float; varying vec2 v; uniform sampler2D s; uniform vec4 c; "
+                              "void main() { gl_FragColor = vec4(texture2D(s, v).rgb * c.rgb, c.a); }");
+    GLuint quarter;
+    target(GL_RGBA, GL_UNSIGNED_BYTE, &quarter);
+    glClearColor(1, 1, 1, 0.25f);
+    glClear(GL_COLOR_BUFFER_BIT);
+    target(GL_RGBA, GL_UNSIGNED_BYTE, &t);
+    glViewport(0, 0, N, N);
+    glUseProgram(times);
+    glUniform4f(glGetUniformLocation(times, "c"), 0.5f, 0.5f, 0.5f, 1);
+    glBindTexture(GL_TEXTURE_2D, quarter);
+    full();
+    show("colour_alpha", t);
     return 0;
 }

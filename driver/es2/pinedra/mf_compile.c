@@ -1434,6 +1434,13 @@ firsts(struct cc *c)
    return changed;
 }
 
+/* the components of the colour that something uses */
+static unsigned
+colour(const struct cc *c)
+{
+   return c->key->no_alpha && !c->vkey ? 7 : 15;
+}
+
 static bool
 optimise(struct cc *c, uint8_t *live, uint8_t *any)
 {
@@ -1974,7 +1981,8 @@ optimise(struct cc *c, uint8_t *live, uint8_t *any)
       Ins i = p[n];
       loops += (i.kind == ENDLOOP) - (i.kind == LOOP);
       if (i.dst >= 0) {
-         unsigned want = i.dst == R_OUT ? i.mask
+         unsigned want = i.dst == R_OUT
+                            ? i.mask & (colour(c) | (loops ? any : live)[R_OUT])
                          : i.dst > R_OUT && i.dst < R_TEMP
                             ? (c->vkey ? i.mask : 0)
                             : i.mask & (loops ? any : live)[i.dst];
@@ -2011,7 +2019,7 @@ two_parts(struct cc *c)
          at[n++] = k;
       }
    }
-   if (n != 2 || (c->i[at[0]].mask ^ c->i[at[1]].mask) != 15)
+   if (n != 2 || (c->i[at[0]].mask ^ c->i[at[1]].mask) != colour(c))
       return false;
    for (int k = 1; k >= 0; k--) {
       const Ins m = c->i[at[k]];
@@ -2045,6 +2053,113 @@ two_parts(struct cc *c)
       return true;
    }
    return false;
+}
+
+/* Lets component x of a factor be what component x of s is */
+static bool
+carry(Src *a, int x, const Src *s)
+{
+   if (a->k != s->k)
+      return false;
+   if (!a->k) {
+      a->sw[x] = s->sw[x];
+      return a->reg == s->reg && a->neg == s->neg && a->abs == s->abs;
+   }
+   a->c[x] = a->neg == s->neg   ? s->c[x]
+             : is_imm(s->c[x]) ? imm(-val(s->c[x]))
+                               : s->c[x] ^ 1u << 31;
+   return !a->abs && !s->abs;
+}
+/* Lets it be 1: a literal, or the alpha of a texture that has none */
+static bool
+unit(struct cc *c, Src *a, int x)
+{
+   int at = -1;
+   if (a->k) {
+      a->c[x] = imm(a->neg ? -1 : 1);
+      return !a->neg || !a->abs;
+   }
+   for (int n = 0; n < c->n; n++)
+      if (c->i[n].dst == a->reg) {
+         if (at >= 0)
+            return false;
+         at = n;
+      }
+   if (a->neg || at < 0 || c->i[at].kind != TEX || c->i[at].samp > 7 ||
+       !(c->key->full >> c->i[at].samp & 1))
+      return false;
+   c->i[at].mask |= 8;
+   a->sw[x] = 3;
+   return true;
+}
+/* A product, and behind it an END that takes it but for one component, mostly
+ * alpha, which comes from elsewhere: one instruction, if one factor can have
+ * that component and the other a 1 in its place */
+static void
+one_product(struct cc *c)
+{
+   Ins *const e = &c->i[c->n - 1];
+   const Src pick = e->s[0], s = e->s[1], o = e->s[2];
+   int at = c->n - 2, part = -1, other = -1;
+   if (c->n < 2 || e->kind != END || e->op != SEL || e->sat || !pick.k || o.k ||
+       o.neg || o.abs)
+      return;
+   for (int x = 0; x < 4; x++)
+      if (is_const(&pick, 0, 1 << x))
+         other = x;
+      else if (part >= 0 || !is_const(&pick, -1, 1 << x))
+         return;
+      else
+         part = x;
+   for (int n = 0; n < c->n; n++)
+      if (flow(&c->i[n]))
+         return;
+   while (at >= 0 && c->i[at].kind == KILL) { /* it changes no register */
+      for (int k = 0; k < 3; k++)
+         if (reads(&c->i[at], k) && c->i[at].s[k].reg == o.reg)
+            return;
+      at--;
+   }
+   if (at < 0 || part < 0 || other < 0)
+      return;
+   const Ins q = c->i[at];
+   int w[4];
+   if (q.kind != ALU || q.dst != o.reg)
+      return;
+   for (int x = 0; x < 4; x++) {
+      w[x] = o.sw[x == part ? other : x];
+      if (!(q.mask >> w[x] & 1))
+         return;
+   }
+   if (!(q.op == MUL || q.op == MAD || (q.op == MAX_ && q.dup)))
+      return;
+   for (int k = 0; k < 2; k++) {
+      Ins t = q;
+      K sc[12];
+      if (q.op == MAX_) {
+         t.op = MUL;
+         t.s[1] = lit(1);
+      }
+      t.kind = END;
+      t.dst = -1;
+      t.mask = 15;
+      t.dup = false;
+      for (int j = 0; j < 3; j++)
+         if (t.s[j].on)
+            t.s[j] = swz(t.s[j], w[0], w[1], w[2], w[3]);
+      if (t.op == MAD) {
+         if (!t.s[2].k)
+            return;
+         t.s[2].c[part] = imm(0);
+      }
+      if (!carry(&t.s[k], part, &s) || scalars(&t, sc) > 4 ||
+          !unit(c, &t.s[1 - k], part) || scalars(&t, sc) > 4)
+         continue;
+      memmove(&c->i[at], &c->i[at + 1], (c->n - 2 - at) * sizeof *c->i);
+      c->n--;
+      c->i[c->n - 1] = t;
+      return;
+   }
 }
 
 /* ---- texels before the program ----
@@ -3461,7 +3576,7 @@ compile(const struct tgsi_token *tokens, const struct mf_key *key,
       if (vkey) {
          write_out(&c);
          e = &c.i[c.n - 1];
-      } else if (e && e->kind == ALU && e->dst == R_OUT && e->mask == 15) {
+      } else if (e && e->kind == ALU && e->dst == R_OUT && e->mask == colour(&c)) {
          e->kind = END;
          e->dst = -1;
       } else if (two_parts(&c))
@@ -3471,11 +3586,15 @@ compile(const struct tgsi_token *tokens, const struct mf_key *key,
          e = put(&c, END, MAX_, -1, 15, o, o, none);
          e->dup = true;
       }
+      if (colour(&c) == 7) /* any value will do for alpha: one that is read already */
+         for (int k = 0; k < 3; k++)
+            if (e->s[k].on)
+               e->s[k] = swz(e->s[k], 0, 1, 2, 0);
       if (!vkey && c.n > 1 && e->op == MAX_ && e->dup && !e->sat && !e->s[0].k &&
           !e->s[0].neg && !e->s[0].abs) { /* which may be the one before */
          Ins *q = e - 1;
          const uint8_t *w = e->s[0].sw;
-         if (q->kind == ALU && q->dst == e->s[0].reg && q->mask == 15) {
+         if (q->kind == ALU && q->dst == e->s[0].reg && !(reads(e, 0) & ~q->mask)) {
             q->kind = END;
             q->dst = -1;
             for (int k = 0; k < 3; k++)
@@ -3484,6 +3603,8 @@ compile(const struct tgsi_token *tokens, const struct mf_key *key,
             c.n--;
          }
       }
+      if (!vkey)
+         one_product(&c);
       firsts(&c); /* two_parts() made another reader */
       Ins *old = c.i;
       int n = c.n;

@@ -45,6 +45,8 @@ echo "== The same with varyings that have equal and constant components, for a c
 python3 -B $T/test_compiler.py $H/mf_compile_test --random=$N --folds=$N --dot --early --grey --link || bad=1
 echo "== The same for a core of level 9 (varyings share registers, one also with the coordinates of a texel)"
 python3 -B $T/test_compiler.py $H/mf_compile_test --random=$N --folds=$N --dot --early --grey --pack --link || bad=1
+echo "== Colours whose alpha nothing uses, and textures without alpha"
+python3 -B $T/test_compiler.py $H/mf_compile_test $T/branches.tgsi --products=$((4 * N)) --random=$N --folds=$N --dot --early --grey --pack --alpha || bad=1
 echo "== Vertex shaders as programs of the core (level 11)"
 python3 -B $T/test_vertex_compiler.py $H/mf_compile_test $N || bad=1
 echo "== The scenes: the driver on the C model against their goldens"
@@ -244,12 +246,12 @@ while read -r w c rest; do
     [ "$got" = "$want" ] || { echo "$c: depth ${got:-neither}, expected ${want:-neither}"; bad=1; }
 done < /tmp/depth.log
 [ $n = 5 ] || { echo "the depth cases gave $n results, not 5"; bad=1; }
-echo "== The alpha of RGB textures, which the programs no longer set: 255 however they were written"
+echo "== The alpha of RGB textures, which the programs no longer set: 255 however they were written; and alphas that they must set"
 n=0
 while read -r w c a; do
     n=$((n + 1)); [ "$a" = 255 ] || { echo "$c: alpha $a, expected 255"; bad=1; }
 done < <(GALLIUM_DRIVER=pinedra PND_ES2_GPU=model $H/alpha 2> /dev/null | grep "^case ")
-[ $n = 7 ] || { echo "the alpha cases gave $n results, not 7"; bad=1; }
+[ $n = 10 ] || { echo "the alpha cases gave $n results, not 10"; bad=1; }
 echo "== What the core cannot do is not in the extension string"
 GALLIUM_DRIVER=pinedra PND_ES2_GPU=model $H/extensions > /tmp/ext.log 2>&1 || bad=1
 n=$(grep -cE "^case .* (absent|ok)$" /tmp/ext.log || true)

@@ -2,6 +2,8 @@
 /* Reads TGSI programs between lines "FRAG" and "END" from stdin; a line "KEY
  * abcd n" sets the swizzle of sampler n, "DOT 1" lets it use the core's dot
  * product, "EARLY 1" fetch texels before the program, "NARROW 1" use a core of level 8, "PACK 1" let varyings share registers (level 9),
+ * "FULL n" says which samplers' texels all have alpha 1 (mf_key.full), "NOALPHA 1" that nothing uses the colour's
+ * alpha (mf_key.no_alpha),
  * "LINK a b c d e f g h" (hexadecimal) says which components of the varyings are equal (mf_key.link), and "ONES n" says which varyings are 1 (mf_key.ones). Prints each
  * compiled program for test_compiler.py. */
 #include <stdio.h>
@@ -50,6 +52,14 @@ int main(void)
         if (!strncmp(line, "NARROW", 6)) {
             key.narrow = line[7] >= '1';
             key.grey = line[7] == '2';
+            continue;
+        }
+        if (!strncmp(line, "FULL", 4)) {
+            key.full = atoi(line + 5);
+            continue;
+        }
+        if (!strncmp(line, "NOALPHA", 7)) {
+            key.no_alpha = line[8] == '1';
             continue;
         }
         if (!strncmp(line, "ONES", 4)) {
