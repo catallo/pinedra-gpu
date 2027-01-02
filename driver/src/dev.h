@@ -176,6 +176,7 @@ int dev_input_keys(pnd_dev *d, uint32_t *pos, uint32_t *keys, int max);
  * and of the copy thread */
 int dev_copy_core(pnd_dev *d, int core);
 void dev_thread_ids(pnd_dev *d, int *game, int *copy);
+int dev_game_core(void);                /* PND_GAME_CORE: 0, 1, or -1 (the program's own choice) */
 /* waits until the screen has started n refreshes after refresh 'since' (stops after 50 ms
  * without one: no screen to follow); the refresh count it saw last */
 uint32_t dev_screen_wait(pnd_dev *d, uint32_t since, unsigned n);

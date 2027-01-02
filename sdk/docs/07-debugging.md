@@ -100,7 +100,9 @@ twice).
 The MiSTer's ARM has two cores, and the driver arranges itself on them:
 
 - The thread that opens the GL context (your main thread) runs on core 0, and so do threads it
-  starts afterwards, unless you move them.
+  starts afterwards, unless you move them. The driver puts the thread itself back on core 0 when it
+  finds it elsewhere. A program that draws in a thread of its own and wants that one on core 1 sets
+  `PND_GAME_CORE=1`, or `-1` to place it itself.
 - The driver's own thread runs on core 1, at nice -10 (`PND_NICE`), so that it wins against
   MiSTer's main program, which keeps core 1 busy with a polling loop all the time. Main takes
   only what core 1 has left, but it is always there: core 1 is never really idle.
