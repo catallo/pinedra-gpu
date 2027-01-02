@@ -250,7 +250,8 @@ struct mf_fs {
 /* vertex programs on the GPU, mf_verts.c */
 enum {
    MF_DEPS = 8, /* components of attributes a position may depend on */
-   MF_BOX = 256 /* triangles in a box */
+   MF_LEAST = 96, /* corners: a draw with fewer is the CPU's */
+   MF_BOX = 256   /* triangles in a box */
 };
 enum { MF_OUT, MF_IN, MF_ACROSS };
 struct mf_vdep {
@@ -261,6 +262,7 @@ struct mf_vprog {
    struct mf_prog p;
    uint32_t addr;
    bool ok;
+   uint32_t whole[4]; /* slots that are one of the shader's constants as it is */
    unsigned deps, words; /* a vertex's in the GPU's memory, before padding */
    struct mf_vdep dep[MF_DEPS];
    struct mf_vprog *next;
@@ -297,6 +299,8 @@ struct mf_still {
    struct mf_still_key key;
    uint64_t since, picture, seq; /* first and last seen; the frame that reads it */
    bool no;                      /* not to be had */
+   const struct mf_variant *bare; /* of the program that its last draw had, if that
+                                     was left to the CPU for bare() */
    bool ranged, kept;            /* kept: a GL_EQUAL draw reads its vertices */
    uint32_t from, to;            /* ranged: the buffers' first and last vertex */
    uint32_t born, gen[2];        /* the screen's gens when it was first seen; the
