@@ -2314,15 +2314,34 @@ vprog(struct mf_context *c, struct mf_variant *v)
    return v->prog;
 }
 /* a scalar of a vertex program's uniforms */
+static float
+vertex_scalar(const struct mf_context *c, const struct mf_scalar *x)
+{
+   const unsigned at = x->index * 4 + x->comp;
+   return x->imm                    ? x->value
+          : x->index == MF_VIEW     ? c->viewport.scale[x->comp] * x->value
+          : x->index == MF_VIEW + 1 ? c->viewport.translate[x->comp] * x->value
+          : at < c->cb[0].size / 4  ? c->cb[0].data[at] * x->value
+                                    : 0;
+}
 static uint32_t
 vertex_uniform(const struct mf_context *c, const struct mf_scalar *x)
 {
-   const unsigned at = x->index * 4 + x->comp;
-   return mf_f24(x->imm                       ? x->value
-                 : x->index == MF_VIEW        ? c->viewport.scale[x->comp] * x->value
-                 : x->index == MF_VIEW + 1    ? c->viewport.translate[x->comp] * x->value
-                 : at < c->cb[0].size / 4     ? c->cb[0].data[at] * x->value
-                                              : 0);
+   return mf_f24(vertex_scalar(c, x));
+}
+/* slot k: most are a row of a matrix, or another constant as it is */
+static void
+vertex_slot(const struct mf_context *c, const struct mf_vprog *g, unsigned k, uint32_t *o)
+{
+   const struct mf_scalar *const x = g->p.slot[k];
+   float f[4];
+   if (g->whole[k / 32] >> k % 32 & 1 && x->index * 4 + 3 < c->cb[0].size / 4) {
+      f24x4(o, c->cb[0].data + x->index * 4);
+      return;
+   }
+   for (unsigned i = 0; i < 4; i++)
+      f[i] = vertex_scalar(c, x + i);
+   f24x4(o, f);
 }
 /* the four components of one of the uniforms that a skinned model's addresses pick */
 static bool
@@ -2349,6 +2368,10 @@ on_gpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
       *(c->counted = &c->gv.equal) += corners;
       return false;
    }
+   if (d->count < (s->verts > 1 ? 3 : MF_LEAST)) {
+      *(c->counted = &c->gv.rest) += corners;
+      return false;
+   }
    struct mf_vprog *g = vprog(c, v);
    if (!g || !g->ok) {
       if (g && (!strcmp(g->p.error, "indirect register") ||
@@ -2371,12 +2394,21 @@ on_gpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
       *(c->counted = kept ? &c->gv.equal : &c->gv.rest) += corners;
       return false;
    }
+   /* few triangles, and a texture that is one colour in places: which of them
+      need not read it only the CPU's vertices tell, and that is worth more. The
+      last time's answer, which takes much to find, holds for 15 pictures */
+   struct bare z;
+   struct mf_still *const asked = t;
+   if (t->bare == v && (c->screen->shown + t->va / 64) % 16 && bare(c, v, &z)) {
+      c->gv.rest += corners;
+      return false;
+   }
    /* the lighter program that inside() finds for the CPU's vertices. It takes
       other varyings, so other vertices, which have a copy of their own */
    struct mf_reach reach;
    mf_still_reach(c, t, g, &v->p, &reach);
    c->reach = &reach;
-   struct mf_variant *const w = inside(c, NULL);
+   struct mf_variant *const of = v, *const w = inside(c, NULL);
    c->reach = NULL;
    if (w != v) {
       struct mf_vprog *const g2 = vprog(c, w);
@@ -2387,10 +2419,9 @@ on_gpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
          t = t2;
       }
    }
-   /* few triangles, and a texture that is one colour in places: which of them
-      need not read it only the CPU's vertices tell, and that is worth more */
-   struct bare z;
-   if (t->tris <= MF_BOX && bare(c, v, &z)) {
+   const bool few = t->tris <= MF_BOX && bare(c, v, &z);
+   asked->bare = few ? of : NULL;
+   if (few) {
       c->gv.rest += corners;
       return false;
    }
@@ -2451,14 +2482,16 @@ on_gpu(struct pipe_context *p, const struct pipe_draw_info *info, unsigned id,
          uint32_t own[128 * 4], sizes = 0;
          uint16_t picked[128 * 4], rows[128];
          unsigned npicked = 0, nrows = 0;
-         for (unsigned k = 0; k < slots * 4; k++) {
+         for (unsigned k = 0; !t->groups && k < slots; k++)
+            vertex_slot(c, g, k, own + 4 * k);
+         for (unsigned k = 0; t->groups && k < slots * 4; k++) {
             const struct mf_scalar *x = &g->p.slot[k / 4][k % 4];
-            if (!(k % 4) && t->groups && bone_row(x)) {
+            if (!(k % 4) && bone_row(x)) {
                rows[nrows++] = k;
                k += 3;
                continue;
             }
-            if (!x->imm && t->groups && x->index >= MF_BONE &&
+            if (!x->imm && x->index >= MF_BONE &&
                 x->index < MF_BONE + 1024 * MF_ADDRS) {
                picked[npicked++] = k;
                continue;

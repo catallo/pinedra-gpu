@@ -125,7 +125,12 @@ int main(int argc, char **argv)
                             : "void main() { gl_Position = m * vec4(p, 1.0);";
     GLuint p = glCreateProgram();
     glAttachShader(p, vertex("attribute vec3 p; attribute vec2 t; attribute vec4 c, n, q, r; uniform mat4 m; varying vec2 u; "
-                                               "varying vec4 k;", end, " u = t; k = c * 0.6 + n * q * 0.2 + r * 0.2; }"));
+                                               "uniform vec4 e, j; varying vec4 k;", end,
+                                               /* constants as they are, in another order, of two
+                                                  uniforms, times a value */
+                                               " u = t; k = c * 0.6 + n * q * 0.2 + r * 0.2 + "
+                                               "n * (e * 0.5) + c * e.wzyx + "
+                                               "r * vec4(e.x, j.y, e.z, j.w) - q * j + r * vec4(j.xyz, 0.1); }"));
     glAttachShader(p, shader(GL_FRAGMENT_SHADER, "precision mediump float; varying vec2 u; varying vec4 k; void main() { "
                                                  "gl_FragColor = vec4(k.rgb * (0.6 + 0.4 * step(0.5, fract(u.x)) * step(0.5, fract(u.y))), k.a); }"));
     glBindAttribLocation(p, 0, "p");
@@ -137,6 +142,8 @@ int main(int argc, char **argv)
     glLinkProgram(p);
     glUseProgram(p);
     const GLint m = glGetUniformLocation(p, "m");
+    glUniform4f(glGetUniformLocation(p, "e"), 0.05f, 0.15f, 0.25f, 0.1f);
+    glUniform4f(glGetUniformLocation(p, "j"), 0.2f, 0.02f, 0.12f, 0.07f);
     /* a texture of 24 x 20 that repeats, its coordinates through a matrix and divided by the last: the driver leaves out the
        division and the repeating where the draw needs neither (mf_still_reach()) */
     GLuint pt = glCreateProgram(), tx;

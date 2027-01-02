@@ -20,7 +20,6 @@ enum {
    CHAINS = 1024,
    KEEP = 240,       /* pictures a draw that no longer comes is kept */
    MOST = 24 << 20,  /* bytes of the GPU's memory for all */
-   LEAST = 96,       /* corners: fewer are the CPU's */
    GROUPS = 64, FEW = 4, /* skinned models: the most groups, and the vertices
                             they must have on average */
    RANGE = 1 << 20   /* vertices between the first and the last */
@@ -76,6 +75,13 @@ mf_vprog(struct mf_context *c, const struct mf_prog *f, bool placed)
    if (v->ok && !placed && (!v->p.affine || !v->deps || v->deps > MF_DEPS)) {
       snprintf(v->p.error, sizeof v->p.error, "the position is no matrix times %d attributes", MF_DEPS);
       v->ok = false;
+   }
+   for (unsigned k = 0; v->ok && k < v->p.slots; k++) {
+      const struct mf_scalar *const x = v->p.slot[k];
+      bool all = x->index < MF_VIEW && x->index < MF_BONE;
+      for (unsigned i = 0; i < 4; i++)
+         all &= !x[i].imm && x[i].value == 1 && x[i].comp == i && x[i].index == x->index;
+      v->whole[k / 32] |= (uint32_t)all << k % 32;
    }
    if (v->ok) {
       v->addr = mf_alloc(c->screen, v->p.n * 16);
@@ -719,8 +725,6 @@ mf_still(struct mf_context *c, const struct mf_vprog *v,
    const struct mf_store *store[16];
    uint32_t now[2] = {0};
    const bool test = c->screen->verts > 1;
-   if (d->count < (test ? 3 : LEAST))
-      return NULL;
    if (!c->stills && !(c->stills = CALLOC_STRUCT(mf_stills)))
       return NULL;
    memset(&key, 0, sizeof key);
